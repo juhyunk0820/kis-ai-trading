@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="910" viewBox="0 0 1280 910" role="img" aria-labelledby="title desc" lang="ko">
+<title id="title">앱 시작부터 체결·평가·AX까지의 전체 흐름도</title>
+<desc id="desc">앱을 열어 사설 Tailscale과 오너 인증을 거치고 스냅샷을 불러온 뒤 네 메뉴에 들어간다. 홈 서버는 사용자가 앱을 닫아도 장전 분석과 주문·체결 대사를 진행한다. 평가·원장·보고서는 개인 조회 API와 변경 스트림을 통해 화면으로 올라간다. 개발·운영 배포와 실전 활성화는 별도 동작이다.</desc>
+<defs>
+  <marker id="go" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="#31505e"/></marker>
+  <marker id="up" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="#087067"/></marker>
+  <style>
+  text{font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans CJK KR",Arial,sans-serif;fill:#142d3c}
+  .title{font-size:37px;font-weight:700;letter-spacing:-1.8px}.sub{font-size:18px;fill:#435f66}
+  .lane{font-size:23px;font-weight:700;letter-spacing:-.9px}.hd{font-size:20px;font-weight:700;letter-spacing:-.6px}
+  .sm{font-size:15.5px;fill:#3c5861}.smdark{font-size:15.5px;fill:#effaf8}.tag{font-size:16px;font-weight:700}
+  .box{fill:#fff;stroke:#b8cacc;stroke-width:1.4}.chip{fill:#f0f5f4;stroke:#d2deda}
+  .flow{fill:none;stroke:#31505e;stroke-width:2.2;marker-end:url(#go)}.feed{fill:none;stroke:#087067;stroke-width:2.6;marker-end:url(#up)}
+  </style>
+</defs>
+<rect width="1280" height="910" fill="#f0f5f4"/>
+<text x="44" y="55" class="title">앱과 홈 서버의 전체 흐름</text>
+<text x="46" y="89" class="sub">앱은 계좌 상태를 불러오고, 홈 서버는 각 시장의 거래 일정에 맞춰 주문과 기록을 처리합니다.</text>
+
+<rect x="36" y="115" width="1208" height="239" rx="14" fill="#fff" stroke="#bdcdd0"/>
+<rect x="36" y="379" width="1208" height="117" rx="14" fill="#deefea" stroke="#a0c4b7"/>
+<rect x="36" y="525" width="1208" height="236" rx="14" fill="#fff" stroke="#bdcdd0"/>
+<rect x="36" y="788" width="1208" height="96" rx="12" fill="#e4ebef" stroke="#bdcad0"/>
+
+<g aria-label="앱 실행 경로">
+<text x="59" y="153" class="lane">사용자 앱</text>
+<text x="199" y="152" class="sm">Windows · Android · 개인 Lab 웹</text>
+<rect class="box" x="60" y="175" width="156" height="124" rx="8"/>
+<text x="76" y="210" class="hd">앱 실행</text><text x="76" y="246" class="sm">또는 Lab의</text><text x="76" y="270" class="sm">오너 메뉴로 진입</text>
+<path d="M218 235 H243" class="flow"/>
+<rect class="box" x="247" y="175" width="203" height="124" rx="8"/>
+<text x="263" y="210" class="hd">사설 접속 · 인증</text><text x="263" y="246" class="sm">Tailscale 연결 확인</text><text x="263" y="270" class="sm">오너 세션 확인 · 로그인</text>
+<path d="M452 235 H477" class="flow"/>
+<rect x="481" y="175" width="224" height="124" rx="8" fill="#eaf6f1" stroke="#74a99a" stroke-width="1.5"/>
+<text x="497" y="210" class="hd">계좌 동기화</text><text x="497" y="246" class="sm">환경·기준 시각 확인</text><text x="497" y="270" class="sm">스냅샷 조회 · 변경 구독</text>
+<path d="M707 235 H732" class="flow"/>
+<rect class="box" x="736" y="175" width="484" height="124" rx="8"/>
+<text x="751" y="205" class="hd">주요 메뉴</text>
+<rect class="chip" x="751" y="217" width="219" height="30" rx="5"/><text x="763" y="238" class="tag">포트폴리오</text>
+<rect class="chip" x="980" y="217" width="224" height="30" rx="5"/><text x="992" y="238" class="tag">시장 · 후보</text>
+<rect class="chip" x="751" y="254" width="219" height="30" rx="5"/><text x="763" y="275" class="tag">거래 일지</text>
+<rect class="chip" x="980" y="254" width="224" height="30" rx="5"/><text x="992" y="275" class="tag">AX · 보고서</text>
+<text x="60" y="331" class="sm">연결 끊김 → 마지막 수신 시각 표시 · 재연결 후 다시 동기화</text>
+<text x="751" y="331" class="sm">공통 진입점  ·  운영·계좌 설정과 연결 상태</text>
+</g>
+
+<g aria-label="홈 서버에서 앱으로 데이터 전달">
+<text x="59" y="418" class="lane">화면 갱신</text><text x="59" y="453" class="sm">인증된 조회와 변경 알림을 기기 간에 공유</text><text x="59" y="477" class="sm">장중 시세·체결 변화는 구독 중인 기기로 전달</text>
+<rect x="481" y="393" width="224" height="86" rx="8" fill="#0e554e"/>
+<text x="497" y="425" class="hd" style="fill:white">오너 API · 스트림</text><text x="497" y="455" class="smdark">처음은 전체, 이후 변경분</text>
+<path d="M593 392 V302" class="feed"/>
+<path d="M807 436 H709" class="feed"/>
+<rect x="810" y="393" width="410" height="86" rx="8" fill="#f8fcfa" stroke="#83ab9f"/>
+<text x="827" y="425" class="hd">조회용 데이터</text><text x="827" y="455" class="sm">시세·주문 상태·평가·일지·AX 근거·보고서</text>
+</g>
+
+<g aria-label="홈 서버의 독립 실행">
+<text x="59" y="565" class="lane">홈 서버</text><text x="181" y="564" class="sm">거래소별 일정으로 실행  ·  앱을 닫아도 주문·수집 작업 유지</text>
+<rect class="box" x="60" y="591" width="200" height="123" rx="8"/>
+<text x="75" y="622" class="hd">장전 분석</text><text x="75" y="655" class="sm">시세·달력·뉴스·공시</text><text x="75" y="680" class="sm">후보와 판단 근거 저장</text>
+<path d="M262 651 H296" class="flow"/>
+<rect class="box" x="300" y="591" width="200" height="123" rx="8"/>
+<text x="315" y="622" class="hd">개장 검증 · 주문</text><text x="315" y="655" class="sm">잔고·가격·수량 재확인</text><text x="315" y="680" class="sm">모의 자동 / 실전 검토</text>
+<path d="M502 651 H536" class="flow"/>
+<rect class="box" x="540" y="591" width="200" height="123" rx="8"/>
+<text x="555" y="622" class="hd">체결 대사 · 원장</text><text x="555" y="655" class="sm">브로커 접수·체결 확인</text><text x="555" y="680" class="sm">부분체결·잔량 구분</text>
+<path d="M742 651 H776" class="flow"/>
+<rect class="box" x="780" y="591" width="200" height="123" rx="8"/>
+<text x="795" y="622" class="hd">계좌 평가 · 일지</text><text x="795" y="655" class="sm">체결을 보유·현금에 반영</text><text x="795" y="680" class="sm">환율·가격으로 자산 평가</text>
+<path d="M982 651 H1016" class="flow"/>
+<rect class="box" x="1020" y="591" width="200" height="123" rx="8"/>
+<text x="1035" y="622" class="hd">AX · 보고</text><text x="1035" y="655" class="sm">질문 시 근거 조회</text><text x="1035" y="680" class="sm">장후 대사·평가서 작성</text>
+<path d="M882 590 V482" class="feed"/>
+<path d="M1120 590 V482" class="feed"/>
+<text x="60" y="742" class="sm">예외  ·  가격 지연이나 휴장이면 주문 보류. 전송 결과가 불명확하면 브로커 기록부터 대조.</text>
+</g>
+
+<g aria-label="배포와 복구">
+<text x="59" y="831" class="lane">배포 · 복구</text><text x="59" y="860" class="sm">홈 서버 운영 경로</text>
+<path d="M260 805v61M732 805v61" stroke="#b7c4ca"/>
+<text x="285" y="826" class="tag">개발과 운영 환경</text><text x="285" y="855" class="sm">develop / main → GitHub Actions → Docker 배포</text>
+<text x="756" y="826" class="tag">서버가 다시 켜지면</text><text x="756" y="855" class="sm">작업 실행권 획득 → 미확정 주문 대사 → 매매 재개</text>
+</g>
+</svg>

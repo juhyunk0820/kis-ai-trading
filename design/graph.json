@@ -1,0 +1,844 @@
+{
+  "directed": true,
+  "multigraph": false,
+  "graph": {
+    "name": "자동매매 기능과 화면 설계",
+    "kind": "proposed architecture",
+    "as_of": "2026-12-03",
+    "evidence": "Lab의 readOwnerConsoleData → requireOwner 한 간선은 Graphify Cloud에서 확인한 실제 호출. 다른 간선은 새 앱의 설계.",
+    "communities": [
+      {
+        "id": 0,
+        "label": "시장·분석"
+      },
+      {
+        "id": 1,
+        "label": "주문·체결"
+      },
+      {
+        "id": 2,
+        "label": "평가·AX"
+      },
+      {
+        "id": 3,
+        "label": "접속·화면"
+      },
+      {
+        "id": 4,
+        "label": "배포·복구"
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "kis",
+      "label": "KIS 모의 시세",
+      "community": 0,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "calendar",
+      "label": "거래소 달력",
+      "community": 0,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "market",
+      "label": "시세 수집",
+      "community": 0,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "quotes",
+      "label": "시세·환율 이력",
+      "community": 0,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "issues",
+      "label": "뉴스·공시",
+      "community": 0,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "sources",
+      "label": "출처 저장",
+      "community": 0,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "research",
+      "label": "장전 분석",
+      "community": 0,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "candidates",
+      "label": "AI 후보 선정",
+      "community": 0,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "signal",
+      "label": "매매 판단",
+      "community": 1,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "check",
+      "label": "주문 검증",
+      "community": 1,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "paper",
+      "label": "모의 주문 전송",
+      "community": 1,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "liveGate",
+      "label": "실거래 검토·활성화",
+      "community": 1,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "live",
+      "label": "실전 주문 전송",
+      "community": 1,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "orders",
+      "label": "주문 원장",
+      "community": 1,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "reconcile",
+      "label": "체결 대사",
+      "community": 1,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "fills",
+      "label": "체결 원장",
+      "community": 1,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "positions",
+      "label": "보유·현금",
+      "community": 2,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "nav",
+      "label": "계좌 평가",
+      "community": 2,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "journal",
+      "label": "매매 일지",
+      "community": 2,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "evidence",
+      "label": "AX 근거 조회",
+      "community": 2,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "ax",
+      "label": "AX 답변",
+      "community": 2,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "report",
+      "label": "정기 평가서",
+      "community": 2,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "notify",
+      "label": "보고서 알림",
+      "community": 2,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "tail",
+      "label": "사설 Tailscale",
+      "community": 3,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "owner",
+      "label": "오너 인증",
+      "community": 3,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "read",
+      "label": "개인 조회 API",
+      "community": 3,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "stream",
+      "label": "화면 갱신 스트림",
+      "community": 3,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "portfolio",
+      "label": "포트폴리오 화면",
+      "community": 3,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "desk",
+      "label": "운용·시세 화면",
+      "community": 3,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "notes",
+      "label": "일지·평가서 화면",
+      "community": 3,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "chat",
+      "label": "AX 대화 화면",
+      "community": 3,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "lab",
+      "label": "Lab 오너 화면",
+      "community": 3,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "win",
+      "label": "Windows·macOS 앱",
+      "community": 3,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "mobile",
+      "label": "Android·iOS 앱",
+      "community": 3,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "action",
+      "label": "GitHub Actions",
+      "community": 4,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "dev",
+      "label": "develop 개발 배포",
+      "community": 4,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "main",
+      "label": "main 운영 배포",
+      "community": 4,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "worker",
+      "label": "매매 작업자",
+      "community": 4,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "recover",
+      "label": "재시작·복구",
+      "community": 4,
+      "file_type": "document",
+      "source_file": "architecture.html",
+      "design_status": "제안"
+    },
+    {
+      "id": "labRead",
+      "label": "Lab readOwnerConsoleData()",
+      "community": 4,
+      "file_type": "code",
+      "source_file": "juhyunk0820/lab@b2a2ce5/web/lib/owner-console-data.ts:11",
+      "design_status": "Graphify Cloud 코드 인덱스 확인"
+    },
+    {
+      "id": "labOwner",
+      "label": "Lab requireOwner()",
+      "community": 4,
+      "file_type": "code",
+      "source_file": "juhyunk0820/lab@b2a2ce5/web/lib/access-node.ts:164",
+      "design_status": "Graphify Cloud 코드 인덱스 확인"
+    }
+  ],
+  "links": [
+    {
+      "source": "kis",
+      "target": "market",
+      "relation": "시세 응답·체결 틱",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "calendar",
+      "target": "market",
+      "relation": "거래일·세션",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "market",
+      "target": "quotes",
+      "relation": "원시각·수신시각·품질",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "issues",
+      "target": "sources",
+      "relation": "사용 허용 출처와 발표시각",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "quotes",
+      "target": "research",
+      "relation": "시점 고정 가격 이력",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "sources",
+      "target": "research",
+      "relation": "당시 이용 가능 자료",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "calendar",
+      "target": "research",
+      "relation": "장전 실행",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "research",
+      "target": "candidates",
+      "relation": "분석 및 근거",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "candidates",
+      "target": "signal",
+      "relation": "후보와 사유",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "calendar",
+      "target": "signal",
+      "relation": "개장 확인",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "quotes",
+      "target": "signal",
+      "relation": "최신성 확인",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "signal",
+      "target": "check",
+      "relation": "종목·방향·수량·가격",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "positions",
+      "target": "check",
+      "relation": "주문 가능 현금·수량",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "check",
+      "target": "orders",
+      "relation": "전송 의도 우선 기록",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "orders",
+      "target": "paper",
+      "relation": "모의 환경 전송 권한",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "orders",
+      "target": "liveGate",
+      "relation": "실전 검토 대기",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "owner",
+      "target": "liveGate",
+      "relation": "소유자의 실거래 권한",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "liveGate",
+      "target": "live",
+      "relation": "승인된 실전 주문",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "paper",
+      "target": "reconcile",
+      "relation": "주문 식별자·통보",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "live",
+      "target": "reconcile",
+      "relation": "실전 전용 대사",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "orders",
+      "target": "reconcile",
+      "relation": "전송 불명·미체결 확인",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "reconcile",
+      "target": "fills",
+      "relation": "체결 ID로 중복 제거",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "reconcile",
+      "target": "orders",
+      "relation": "누적 체결·잔량 상태",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "fills",
+      "target": "positions",
+      "relation": "수량·현금·비용 반영",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "positions",
+      "target": "nav",
+      "relation": "통화별 자산",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "quotes",
+      "target": "nav",
+      "relation": "기준 시세·환율",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "fills",
+      "target": "journal",
+      "relation": "실제 체결·비용",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "signal",
+      "target": "journal",
+      "relation": "결정 근거",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "nav",
+      "target": "evidence",
+      "relation": "평가 버전·기간",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "journal",
+      "target": "evidence",
+      "relation": "주문·체결 근거",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "sources",
+      "target": "evidence",
+      "relation": "허용된 뉴스 발췌",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "evidence",
+      "target": "ax",
+      "relation": "권한 내 출처·기준시각",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "evidence",
+      "target": "report",
+      "relation": "대사가 끝난 근거",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "calendar",
+      "target": "report",
+      "relation": "시장 마감·예약",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "report",
+      "target": "notify",
+      "relation": "정시 알림",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "tail",
+      "target": "owner",
+      "relation": "사설 접속",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "owner",
+      "target": "read",
+      "relation": "유효한 오너 세션",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "nav",
+      "target": "read",
+      "relation": "수익률·비중·평가금액",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "journal",
+      "target": "read",
+      "relation": "체결·근거 이력",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "report",
+      "target": "read",
+      "relation": "기간별 평가서",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "market",
+      "target": "stream",
+      "relation": "최신 시세와 상태",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "reconcile",
+      "target": "stream",
+      "relation": "변경된 주문 상태",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "read",
+      "target": "stream",
+      "relation": "권한 확인·복구 스냅샷",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "read",
+      "target": "portfolio",
+      "relation": "평가 조회",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "stream",
+      "target": "portfolio",
+      "relation": "평가 갱신",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "stream",
+      "target": "desk",
+      "relation": "시세·체결 갱신",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "read",
+      "target": "notes",
+      "relation": "일지·보고서 열람",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "read",
+      "target": "evidence",
+      "relation": "오너 세션·질의 범위",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "ax",
+      "target": "chat",
+      "relation": "출처 포함 응답",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "notify",
+      "target": "notes",
+      "relation": "보고서 열기",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "lab",
+      "target": "tail",
+      "relation": "전용 접속 링크",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "win",
+      "target": "tail",
+      "relation": "사설 접속",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "mobile",
+      "target": "tail",
+      "relation": "사설 접속",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "action",
+      "target": "dev",
+      "relation": "개발 이미지 검증·배포",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "action",
+      "target": "main",
+      "relation": "검증한 운영 이미지 배포",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "main",
+      "target": "worker",
+      "relation": "서비스 버전 교체",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "worker",
+      "target": "recover",
+      "relation": "재기동 시 대사",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "recover",
+      "target": "reconcile",
+      "relation": "미확정 주문 조회",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    },
+    {
+      "source": "labRead",
+      "target": "labOwner",
+      "relation": "calls",
+      "confidence": "EXTRACTED",
+      "design_status": "Graphify Cloud 코드 인덱스 확인",
+      "weight": 1
+    },
+    {
+      "source": "labOwner",
+      "target": "lab",
+      "relation": "기존 오너 세션 확인 경로 참고",
+      "confidence": "INFERRED",
+      "design_status": "제안",
+      "weight": 1
+    }
+  ]
+}

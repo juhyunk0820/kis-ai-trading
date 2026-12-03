@@ -9,18 +9,13 @@ import {
   tradeInputs,
   type OrderAt,
   type ReportDays,
-  type ReportKind,
 } from './daily-report-data.ts';
 import type { Market } from './kis/types.ts';
 import { askModel, objectSchema, textField, type ModelKey } from './model.ts';
+import { dailySchedule, type DailyReportKind as ReportKind } from './report-schedule.ts';
 
 const markets = ['KR', 'US'] as const;
 const marketName = { KR: '국내', US: '미국' };
-const titles = {
-  market_brief: '장전 시장 보고서',
-  trade_review: '매수·매도 보고서',
-  portfolio_review: '포트폴리오 평가 보고서',
-};
 const statuses: Record<string, string> = {
   sending: '전송 중',
   open: '접수',
@@ -61,6 +56,7 @@ async function marketReport(c: PoolClient, d: Draft, cutoff: Date, days: ReportD
     const p = points.find((row) => row.symbol === symbol);
     if (!p) {
       d.lines.push(label + ' · 기준 시각까지 관측 없음');
+      record(d, 'index-coverage/' + symbol + '/' + cutoff.toISOString(), { index: label, observed: false });
       continue;
     }
     const day = p.day && sqlDate(p.day);
@@ -207,6 +203,7 @@ async function portfolioReport(c: PoolClient, d: Draft, cutoff: Date, fixture: b
   d.lines.push('', '계좌 평가');
   if (!a) {
     d.lines.push('기준 시각까지 저장된 계좌 평가가 없습니다. 보유·현금·수익률은 미확인입니다.');
+    record(d, 'valuation-coverage/' + cutoff.toISOString(), { snapshotAvailable: false });
     return;
   }
   d.lines.push(
@@ -279,7 +276,9 @@ async function portfolioReport(c: PoolClient, d: Draft, cutoff: Date, fixture: b
 export async function collectDailyReport(c: PoolClient, kind: ReportKind, date: string, cutoff: Date, mode: Mode) {
   if (kst(cutoff).slice(0, 10) !== date) throw Error('예약일과 한국 기준 시각이 다릅니다.');
   const days = { KR: completedSession('KR', cutoff), US: completedSession('US', cutoff) };
-  const title = date + ' ' + titles[kind];
+  const schedule = dailySchedule.find((s) => s.kind === kind);
+  if (!schedule) throw Error('알 수 없는 정기 보고서 종류입니다.');
+  const title = date + ' ' + schedule.title;
   const accountLabel = { fixture: '합성 예시', paper: '모의투자', live: '실전투자' }[mode];
   const d: Draft = { title, lines: [`${kst(cutoff)} KST 기준 · ${accountLabel}`], sources: [], facts: [] };
   for (const m of markets) {

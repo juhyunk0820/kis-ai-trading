@@ -3,7 +3,6 @@ import { marketClock, type Session } from './market-calendar.ts';
 import type { Market } from './kis/types.ts';
 import { portfolioHistory, type DayValue } from './performance.ts';
 
-export type ReportKind = 'market_brief' | 'trade_review' | 'portfolio_review';
 export type ReportDays = Record<Market, Session | null>;
 type Client = Pick<PoolClient, 'query'>;
 

@@ -1,9 +1,11 @@
+#requires -Version 5.1
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('KIS','OpenAI','Owner')][string]$Provider,
     [ValidateSet('development','production')][string]$Deployment = 'production',
     [ValidateSet('paper','live')][string]$Mode = 'paper'
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Host.ps1')
 $validationFile = Join-Path (Get-TradingPaths $Deployment $Mode).Root 'stage6-validation.json'
 if ($Provider -ne 'Owner') {

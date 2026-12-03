@@ -121,7 +121,7 @@ export class MarketFeed {
       await this.task('index-' + symbol, intraday ? 30_000 : 900_000, async () => {
         const ix = await this.client.index(symbol);
         await db.query(
-          'INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',
+          'INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of,source_day,daily_change_pct) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING',
           [
             market,
             symbol,
@@ -130,6 +130,8 @@ export class MarketFeed {
             'POINT',
             '지수 조회 · ' + (ix.tradingDate ?? '기준일 미제공'),
             ix.receivedAt,
+            ix.tradingDate,
+            ix.changePercent,
           ],
         );
       });

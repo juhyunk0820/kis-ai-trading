@@ -1,4 +1,4 @@
-#requires -Version 7
+#requires -Version 5.1
 # Exercise the Windows-only credential form with generated test strings in a disposable home.
 $ErrorActionPreference = 'Stop'
 $oldLocalAppData = $env:LOCALAPPDATA
@@ -27,6 +27,14 @@ try {
     catch { $blocked = $_.Exception.Message -like 'Complete ops/Verify-Stage6.ps1*' }
     if (-not $blocked) { throw 'Expected API credential gate before any prompt.' }
     $paths = Initialize-TradingState production paper
+    $ownerFile = Join-Path $paths.Secrets 'owner-password'
+    $before = (Get-FileHash -LiteralPath $ownerFile).Hash
+    $blocked = $false
+    try { Invoke-SyntheticRegistration Owner @('synthetic-owner-secret','synthetic-other-secret') }
+    catch { $blocked = $_.Exception.Message -like 'Passwords do not match*' }
+    if (-not $blocked -or (Get-FileHash -LiteralPath $ownerFile).Hash -cne $before) { throw 'Mismatched owner confirmation changed the password.' }
+    Invoke-SyntheticRegistration Owner @('synthetic-owner-secret','synthetic-owner-secret')
+    if ([IO.File]::ReadAllText($ownerFile) -cne 'synthetic-owner-secret') { throw 'Owner registration failed.' }
     Write-PrivateText (Join-Path $paths.Root 'stage6-validation.json') '{"status":"passed","schemaVersion":1}'
     Invoke-SyntheticRegistration KIS @('00000000','01','synthetic-key','synthetic-secret')
     Invoke-SyntheticRegistration OpenAI @('synthetic-model','synthetic-model-key')

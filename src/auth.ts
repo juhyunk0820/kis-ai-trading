@@ -1,5 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { ownerPassword } from './config.ts';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { ownerPassword, dataDir } from './config.ts';
 const sessions = new Map<string, number>();
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 export async function validPassword(input: unknown) {
@@ -22,4 +24,14 @@ export function authorized(token: string) {
 }
 export function revoke(token: string) {
   sessions.delete(hash(token));
+}
+
+export async function authorizedReportReader(header: string | undefined) {
+  const value = /^Bearer ([a-f0-9]{64})$/.exec(header ?? '')?.[1];
+  if (!value) return false;
+  try {
+    const file = process.env.LAB_REPORT_TOKEN_FILE || join(dataDir, 'lab-report-token');
+    const expected = (await readFile(file, 'utf8')).trim();
+    return /^[a-f0-9]{64}$/.test(expected) && timingSafeEqual(Buffer.from(expected), Buffer.from(value));
+  } catch { return false; }
 }

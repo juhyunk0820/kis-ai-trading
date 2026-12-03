@@ -65,3 +65,19 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE UNIQUE INDEX IF NOT EXISTS broker_reference ON orders(market,trading_date,coalesce(branch,''),broker_id) WHERE broker_id IS NOT NULL;
 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS cost_basis numeric;
+
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS kind text;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS scheduled_for timestamptz;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS period_date date;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS analysis_status text NOT NULL DEFAULT 'ready';
+CREATE UNIQUE INDEX IF NOT EXISTS daily_report_kind_day ON reports(kind,period_date) WHERE kind IS NOT NULL;
+CREATE TABLE IF NOT EXISTS report_schedule_cursor (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), checked_through timestamptz NOT NULL
+);
+-- The first schedule starts upon installation. Subsequent restarts catch up from the durable checkpoint.
+INSERT INTO report_schedule_cursor(checked_through) VALUES(now()) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS daily_report_jobs (
+  id text PRIMARY KEY, kind text NOT NULL, period_date date NOT NULL, scheduled_for timestamptz NOT NULL,
+  next_attempt timestamptz NOT NULL DEFAULT now(), failures integer NOT NULL DEFAULT 0, last_error text,
+  UNIQUE(kind,period_date)
+);

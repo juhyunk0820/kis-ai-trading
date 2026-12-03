@@ -37,7 +37,10 @@ export type Candidate = {
   price: number | null;
   tradingDate: string;
 };
-export type Report = { id: string; title: string; body: string; asOf: string };
+export type Report = {
+  id: string; title: string; body: string; asOf: string;
+  scheduledFor?: string | null; analysisStatus?: "ready" | "pending";
+};
 export type Snapshot = {
   mode: "fixture" | "paper" | "live";
   asOf: string;
@@ -53,6 +56,9 @@ export type Snapshot = {
   quotes: Quote[];
   candidates: Candidate[];
   reportTimes?: string[];
+  dailySchedule?: {kind: string; time: string; title: string}[];
+  reportDelays?: {kind: string; day: string; message: string}[];
+  state?: {key: string; value: {message?: string}; updatedAt: string}[];
   liveEnabled?: boolean;
   reports: Report[];
   journal?: {

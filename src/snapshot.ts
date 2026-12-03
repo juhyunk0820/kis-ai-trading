@@ -1,6 +1,8 @@
 import { db, transaction } from './db.ts';
 import { mode, credentials } from './config.ts';
 import { portfolioHistory } from './performance.ts';
+import { dailySchedule } from './report-schedule.ts';
+import { reportFields } from './report-store.ts';
 export async function snapshot() {
   const s = await transaction(async (c) => {
     await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
@@ -27,12 +29,16 @@ export async function snapshot() {
       'SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,trading_date::text AS "tradingDate" FROM candidates ORDER BY created_at DESC LIMIT 100',
     );
     const reports = await q(
-      'SELECT id,title,body,as_of AS "asOf",sources FROM reports ORDER BY as_of DESC LIMIT 100',
+      `SELECT ${reportFields} FROM reports ORDER BY as_of DESC,id LIMIT 100`,
     );
     const events = await q(
       'SELECT id::text,order_id AS "orderId",occurred_at AS "asOf",event,detail FROM journal ORDER BY occurred_at DESC,id DESC LIMIT 100',
     );
     const state = await q('SELECT key,value,updated_at AS "updatedAt" FROM worker_state ORDER BY key');
+    const reportDelays = await q(`SELECT j.kind,j.period_date::text AS day,j.last_error AS message
+      FROM daily_report_jobs j LEFT JOIN reports r ON r.id=j.id
+      WHERE j.last_error IS NOT NULL AND (r.id IS NULL OR r.analysis_status='pending')
+      ORDER BY j.scheduled_for DESC,j.kind LIMIT 3`);
     const cash = v?.cash_krw == null ? null : Number(v.cash_krw);
     const nav = v?.nav == null ? null : Number(v.nav);
     const news = await q(
@@ -58,6 +64,8 @@ export async function snapshot() {
       running: settings.running,
       liveEnabled: settings.live_enabled,
       reportTimes: settings.report_times,
+      dailySchedule,
+      reportDelays,
     };
   });
   const secrets = await credentials();

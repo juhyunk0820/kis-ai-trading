@@ -944,6 +944,18 @@ function Dashboard({
                       </View>
                     )}
                   </Box>
+                  {data.dailySchedule && (
+                    <Box title="정기 발행 일정">
+                      {data.dailySchedule.map((slot) => (
+                        <Row key={slot.kind} left={slot.title} sub="한국 거래일 · KST" right={slot.time} />
+                      ))}
+                      {data.reportDelays?.map((delay) => (
+                        <Text key={delay.kind + delay.day} style={s.note}>
+                          {delay.day} {data.dailySchedule?.find((slot) => slot.kind === delay.kind)?.title} · {delay.message}
+                        </Text>
+                      ))}
+                    </Box>
+                  )}
                   <Box title="평가서 보관함">
                     <Button
                       secondary
@@ -965,7 +977,7 @@ function Dashboard({
                           accessibilityRole="button"
                           onPress={() => setReportId(r.id)}
                         >
-                          <Row left={r.title} sub={time(r.asOf)} right="열기" />
+                          <Row left={r.title} sub={time(r.scheduledFor ?? r.asOf) + (r.analysisStatus === "pending" ? " · AI 해설 대기" : "")} right="열기" />
                         </Pressable>
                       ))
                     ) : (
@@ -986,15 +998,20 @@ function Dashboard({
                     <Row left="홈 서버" right={session.base} />
                     <Row left="화면 수신" right={link} />
                     <Row
-                      left="자동매매"
-                      right={data.running ? "가동 중" : "일시중지"}
+                      left="신규 주문 허용 설정"
+                      right={data.running ? "허용" : "일시중지"}
                     />
                     <Row
-                      left="계좌 준비"
-                      right={data.ready ? "준비됨" : "설정 대기"}
+                      left="KIS API 키"
+                      right={data.ready ? "등록됨" : "등록 대기"}
                     />
+                    <Row left="최근 계좌 조회" right={time(data.asOf)} />
+                    {([["trading-KR","국내 판단·주문 최근 상태"],["trading-US","미국 판단·주문 최근 상태"],["report-model","보고서 작업 최근 상태"]]).map(([key,label]) => {
+                      const record = data.state?.find((item) => item.key === key);
+                      return <Row key={key} left={label} sub={record ? time(record.updatedAt) : undefined} right={record?.value?.message || "기록 대기"} />;
+                    })}
                   </Box>
-                  <Box title="평가서 발행 시각">
+                  <Box title="추가 일반 평가서 예약">
                     <Text style={s.note}>
                       한국 시간 기준으로 여러 시각을 쉼표로 구분하세요.
                     </Text>
@@ -1003,7 +1020,7 @@ function Dashboard({
                       value={times ?? data.reportTimes?.join(", ") ?? ""}
                       onChangeText={setTimes}
                       style={s.input}
-                      placeholder="08:30, 16:10"
+                      placeholder="예: 16:10"
                     />
                     <Button secondary disabled={busy} onPress={saveTimes}>
                       예약 시각 저장

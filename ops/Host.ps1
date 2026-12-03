@@ -1,4 +1,4 @@
-#requires -Version 7
+#requires -Version 5.1
 # Shared Windows host operations. No broker or OpenAI credentials are read on stack startup.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -54,6 +54,9 @@ function Write-PrivateText([string]$Path, [string]$Text, [switch]$CreateOnly) {
         [IO.File]::WriteAllText($tmp, $Text, [Text.UTF8Encoding]::new($false))
         if ($CreateOnly -or -not [IO.File]::Exists($Path)) {
             [IO.File]::Move($tmp, $Path)
+        } elseif ($PSVersionTable.PSVersion.Major -eq 5) {
+            # .NET Framework has no overwrite overload for Move. Replace atomically without a backup.
+            [IO.File]::Replace($tmp, $Path, [System.Management.Automation.Language.NullString]::Value)
         } else {
             [IO.File]::Move($tmp, $Path, $true)
         }

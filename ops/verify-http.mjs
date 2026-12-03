@@ -12,6 +12,7 @@ const health = await endpoint('/health');
 assert.equal(health.status, 200);
 assert.equal((await health.json()).mode, 'fixture');
 assert.equal((await endpoint('/api/snapshot')).status, 401);
+assert.equal((await endpoint('/api/lab/reports')).status, 401);
 assert.equal((await post('/api/session',{password:'not-an-owner-password'})).status, 401);
 const info = await (await endpoint('/api/session-info')).json();
 assert.equal(info.demo, stage === 'development');
@@ -29,6 +30,8 @@ if (stage === 'production') {
   assert.equal(account.mode,'fixture');
   assert.ok(Number.isFinite(account.navKrw) && account.navKrw > 0);
   assert.ok(account.holdings.length && account.history.length);
+  assert.equal(account.dailySchedule.length, 3);
+  assert.equal((await endpoint('/api/lab/reports',{headers})).status, 401);
   assert.equal((await endpoint('/api/logout',{method:'POST',headers})).status,200);
   assert.equal((await endpoint('/api/snapshot',{headers})).status,401);
 }

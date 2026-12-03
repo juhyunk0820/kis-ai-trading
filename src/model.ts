@@ -7,6 +7,17 @@ export const objectSchema = (properties: Schema) => ({
   additionalProperties: false,
 });
 export const textField = { type: 'string' };
+export class ModelRequestError extends Error {
+  readonly retrySeconds: number;
+  constructor(status: number, code: unknown) {
+    const quota = code === 'credit_balance_exhausted' || code === 'insufficient_quota';
+    const message = quota ? 'OpenAI API 크레딧 대기'
+      : status === 401 || status === 403 ? 'OpenAI 키 또는 권한 확인 필요'
+      : status === 404 ? 'OpenAI 모델 접근 확인 필요' : 'OpenAI 응답 오류 (' + status + ')';
+    super(message);
+    this.retrySeconds = quota || [401, 403, 404].includes(status) ? 900 : 60;
+  }
+}
 export async function askModel(
   key: ModelKey,
   name: string,
@@ -28,7 +39,10 @@ export async function askModel(
       text: { format: { type: 'json_schema', name, strict: true, schema } },
     }),
   });
-  if (!result.ok) throw Error('모델 서비스 오류 (' + result.status + ')');
+  if (!result.ok) {
+    const body = await result.json().catch(() => null);
+    throw new ModelRequestError(result.status, body?.error?.code);
+  }
   const r = await result.json();
   if (r.status !== 'completed' || !Array.isArray(r.output)) throw Error('완료된 모델 결과가 없습니다.');
   const t = r.output

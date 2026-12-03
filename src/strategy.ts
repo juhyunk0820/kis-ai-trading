@@ -126,7 +126,7 @@ export async function planSession(key: ModelKey, market: Market, day: string, fe
     fetcher,
   );
   const picks = validatePicks(out.picks, new Set(refs.keys()));
-  await transaction(async (c) => {
+  return transaction(async (c) => {
     const claim = await c.query(
       'INSERT INTO worker_state(key,value) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING key',
       [marker, JSON.stringify({ coverage, shortlist: rows.length, picks: picks.length, model: key.model })],
@@ -156,5 +156,6 @@ export async function planSession(key: ModelKey, market: Market, day: string, fe
         ],
       );
     }
+    return { picks: picks.length };
   });
 }

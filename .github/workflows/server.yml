@@ -57,6 +57,7 @@ jobs:
           docker compose -p "$COMPOSE_PROJECT_NAME" config --quiet
           docker compose -p "$COMPOSE_PROJECT_NAME" up --build --detach --wait --wait-timeout 150
           node ops/verify-http.mjs
+          docker compose -p "$COMPOSE_PROJECT_NAME" exec -T app node --input-type=module < ops/verify-report-reader.mjs
           node ops/verify-store.mjs "$COMPOSE_PROJECT_NAME"
           node test/engine-integration.mjs "$(docker compose -p "$COMPOSE_PROJECT_NAME" ps --quiet app)"
           docker compose -p "$COMPOSE_PROJECT_NAME" restart app

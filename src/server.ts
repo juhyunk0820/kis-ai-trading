@@ -1,11 +1,13 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { WebSocketServer, WebSocket } from 'ws';
-import { authorized, createSession, revoke, validPassword } from './auth.ts';
+import { authorized, authorizedReportReader, createSession, revoke, validPassword } from './auth.ts';
 import { db, initDb } from './db.ts';
 import { demoEnabled, mode, port } from './config.ts';
 import { snapshot } from './snapshot.ts';
 import { runAction, startWorker } from './service.ts';
+import { publishedLabReports } from './report-store.ts';
+import { startReportWorker } from './report-worker.ts';
 
 const peers = new Map<WebSocket, string>();
 let notification: NodeJS.Timeout | undefined;
@@ -86,6 +88,11 @@ const server = http.createServer(async (req, res) => {
       return res.end(data);
     }
     if (!sameOrigin(req)) return reply(res, 403, { error: '허용되지 않은 출처입니다.' });
+    if (path === '/api/lab/reports') {
+      if (!(await authorizedReportReader(req.headers.authorization))) return reply(res, 401, {error:'보고서 조회 인증이 필요합니다.'});
+      if (method !== 'GET') return reply(res, 405, {error:'보고서 조회 전용입니다.'});
+      return reply(res, 200, await publishedLabReports());
+    }
     if (path === '/api/session-info' && method === 'GET') return reply(res, 200, { demo: demoEnabled });
     if ((path === '/api/session' || path === '/api/demo-session') && method === 'POST') {
       const input = await body(req);
@@ -162,6 +169,7 @@ const janitor = setInterval(() => {
 janitor.unref();
 await initDb();
 const stop = await startWorker(changed);
+const stopReports = startReportWorker(changed);
 server.listen(port, process.env.HOST ?? '0.0.0.0', () =>
   console.log('거래 서버 준비 · ' + mode + ' · ' + port),
 );
@@ -172,7 +180,7 @@ async function shutdown() {
   clearInterval(janitor);
   for (const ws of peers.keys()) ws.terminate();
   server.close();
-  await stop();
+  await Promise.all([stop(), stopReports()]);
   await db.end();
 }
 process.once('SIGTERM', () => void shutdown());

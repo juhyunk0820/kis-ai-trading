@@ -1,3 +1,4 @@
+#requires -Version 5.1
 [CmdletBinding()]
 param(
     [ValidateSet('up','check','config','stop','status','reload')][string]$Action = 'up',
@@ -6,6 +7,7 @@ param(
     [ValidateRange(0,65535)][int]$Port = 0,
     [string]$Image
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Host.ps1')
 $null = Set-TradingEnvironment $Deployment $Mode $Port $Image
 switch ($Action) {

@@ -103,5 +103,14 @@ try {
   const chat=await runAction('/api/ax',{question:'체결 현황'},()=>{});assert.equal(chat.status,200);assert.ok(chat.body.sources.length);
   const report=await runAction('/api/report',{},()=>{});assert.equal(report.status,201);
   assert.ok((await snapshot()).reports.some(r=>r.id===report.body.id));
+  const {publishDueReports} = await import('/app/src/report-worker.ts');
+  const {publishedLabReports} = await import('/app/src/report-store.ts');
+  await db.query("UPDATE report_schedule_cursor SET checked_through='2026-12-02T18:00:00+09'");
+  const due = new Date('2026-12-03T18:00:00+09:00');
+  await publishDueReports(due,()=>{});
+  await publishDueReports(due,()=>{});
+  const {reports: editions} = await publishedLabReports();
+  assert.deepEqual(editions.map(r=>r.kind).sort(), ['market_brief','portfolio_review','trade_review']);
+  assert.ok(editions.every(r=>r.periodDate===date && r.body.length>0 && r.analysisStatus==='ready'));
   console.log('Isolated PostgreSQL passed: model planning, duplicate plan suppression, fresh quotes, session expiry, funding, concurrent sends, live gate, cumulative fills, lost receipts, AX and reports.');
 }finally{await db.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');await db.end();}

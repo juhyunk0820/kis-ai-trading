@@ -442,7 +442,7 @@ function home(s) {
     ) +
     panel(
       "운용 상태",
-      row("자동매매", "신규 주문", s.running ? "가동 중" : "일시중지") +
+      row("신규 주문", "주문 허용 설정", s.running ? "허용" : "일시중지") +
         row("장전 후보", "국내·미국", s.candidates.length + "건") +
         row("최근 평가서", "", s.reports[0]?.title || "발행 대기"),
       go("account", "계좌 관리"),
@@ -611,8 +611,18 @@ function journal(s) {
     )
   );
 }
+function reportStamp(r) {
+  const label = r.analysisStatus === "pending" ? " · AI 해설 대기" : "";
+  return clock(r.scheduledFor || r.asOf) + label;
+}
 function reports(s) {
-  return panel(
+  const schedule = (s.dailySchedule || []).map((slot) =>
+    row(slot.title, "한국 거래일 · KST", slot.time),
+  ).join("");
+  const delays = (s.reportDelays || []).map((d) =>
+    row((s.dailySchedule || []).find((slot) => slot.kind === d.kind)?.title || "보고서", d.day, d.message),
+  ).join("");
+  return (schedule ? panel("정기 발행 일정", schedule + delays) : "") + panel(
     "평가서 보관함",
     s.reports.length
       ? s.reports
@@ -621,7 +631,7 @@ function reports(s) {
               '<div class="row"><div><strong>' +
               esc(r.title) +
               "</strong><small>" +
-              esc(clock(r.asOf)) +
+              esc(reportStamp(r)) +
               "</small></div>" +
               detailButton("report", r.id, "평가서 열기") +
               "</div>",
@@ -631,21 +641,29 @@ function reports(s) {
   );
 }
 function account(s) {
+  const status = (id, label) => {
+    const record = s.state?.find((item) => item.key === id);
+    return row(label, record ? clock(record.updatedAt) : "", record?.value?.message || "기록 대기");
+  };
   return (
     '<div class="grid">' +
     panel(
       "계좌 연결",
       row("선택 환경", "", modes[s.mode]) +
-        row("계좌 준비", "", s.ready ? "준비됨" : "자격 등록 대기") +
-        row("AX 연결", "", s.axReady ? "준비됨" : "자격 등록 대기") +
-        row("신규 주문", "", s.running ? "가동 중" : "일시중지"),
+        row("KIS API 키", "", s.ready ? "등록됨" : "등록 대기") +
+        row("최근 계좌 조회", "", s.asOf ? clock(s.asOf) : "조회 대기") +
+        row("OpenAI API 키", "", s.axReady ? "등록됨" : "등록 대기") +
+        row("신규 주문 허용 설정", "", s.running ? "허용" : "일시중지") +
+        status("trading-KR", "국내 판단·주문 최근 상태") +
+        status("trading-US", "미국 판단·주문 최근 상태") +
+        status("report-model", "보고서 작업 최근 상태"),
     ) +
     panel(
       "예약 및 워커",
       row(
-        "보고서 시각",
+        "추가 일반 평가서",
         "한국 시간",
-        (s.reportTimes || []).join(", ") || "설정 대기",
+        (s.reportTimes || []).join(", ") || "추가 예약 없음",
       ) +
         (s.state || [])
           .filter((x) => x.key !== "fixture-seeded")
@@ -723,7 +741,7 @@ function drawActions() {
           ),
       ) +
       panel(
-        "보고서 발행 일정",
+        "추가 일반 평가서 예약",
         form(
           "times",
           input(
@@ -731,7 +749,7 @@ function drawActions() {
             "times",
             "text",
             (s.reportTimes || []).join(", "),
-            'placeholder="08:30, 16:10"',
+            'placeholder="예: 16:10"',
           ),
           "예약 저장",
         ),
@@ -928,7 +946,7 @@ function details(kind, id) {
   if (kind === "report")
     dialog(
       rec.title,
-      note(clock(rec.asOf)) +
+      note(reportStamp(rec)) +
         '<p class="reportbody">' +
         esc(rec.body) +
         "</p>" +

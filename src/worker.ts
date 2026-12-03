@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { db } from './db.ts';
 import { credentials, mode } from './config.ts';
 import { seedFixture } from './fixture.ts';
-import { scheduledReports, makeReport } from './ax.ts';
+import { ModelRequestError } from './model.ts';
 import { collectHeadlines } from './headlines.ts';
 import { MarketFeed } from './feed.ts';
 import { KisClient } from './kis/client.ts';
@@ -19,9 +19,8 @@ export async function startWorker(changed: () => void) {
   if (mode === 'fixture') await seedFixture();
   let leader: pg.PoolClient | null = null;
   let feed: MarketFeed | null = null;
-  let closed = false,
-    loaded = '',
-    nextReport = 0;
+  let closed = false, loaded = '';
+  const planRetry = new Map<string, number>();
   let timer: NodeJS.Timeout | undefined, working: Promise<void> | undefined;
   function lost() {
     leader = null;
@@ -46,14 +45,7 @@ export async function startWorker(changed: () => void) {
     }
     const owner = leader;
     const now = new Date();
-    if (mode === 'fixture') {
-      if (now.getTime() >= nextReport) {
-        nextReport = now.getTime() + 30_000;
-        await scheduledReports(now);
-        changed();
-      }
-      return;
-    }
+    if (mode === 'fixture') return;
     const secrets = await credentials();
     if (!secrets.kis) {
       await setState('worker', { ok: true, message: 'KIS 자격 등록 대기' });
@@ -81,9 +73,11 @@ export async function startWorker(changed: () => void) {
           session.open &&
           Date.parse(session.open) - now.getTime() <= 30 * 60_000 &&
           controls.running &&
-          secrets.openai
+          secrets.openai &&
+          (planRetry.get(market) ?? 0) <= Date.now()
         ) {
-          await planSession(secrets.openai, market, session.date);
+          const plan = await planSession(secrets.openai, market, session.date);
+          if (plan) await setState('trading-'+market, {ok:true, message:'장전 판단 완료 · 선정 '+plan.picks+'건', day:session.date});
         }
         if (!controls.running || session.phase !== 'open') {
           await data.task('reconcile-' + market, 120_000, async () => {
@@ -99,25 +93,14 @@ export async function startWorker(changed: () => void) {
               await reconcile(gateway, market, session.date);
           });
         }
-        if (session.phase === 'post' && secrets.openai) {
-          await data.task('closing-' + market, 300_000, async () => {
-            await makeReport(
-              'R-CLOSE-' + market + '-' + session.date,
-              market + ' ' + session.date + ' 마감 일지',
-            );
-          });
-        }
-      } catch {
-        await setState('trading-' + market, { ok: false, message: '시세·판단·주문 대사 자료 확인 대기' });
+      } catch (error) {
+        if (error instanceof ModelRequestError) planRetry.set(market, Date.now()+error.retrySeconds*1000);
+        await setState('trading-' + market, { ok: false, day:session.date, message: error instanceof ModelRequestError ? error.message : '시세·판단·주문 대사 자료 확인 대기' });
       }
     }
     if (closed || leader !== owner) return;
     await data.tick(now);
     await data.task('headlines', 2 * 3600_000, collectHeadlines);
-    if (secrets.openai)
-      await data.task('scheduled-reports', 30_000, async () => {
-        await scheduledReports(new Date());
-      });
     await setState('worker', { ok: true, message: '서버 작업 실행 중' });
     changed();
   }

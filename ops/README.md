@@ -30,7 +30,7 @@ npm ci --prefix desktop
 ./ops/Verify-Stage6.ps1
 ```
 
-검증이 끝나면 홈 서버의 개인 PowerShell 창에서 아래 세 명령을 실행한다. KIS 계좌번호 8자리와 계좌 상품 코드 2자리를 구분해서 입력한다. OpenAI 모델 칸에는 해당 프로젝트가 사용할 수 있는 모델 ID를 입력한다. 키·시크릿·암호 입력은 화면에 표시되지 않는다.
+검증이 끝나면 홈 서버의 Windows PowerShell 5.1 또는 PowerShell 7에서 아래 명령을 한 줄씩 실행한다. 오너 비밀번호는 이 앱에 로그인할 때 사용할 새 비밀번호다. 12자 이상으로 정하고 확인란에 한 번 더 입력한다. KIS 계좌번호 8자리와 계좌 상품 코드 2자리를 구분해서 입력한다. OpenAI 모델 칸에는 해당 프로젝트가 사용할 수 있는 모델 ID를 입력한다. 키·시크릿·암호 입력은 화면에 표시되지 않는다.
 
 ```powershell
 ./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider Owner
@@ -44,6 +44,14 @@ npm ci --prefix desktop
 실전 전환 시 같은 등록 명령의 `-Mode`를 `live`로 지정해 실전 계좌를 별도로 연결한다. 실제 주문 승인은 앱의 실전 활성화와 주문 검토 절차를 따른다. 키 등록이나 서버 재배포는 승인 상태를 새로 켜지 않는다.
 
 ## GitHub Actions와 홈 서버 반영
+
+### 오너 전용 Lab 보고서 연결
+
+홈 서버에서 `./ops/Initialize-LabReportReader.ps1`을 실행하면 운영 모의계좌 보고서 조회용 키를 한 번 생성한다. 다시 실행해도 같은 키를 유지한다. 파일 위치는 `%LOCALAPPDATA%\KisAiTrading\production\paper\data\lab-report-token`이다. Lab 배포에서는 해당 파일 하나를 웹 컨테이너의 `/run/secrets/kis_report_reader`에 읽기 전용으로 연결한다. 토큰 값은 Compose 환경 변수나 브라우저에 전달하지 않는다.
+
+Lab은 오너 로그인 뒤 서버에서 `GET http://host.docker.internal:18776/api/lab/reports`를 호출한다. 이 자격은 운영 모의계좌의 발행 보고서 조회에만 사용한다. 대시보드와 Lab은 한국 거래일 08:30 시장 보고서와 18:00 매매·포트폴리오 보고서를 같은 저장소에서 조회한다. 보고서 시각은 한국 표준시 기준이다.
+
+### 브랜치별 배포
 
 `develop`은 개발, `main`은 운영에 대응한다. 두 브랜치의 정상 push와 pull request에서 서버·DB 검증과 Windows x64 Release 빌드가 동작한다. 브랜치 push의 서버 검증이 통과하면 GHCR 이미지와 해당 커밋의 digest를 게시한다. Windows 워크플로의 `TradingDesk-Windows-x64-…` artifact에는 실행 파일, DLL, 리소스와 번들이 들어 있다. 다운로드한 ZIP을 풀고 `TradingDesk.exe`를 실행한다. Windows App Runtime 1.8 x64 및 Microsoft Visual C++ x64 재배포 패키지가 필요하다.
 

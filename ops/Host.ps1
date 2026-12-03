@@ -93,7 +93,7 @@ function Set-TradingEnvironment([string]$Deployment, [string]$Mode, [int]$Port, 
     $defaultPort = if ($Deployment -eq 'development') {18765} else {18775}
     $offset = @{fixture=0; paper=1; live=2}[$Mode]
     $env:TRADING_PORT = if ($Port) { "$Port" } else { [string]($defaultPort + $offset) }
-    $env:TRADING_IMAGE = if ($Image) { $Image } else { "kis-ai-trading:local-$Deployment" }
+    $env:TRADING_IMAGE = if ($Image) { $Image } else { "kis-ai-trading:local-$Deployment-$Mode" }
     $paths
 }
 

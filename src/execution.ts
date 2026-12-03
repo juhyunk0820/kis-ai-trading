@@ -3,6 +3,7 @@ import { recordExternal } from './external-orders.ts';
 import { randomUUID } from 'node:crypto';
 import { db, transaction } from './db.ts';
 import { marketClock } from './market-calendar.ts';
+import { limitPrice } from './strategy.ts';
 import type { BrokerGateway, BrokerOrder, Market, OrderRequest } from './kis/types.ts';
 export type ExecutionGateway=BrokerGateway & {buyableQuantity:(r:OrderRequest)=>Promise<number|null>};
 type Intent=OrderRequest & {id:string;tradingDate:string;exchange:string};
@@ -27,43 +28,84 @@ export async function reconcile(gw:ExecutionGateway,market:Market,day:string){
         const o=found.rows[0];
         if(o.symbol!==row.symbol||o.side!==row.side)return;
         const delta=newFill(o.filled,o.quantity,row);
-        if(!delta||row.status==='unknown'||(delta.delta===0&&o.status===row.status))return;
-        if(['filled','cancelled','rejected'].includes(o.status)&&delta.delta===0)return;
+        if(!delta||row.status==='unknown')return;
+        const terminal=['filled','cancelled','rejected'].includes(o.status);
+        const status=terminal&&row.status!=='filled'?o.status:row.status;
+        const amount=row.filledAmount??(delta.delta===0&&o.filled_amount!==null?Number(o.filled_amount):null);
+        if(delta.delta===0&&o.status===status&&(amount===null||o.filled_amount!==null&&Number(o.filled_amount)===amount))return;
         if(o.status==='partial'&&row.status==='open')return;
-        await c.query('UPDATE orders SET status=$2,filled=$3,filled_amount=coalesce($4,filled_amount),updated_at=now() WHERE id=$1',[o.id,row.status,delta.filled,row.filledAmount]);
-        await c.query('INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),$3,$4) ON CONFLICT DO NOTHING',[o.id+'-'+row.status+'-'+delta.filled,o.id,row.status,'누적 '+delta.filled+'/'+o.quantity+'주 · 체결대금 '+(row.filledAmount??'미제공')]);
+        await c.query('UPDATE orders SET status=$2,filled=$3,filled_amount=$4,updated_at=now() WHERE id=$1',[o.id,status,delta.filled,amount]);
+        await c.query('INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),$3,$4) ON CONFLICT(event_key) DO UPDATE SET detail=excluded.detail',[o.id+'-'+status+'-'+delta.filled,o.id,status,'누적 '+delta.filled+'/'+o.quantity+'주 · 체결대금 '+(amount??'미제공')]);
       });
     }
   }
 }
 export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',intent:Intent,clock=()=>new Date()){
+  if(!['KR','US'].includes(intent.market)||!['buy','sell'].includes(intent.side)||!Number.isSafeInteger(intent.quantity)||
+    intent.quantity<1||intent.quantity>2147483647||!Number.isFinite(intent.price)||intent.price<=0||
+    !/^\d+(?:\.\d{1,8})?$/.test(String(intent.price))||(intent.market==='KR'&&!Number.isSafeInteger(intent.price))||
+    limitPrice(intent.market,intent.price,0,intent.side)!==intent.price)return 'invalid';
   if(!fitsSession(intent.market,intent.tradingDate,clock()))return 'closed';
-  const quoted=await gw.quote(intent.market,intent.symbol,intent.exchange);
-  if(!Number.isFinite(quoted.price)||quoted.price<=0||quoted.market!==intent.market||quoted.symbol!==intent.symbol)return 'quote';
   let costBasis:number|null=null;
   if(intent.side==='buy'){
     const qty=await gw.buyableQuantity(intent);
-    if(qty===null||qty<intent.quantity)return 'power';
+    if(qty===null||!Number.isSafeInteger(qty)||qty<intent.quantity)return 'power';
   }else{
     const a=await gw.balances();
+    if(a.mode!==account)return 'power';
     const h=a.holdings.find(h=>h.market===intent.market&&h.symbol===intent.symbol);
     costBasis=h?.averagePrice??null;
-    if(!h||h.availableQuantity===null||h.availableQuantity<intent.quantity)return 'power';
+    if(!h||h.availableQuantity===null||!Number.isFinite(h.availableQuantity)||h.availableQuantity<intent.quantity)return 'power';
   }
-  const id='O-'+randomUUID();
+  const requested=clock();
+  if(!fitsSession(intent.market,intent.tradingDate,requested))return 'closed';
+  const quoted=await gw.quote(intent.market,intent.symbol,intent.exchange);
+  const received=Date.parse(quoted.receivedAt), source=quoted.sourceTime===null ? null : Date.parse(quoted.sourceTime);
+  if(!Number.isFinite(quoted.price)||quoted.price<=0||quoted.market!==intent.market||quoted.symbol!==intent.symbol||
+    quoted.currency!==(intent.market==='KR'?'KRW':'USD')||!['snapshot','trade'].includes(quoted.kind))return 'quote';
+  const review=(now:Date)=>{
+    if(!fitsSession(intent.market,intent.tradingDate,now))return 'closed';
+    // REST snapshots can omit the exchange timestamp. Bound this entire observation to one KIS HTTP timeout.
+    const t=now.valueOf();
+    if(!Number.isFinite(received)||received<requested.valueOf()||received>t||t-requested.valueOf()>15000)return 'quote';
+    if(source!==null&&(!Number.isFinite(source)||source>received||t-source>15000||
+      !fitsSession(intent.market,intent.tradingDate,new Date(source))))return 'quote';
+    return null;
+  };
+  const stop=review(clock());
+  if(stop)return stop;
+  const attempt='O-'+randomUUID();
   const claim=await transaction(async c=>{
     const controls=(await c.query('SELECT running,live_enabled FROM settings FOR UPDATE')).rows[0];
     if(!controls.running||(account==='live'&&!controls.live_enabled))return false;
-    if(!fitsSession(intent.market,intent.tradingDate,clock()))return false;
+    if(review(clock()))return false;
     if((await c.query("SELECT 1 FROM orders WHERE status IN ('sending','uncertain') LIMIT 1")).rowCount)return false;
-    const approval=await c.query('SELECT 1 FROM live_approvals WHERE candidate_id=$1 AND expires_at>now()',[intent.id]);
-    if(account==='live'&&!approval.rowCount)return false;
-    const r=await c.query("INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,status,trading_date,cost_basis,owner_approved_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'sending',$9,$10,(SELECT approved_at FROM live_approvals WHERE candidate_id=$2)) ON CONFLICT(candidate_id) DO NOTHING RETURNING id",[id,intent.id,intent.market,intent.symbol,intent.exchange,intent.side,intent.quantity,intent.price,intent.tradingDate,costBasis]);
+    const approved=await c.query(`SELECT EXISTS(SELECT 1 FROM live_approvals a WHERE a.candidate_id=c.id AND a.expires_at>now()) AS live
+      FROM candidates c WHERE c.id=$1 AND c.market=$2 AND c.symbol=$3 AND c.exchange=$4 AND c.side=$5
+      AND c.quantity=$6 AND c.price=$7 AND c.trading_date=$8 FOR SHARE OF c`,
+      [intent.id,intent.market,intent.symbol,intent.exchange,intent.side,intent.quantity,intent.price,intent.tradingDate]);
+    if(!approved.rowCount||(account==='live'&&!approved.rows[0].live))return false;
+    const r=await c.query(`INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,status,trading_date,cost_basis,owner_approved_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,'sending',$9,$10,(SELECT approved_at FROM live_approvals WHERE candidate_id=$2))
+      ON CONFLICT(candidate_id) DO UPDATE SET status='sending',cost_basis=excluded.cost_basis,owner_approved_at=excluded.owner_approved_at,updated_at=now()
+      WHERE orders.status='not_sent' AND orders.broker_id IS NULL AND
+        (orders.market,orders.symbol,orders.exchange,orders.side,orders.quantity,orders.price,orders.trading_date)=
+        (excluded.market,excluded.symbol,excluded.exchange,excluded.side,excluded.quantity,excluded.price,excluded.trading_date) RETURNING id`,
+      [attempt,intent.id,intent.market,intent.symbol,intent.exchange,intent.side,intent.quantity,intent.price,intent.tradingDate,costBasis]);
     if(!r.rowCount)return false;
-    await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'전송 시작',$3)",[id+'-send',id,intent.side+' '+intent.quantity+'주 · 지정가 '+intent.price]);
-    return true;
+    const id:string=r.rows[0].id;
+    await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'전송 시작',$3)",[attempt+'-send',id,intent.side+' '+intent.quantity+'주 · 지정가 '+intent.price]);
+    return id;
   });
   if(!claim)return 'blocked';
+  const id=claim, beforeSend=review(clock());
+  if(beforeSend){
+    await transaction(async c=>{
+      await c.query("UPDATE orders SET status='not_sent',updated_at=now() WHERE id=$1 AND status='sending' AND broker_id IS NULL",[id]);
+      await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'미전송',$3)",[attempt+'-skip',id,beforeSend==='closed'?'정규장 종료':'주문 직전 시세 확인시간 경과']);
+    });
+    return beforeSend;
+  }
   try{
     const receipt=await gw.order(intent);
     if(!receipt.brokerOrderId)throw Error('missing receipt');
@@ -85,7 +127,7 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
 export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',market:Market,day:string){
   const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate"
     FROM candidates c LEFT JOIN orders o ON o.candidate_id=c.id LEFT JOIN live_approvals a ON a.candidate_id=c.id
-    WHERE c.market=$1 AND c.trading_date=$2 AND o.id IS NULL AND ($3='paper' OR a.expires_at>now()) ORDER BY c.created_at,c.id`,[market,day,account]);
+    WHERE c.market=$1 AND c.trading_date=$2 AND (o.id IS NULL OR o.status='not_sent') AND ($3='paper' OR a.expires_at>now()) ORDER BY c.created_at,c.id`,[market,day,account]);
   for(const row of r.rows){const status=await sendIntent(gw,account,row as Intent);if(status==='uncertain'||status==='closed')break;}
 }
 export async function linkReceipt(gw:ExecutionGateway,id:string,brokerId:string){
@@ -93,11 +135,16 @@ export async function linkReceipt(gw:ExecutionGateway,id:string,brokerId:string)
   if(!o)return false;
   const date=o.day.replaceAll('-','');
   const orders=await gw.executions({market:o.market,from:date,to:date});
-  const match=orders.filter(r=>r.brokerOrderId===brokerId&&r.symbol===o.symbol&&r.market===o.market&&r.side===o.side&&r.orderedQuantity===o.quantity&&r.tradingDate.replaceAll('-','')===date);
+  const match=orders.filter(r=>r.brokerOrderId===brokerId&&r.symbol===o.symbol&&r.market===o.market&&r.side===o.side&&r.orderedQuantity===o.quantity&&r.tradingDate.replaceAll('-','')===date&&
+    (r.limitPrice==null||r.limitPrice===Number(o.price)));
   if(match.length!==1)return false;
-  await transaction(async c=>{
+  const linked=await transaction(async c=>{
+    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([o.market,o.day,brokerId])]);
+    if((await c.query('SELECT 1 FROM orders WHERE id<>$1 AND market=$2 AND trading_date=$3 AND broker_id=$4 AND (branch IS NULL OR $5::text IS NULL OR branch=$5)',[id,o.market,o.day,brokerId,match[0].branch])).rowCount)return false;
     const r=await c.query("UPDATE orders SET broker_id=$2,branch=$3,status='open',updated_at=now() WHERE id=$1 AND status IN ('sending','uncertain') RETURNING id",[id,brokerId,match[0].branch]);
     if(r.rowCount)await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'오너 대조','KIS 주문번호와 시장·종목·방향·거래일·수량 확인') ON CONFLICT DO NOTHING",[id+'-link',id]);
+    return !!r.rowCount;
   });
+  if(!linked)return false;
   await reconcile(gw,o.market,o.day);return true;
 }

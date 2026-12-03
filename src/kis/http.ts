@@ -109,6 +109,7 @@ export class KisHttp {
   }
   async request(path: string, id: string, params: Params, method: 'GET'|'POST' = 'GET', cont = ''): Promise<Page> {
     const url = new URL(path, this.#base);
+    if (url.origin !== this.#base || !url.pathname.startsWith('/uapi/')) throw new Error('KIS API 경로 오류');
     if (method === 'GET') url.search = new URLSearchParams(params).toString();
     for (let attempt = 0; ; attempt++) {
       const token = await this.#accessToken();
@@ -142,9 +143,11 @@ export class KisHttp {
       const page = await this.request(path, id, {...params, [fk]:a, [nk]:b}, 'GET', cont);
       yield page.body;
       if (!page.more) return;
-      a = string(page.body[fk.toLowerCase()]); b = string(page.body[nk.toLowerCase()]);
+      // Continuation values are opaque broker tokens; retain any padding when echoing them.
+      const nextFk = page.body[fk.toLowerCase()], nextNk = page.body[nk.toLowerCase()];
+      a = typeof nextFk === 'string' ? nextFk : ''; b = typeof nextNk === 'string' ? nextNk : '';
       const key = JSON.stringify([a,b]);
-      if ((!a && !b) || seen.has(key)) throw new Error('KIS 연속조회 커서 오류');
+      if ((!a.trim() && !b.trim()) || seen.has(key)) throw new Error('KIS 연속조회 커서 오류');
       seen.add(key); cont = 'N';
     }
   }

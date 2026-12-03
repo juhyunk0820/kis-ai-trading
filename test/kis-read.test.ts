@@ -43,7 +43,8 @@ test('모의 잔고 다음 페이지 및 미국 거래소 세 곳, 미제공 외
     const id = new Headers(init.headers).get('tr_id');
     if (id === 'VTTC8434R') {
       const next = url.searchParams.get('CTX_AREA_NK100');
-      if (!next) return ok({output1:[{pdno:'005930',hldg_qty:'2'}],output2:[{dnca_tot_amt:'2200'}],ctx_area_nk100:'next'},'F');
+      if (!next) return ok({output1:[{pdno:'005930',hldg_qty:'2'}],output2:[{dnca_tot_amt:'2200'}],ctx_area_nk100:' next '},'F');
+      assert.equal(next,' next ');
       assert.equal(new Headers(init.headers).get('tr_cont'),'N'); return ok({output1:[],output2:[]},'D');
     }
     if (id === 'VTRP6504R') return ok({output3:{evlu_amt_smtl:'35000',tot_asst_amt:'999999'}});
@@ -55,6 +56,12 @@ test('모의 잔고 다음 페이지 및 미국 거래소 세 곳, 미제공 외
   assert.deepEqual(exchanges,['NASD','NYSE','AMEX']); assert.deepEqual(b.cash,{KRW:2200,USD:null});
   assert.deepEqual(b.holdings.map(x => x.symbol),['005930','IBM']);
   assert.equal(b.totalNavKrw,null); assert.equal(b.overseasSecuritiesKrw,35000);
+});
+test('계좌 모드와 다른 호스트에는 인증 전에 요청을 차단', async () => {
+  let calls = 0;
+  const client = new KisClient('paper',fixture,{fetch:async()=>{calls++;throw new Error('fixture transport');}});
+  await assert.rejects(client.http.request('https://openapi.koreainvestment.com:9443/uapi/a','TEST',{}),/경로/);
+  assert.equal(calls,0);
 });
 test('실제 계좌 자산비중 표의 마지막 순자산 합계와 USD 예수금',async () => {
   const c = new KisClient('live',fixture,{intervalMs:0,fetch:replay((url,init) => {

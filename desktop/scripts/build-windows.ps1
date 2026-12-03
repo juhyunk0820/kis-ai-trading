@@ -20,6 +20,9 @@ if ($PSVersionTable.PSVersion.Major -lt 7 -and $windowsDir -match '\s') {
 }
 Push-Location $desktopDir
 try {
+  $reactNative = Join-Path $desktopDir 'node_modules\.bin\react-native.cmd'
+  & $reactNative autolink-windows --sln 'windows\TradingDesk.sln' --proj 'windows\TradingDesk\TradingDesk.vcxproj' --no-telemetry
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   & $builder $project /restore /m:2 /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:WindowsPackageType=None /p:WindowsAppSdkBootstrapInitialize=true /p:RestorePackagesConfig=true "/p:WindowsTargetPlatformVersion=$($sdk.Name)" "/p:TargetPlatformVersion=$($sdk.Name)" "/p:SolutionDir=$solutionDirectoryArgument" "/p:SolutionPath=$solution" /p:SolutionName=TradingDesk /p:SolutionFileName=TradingDesk.sln
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally { Pop-Location }

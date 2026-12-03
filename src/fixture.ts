@@ -1,34 +1,96 @@
 import { transaction } from './db.ts';
 import { mode } from './config.ts';
-export const fixtureAt='2026-12-03T01:24:00.000Z';
-export async function seedFixture(){
-  if(mode!=='fixture')throw Error('샘플 데이터는 fixture 환경 전용입니다.');
-  await transaction(async c=>{
+export const fixtureAt = '2026-12-03T01:24:00.000Z';
+export async function seedFixture() {
+  if (mode !== 'fixture') throw Error('샘플 데이터는 fixture 환경 전용입니다.');
+  await transaction(async (c) => {
     await c.query('SELECT pg_advisory_xact_lock(4172502)');
-    if((await c.query("SELECT 1 FROM worker_state WHERE key='fixture-seeded'")).rowCount)return;
-    const holdings=[
-      {symbol:'005930',name:'삼성전자',market:'KR',exchange:'KRX',quantity:200,valueKrw:15720000,weightPct:30},
-      {symbol:'000660',name:'SK하이닉스',market:'KR',exchange:'KRX',quantity:60,valueKrw:7860000,weightPct:15},
-      {symbol:'AAPL',name:'Apple',market:'US',exchange:'NASD',quantity:40,valueKrw:10480000,weightPct:20},
-      {symbol:'MSFT',name:'Microsoft',market:'US',exchange:'NASD',quantity:15,valueKrw:7860000,weightPct:15},
+    if ((await c.query("SELECT 1 FROM worker_state WHERE key='fixture-seeded'")).rowCount) return;
+    const holdings = [
+      {
+        symbol: '005930',
+        name: '삼성전자',
+        market: 'KR',
+        exchange: 'KRX',
+        quantity: 200,
+        valueKrw: 15720000,
+        weightPct: 30,
+      },
+      {
+        symbol: '000660',
+        name: 'SK하이닉스',
+        market: 'KR',
+        exchange: 'KRX',
+        quantity: 60,
+        valueKrw: 7860000,
+        weightPct: 15,
+      },
+      {
+        symbol: 'AAPL',
+        name: 'Apple',
+        market: 'US',
+        exchange: 'NASD',
+        quantity: 40,
+        valueKrw: 10480000,
+        weightPct: 20,
+      },
+      {
+        symbol: 'MSFT',
+        name: 'Microsoft',
+        market: 'US',
+        exchange: 'NASD',
+        quantity: 15,
+        valueKrw: 7860000,
+        weightPct: 15,
+      },
     ];
-    const values=[50000000,50400000,50100000,50800000,50700000,51200000,51000000,51700000,51500000,52100000,51900000,52400000];
-    for(const [i,v] of values.entries()){
-      const stamp=i===values.length-1?fixtureAt:new Date(Date.UTC(2026,10,3+i*2,6,30)).toISOString();
-      await c.query('INSERT INTO valuations(as_of,nav,cash_krw,fx,holdings,note) VALUES($1,$2,$3,$4,$5,$6)',[stamp,v,i===11?10480000:null,i===11?1310:null,JSON.stringify(i===11?holdings:[]),'합성 계좌 · 외부 입출금 없음']);
+    const values = [
+      50000000, 50400000, 50100000, 50800000, 50700000, 51200000, 51000000, 51700000, 51500000, 52100000,
+      51900000, 52400000,
+    ];
+    for (const [i, v] of values.entries()) {
+      const stamp =
+        i === values.length - 1 ? fixtureAt : new Date(Date.UTC(2026, 10, 3 + i * 2, 6, 30)).toISOString();
+      await c.query('INSERT INTO valuations(as_of,nav,cash_krw,fx,holdings,note) VALUES($1,$2,$3,$4,$5,$6)', [
+        stamp,
+        v,
+        i === 11 ? 10480000 : null,
+        i === 11 ? 1310 : null,
+        JSON.stringify(i === 11 ? holdings : []),
+        '합성 계좌 · 외부 입출금 없음',
+      ]);
     }
-    for(const [market,symbol,name,price,currency,quality,time] of [
-      ['KR','005930','삼성전자',78600,'KRW','체결 구독 예시',fixtureAt],['KR','000660','SK하이닉스',131000,'KRW','체결 구독 예시',fixtureAt],
-      ['US','AAPL','Apple',200,'USD','최근 조회 예시','2026-12-03T01:20:00Z'],['US','MSFT','Microsoft',400,'USD','최근 조회 예시','2026-12-03T01:20:00Z'],
-      ['KR','KOSPI','코스피',3218.40,'POINT','전일 종가 예시','2026-12-02T06:30:00Z'],['KR','KOSDAQ','코스닥',842.16,'POINT','전일 종가 예시','2026-12-02T06:30:00Z'],
-      ['US','COMP','나스닥 종합',20145.30,'POINT','정규장 종가 예시','2026-12-02T21:00:00Z'],['US','DJI','다우',45602.10,'POINT','정규장 종가 예시','2026-12-02T21:00:00Z'],['US','SPX','S&P 500',6425.80,'POINT','정규장 종가 예시','2026-12-02T21:00:00Z']]){
-      await c.query('INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of,source_time) VALUES($1,$2,$3,$4,$5,$6,$7,$7)',[market,symbol,name,price,currency,quality,time]);
+    for (const [market, symbol, name, price, currency, quality, time] of [
+      ['KR', '005930', '삼성전자', 78600, 'KRW', '체결 구독 예시', fixtureAt],
+      ['KR', '000660', 'SK하이닉스', 131000, 'KRW', '체결 구독 예시', fixtureAt],
+      ['US', 'AAPL', 'Apple', 200, 'USD', '최근 조회 예시', '2026-12-03T01:20:00Z'],
+      ['US', 'MSFT', 'Microsoft', 400, 'USD', '최근 조회 예시', '2026-12-03T01:20:00Z'],
+      ['KR', 'KOSPI', '코스피', 3218.4, 'POINT', '전일 종가 예시', '2026-12-02T06:30:00Z'],
+      ['KR', 'KOSDAQ', '코스닥', 842.16, 'POINT', '전일 종가 예시', '2026-12-02T06:30:00Z'],
+      ['US', 'COMP', '나스닥 종합', 20145.3, 'POINT', '정규장 종가 예시', '2026-12-02T21:00:00Z'],
+      ['US', 'DJI', '다우', 45602.1, 'POINT', '정규장 종가 예시', '2026-12-02T21:00:00Z'],
+      ['US', 'SPX', 'S&P 500', 6425.8, 'POINT', '정규장 종가 예시', '2026-12-02T21:00:00Z'],
+    ]) {
+      await c.query(
+        'INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of,source_time) VALUES($1,$2,$3,$4,$5,$6,$7,$7)',
+        [market, symbol, name, price, currency, quality, time],
+      );
     }
-    await c.query("INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,created_at) VALUES('D-024','KR','005930','삼성전자','KRX','2026-12-03','buy',10,78600,'장전 예시에서 거래량·가격 이력을 검토한 후보입니다. 실제 투자 판단이 아닙니다.', '[\"fixture-market\"]','2026-12-02T23:40Z')");
-    await c.query("INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,filled,filled_amount,status,broker_id,trading_date,created_at,updated_at) VALUES('O-017','D-024','KR','005930','KRX','buy',10,78600,6,471600,'partial','SIM-017','2026-12-03','2026-12-03T00:00Z','2026-12-03T00:07Z')");
-    await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES('fixture-accepted','O-017','2026-12-03T00:00Z','접수','지정가 78,600원 · 10주'),('F-021','O-017','2026-12-03T00:07Z','부분체결','누적 6주 · 잔량 4주 · 비용 전 471,600원')");
-    await c.query("INSERT INTO research(id,market,title,summary,as_of,model_allowed) VALUES('fixture-market','KR','장전 모의 데이터','가격과 거래량을 검토하는 재생 예시','2026-12-02T23:35Z',true)");
-    await c.query("INSERT INTO reports(id,title,body,as_of,sources) VALUES('R-014','모의계좌 장중 평가 예시','전체 평가액 52,400,000원, 시작 대비 +4.80%. 삼성전자 10주 중 6주 체결, 나머지 4주는 미체결입니다.','2026-12-03T01:24Z','[\"D-024\",\"O-017\",\"F-021\"]')");
+    await c.query(
+      "INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,created_at) VALUES('D-024','KR','005930','삼성전자','KRX','2026-12-03','buy',10,78600,'장전 예시에서 거래량·가격 이력을 검토한 후보입니다. 실제 투자 판단이 아닙니다.', '[\"fixture-market\"]','2026-12-02T23:40Z')",
+    );
+    await c.query(
+      "INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,filled,filled_amount,status,broker_id,trading_date,created_at,updated_at) VALUES('O-017','D-024','KR','005930','KRX','buy',10,78600,6,471600,'partial','SIM-017','2026-12-03','2026-12-03T00:00Z','2026-12-03T00:07Z')",
+    );
+    await c.query(
+      "INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES('fixture-accepted','O-017','2026-12-03T00:00Z','접수','지정가 78,600원 · 10주'),('F-021','O-017','2026-12-03T00:07Z','부분체결','누적 6주 · 잔량 4주 · 비용 전 471,600원')",
+    );
+    await c.query(
+      "INSERT INTO research(id,market,title,summary,as_of,model_allowed) VALUES('fixture-market','KR','장전 모의 데이터','가격과 거래량을 검토하는 재생 예시','2026-12-02T23:35Z',true)",
+    );
+    await c.query(
+      "INSERT INTO reports(id,title,body,as_of,sources) VALUES('R-014','모의계좌 장중 평가 예시','전체 평가액 52,400,000원, 시작 대비 +4.80%. 삼성전자 10주 중 6주 체결, 나머지 4주는 미체결입니다.','2026-12-03T01:24Z','[\"D-024\",\"O-017\",\"F-021\"]')",
+    );
     await c.query("INSERT INTO worker_state(key,value) VALUES('fixture-seeded','true')");
   });
 }

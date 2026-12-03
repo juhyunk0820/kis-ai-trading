@@ -2,27 +2,71 @@ import { db, transaction } from './db.ts';
 import { mode, credentials } from './config.ts';
 import { portfolioHistory } from './performance.ts';
 export async function snapshot() {
-  const s=await transaction(async c=>{
+  const s = await transaction(async (c) => {
     await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
-    const q=async(sql:string)=>(await c.query(sql)).rows;
-    const [v]=await q('SELECT * FROM valuations ORDER BY as_of DESC LIMIT 1');
-    const [settings]=await q('SELECT * FROM settings');
-    const series=await q(`SELECT DISTINCT ON ((as_of AT TIME ZONE 'Asia/Seoul')::date) as_of AS at,
+    const q = async (sql: string) => (await c.query(sql)).rows;
+    const [v] = await q('SELECT * FROM valuations ORDER BY as_of DESC LIMIT 1');
+    const [settings] = await q('SELECT * FROM settings');
+    const series = await q(`SELECT DISTINCT ON ((as_of AT TIME ZONE 'Asia/Seoul')::date) as_of AS at,
       ((as_of AT TIME ZONE 'Asia/Seoul')::date)::text AS day,nav::float8 AS "valueKrw" FROM valuations
       ORDER BY (as_of AT TIME ZONE 'Asia/Seoul')::date,as_of DESC`);
-    const cashFlows=await q('SELECT day::text,external_krw::float8 AS cash FROM returns_ledger');
-    const returns=portfolioHistory(series.map(v=>({day:v.day,valueKrw:v.valueKrw})),new Map(cashFlows.map(r=>[r.day,r.cash])),mode==='fixture');
-    const history=series.map((v,i)=>({...v,returnPct:returns[i]})).slice(-365);
-    const orders=await q('SELECT id,symbol,side,market,quantity,filled,price::float8,filled_amount::float8 AS "filledAmount", (CASE WHEN side=\'sell\' AND filled>0 THEN filled_amount-filled*cost_basis END)::float8 AS "realizedGross", status, created_at AS "createdAt" FROM orders ORDER BY created_at DESC LIMIT 200');
-    const quotes=await q('SELECT symbol,name,market,price::float8,currency,quality,as_of AS "asOf",source_time AS "sourceTime" FROM latest_quotes ORDER BY market,symbol');
-    const candidates=await q('SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,trading_date::text AS "tradingDate" FROM candidates ORDER BY created_at DESC LIMIT 100');
-    const reports=await q('SELECT id,title,body,as_of AS "asOf",sources FROM reports ORDER BY as_of DESC LIMIT 100');
-    const events=await q('SELECT id::text,order_id AS "orderId",occurred_at AS "asOf",event,detail FROM journal ORDER BY occurred_at DESC,id DESC LIMIT 100');
-    const state=await q('SELECT key,value,updated_at AS "updatedAt" FROM worker_state ORDER BY key');
-    const cash=v?.cash_krw==null?null:Number(v.cash_krw);const nav=v?.nav==null?null:Number(v.nav);
-    const news=await q('SELECT id,market,title,summary,source_url AS url,as_of AS "asOf" FROM research ORDER BY as_of DESC LIMIT 60');
-    return {mode,news,accountDetails:v?.account_details??{},asOf:v?.as_of??null,navKrw:nav,cashKrw:cash,returnPct:returns.at(-1)??null,valuationNote:v?.note??'계좌 자료 대기',holdings:v?.holdings??[],orders,quotes,candidates,reports,history,journal:events,state,running:settings.running,liveEnabled:settings.live_enabled,reportTimes:settings.report_times};
+    const cashFlows = await q('SELECT day::text,external_krw::float8 AS cash FROM returns_ledger');
+    const returns = portfolioHistory(
+      series.map((v) => ({ day: v.day, valueKrw: v.valueKrw })),
+      new Map(cashFlows.map((r) => [r.day, r.cash])),
+      mode === 'fixture',
+    );
+    const history = series.map((v, i) => ({ ...v, returnPct: returns[i] })).slice(-365);
+    const orders = await q(
+      'SELECT id,symbol,side,market,quantity,filled,price::float8,filled_amount::float8 AS "filledAmount", (CASE WHEN side=\'sell\' AND filled>0 THEN filled_amount-filled*cost_basis END)::float8 AS "realizedGross", status, created_at AS "createdAt" FROM orders ORDER BY created_at DESC LIMIT 200',
+    );
+    const quotes = await q(
+      'SELECT symbol,name,market,price::float8,currency,quality,as_of AS "asOf",source_time AS "sourceTime" FROM latest_quotes ORDER BY market,symbol',
+    );
+    const candidates = await q(
+      'SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,trading_date::text AS "tradingDate" FROM candidates ORDER BY created_at DESC LIMIT 100',
+    );
+    const reports = await q(
+      'SELECT id,title,body,as_of AS "asOf",sources FROM reports ORDER BY as_of DESC LIMIT 100',
+    );
+    const events = await q(
+      'SELECT id::text,order_id AS "orderId",occurred_at AS "asOf",event,detail FROM journal ORDER BY occurred_at DESC,id DESC LIMIT 100',
+    );
+    const state = await q('SELECT key,value,updated_at AS "updatedAt" FROM worker_state ORDER BY key');
+    const cash = v?.cash_krw == null ? null : Number(v.cash_krw);
+    const nav = v?.nav == null ? null : Number(v.nav);
+    const news = await q(
+      'SELECT id,market,title,summary,source_url AS url,as_of AS "asOf" FROM research ORDER BY as_of DESC LIMIT 60',
+    );
+    return {
+      mode,
+      news,
+      accountDetails: v?.account_details ?? {},
+      asOf: v?.as_of ?? null,
+      navKrw: nav,
+      cashKrw: cash,
+      returnPct: returns.at(-1) ?? null,
+      valuationNote: v?.note ?? '계좌 자료 대기',
+      holdings: v?.holdings ?? [],
+      orders,
+      quotes,
+      candidates,
+      reports,
+      history,
+      journal: events,
+      state,
+      running: settings.running,
+      liveEnabled: settings.live_enabled,
+      reportTimes: settings.report_times,
+    };
   });
-  const secrets=await credentials();return {...s,ready:mode==='fixture'||!!secrets.kis,axReady:mode==='fixture'||!!secrets.openai};
+  const secrets = await credentials();
+  return {
+    ...s,
+    ready: mode === 'fixture' || !!secrets.kis,
+    axReady: mode === 'fixture' || !!secrets.openai,
+  };
 }
-export async function audit(action:string, detail:string){await db.query('INSERT INTO activity(action,detail) VALUES($1,$2)',[action,detail]);}
+export async function audit(action: string, detail: string) {
+  await db.query('INSERT INTO activity(action,detail) VALUES($1,$2)', [action, detail]);
+}

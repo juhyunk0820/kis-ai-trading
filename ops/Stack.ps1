@@ -15,9 +15,11 @@ switch ($Action) {
     'reload' {
         $container = Invoke-TradingCompose @('ps','--quiet','app')
         if (-not $container) { throw 'Start the selected stack before reloading its settings.' }
-        $activeImage = & docker inspect --format '{{.Config.Image}}' $container
-        if ($LASTEXITCODE -ne 0 -or -not $activeImage) { throw 'Cannot identify the current server image.' }
-        $env:TRADING_IMAGE = $activeImage
+        $activeId = & docker inspect --format '{{.Image}}' $container
+        if ($LASTEXITCODE -ne 0 -or $activeId -cnotmatch '^sha256:[0-9a-f]{64}$') { throw 'Cannot identify the current server image.' }
+        $env:TRADING_IMAGE = 'kis-ai-trading-cache:sha-' + $activeId.Substring(7)
+        & docker image tag $activeId $env:TRADING_IMAGE
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot preserve the current server image.' }
         Invoke-TradingCompose @('up','--no-build','--pull','never','--no-deps','--force-recreate','--detach','--wait','--wait-timeout','150','app')
     }
     'up' {

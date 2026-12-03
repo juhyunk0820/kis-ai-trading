@@ -60,6 +60,7 @@ services:
     networks: [trading]
   gateway:
     image: ${TRADING_IMAGE:-kis-ai-trading:local}
+    pull_policy: never
     command: ["node", "ops/gateway.mjs"]
     init: true
     restart: unless-stopped

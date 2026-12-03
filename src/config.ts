@@ -25,6 +25,9 @@ export async function credentials(): Promise<Secrets> {
 export async function ownerPassword(): Promise<string | null> {
   const file = process.env.OWNER_PASSWORD_FILE;
   if (!file) return null;
-  try { return (await readFile(file, 'utf8')).trim() || null; }
-  catch { return null; }
+  try {
+    return (await readFile(file, 'utf8')).trim() || null;
+  } catch {
+    return null;
+  }
 }

@@ -1,0 +1,90 @@
+name: kis-ai-${DEPLOY_ENV:-development}-${APP_MODE:-fixture}
+services:
+  db:
+    image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: trading
+      POSTGRES_USER: trading
+      POSTGRES_PASSWORD_FILE: /run/secrets/db-password
+    secrets:
+      - db-password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "trading", "-d", "trading"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks: [trading]
+  app:
+    build: .
+    image: ${TRADING_IMAGE:-kis-ai-trading:local}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp"]
+    environment:
+      PORT: "8080"
+      APP_MODE: ${APP_MODE:-fixture}
+      DEPLOY_ENV: ${DEPLOY_ENV:-development}
+      DATA_DIR: /var/lib/trading
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: trading
+      DB_USER: trading
+      DB_PASSWORD_FILE: /run/secrets/db-password
+      OWNER_PASSWORD_FILE: /run/secrets/owner-password
+    volumes:
+      - type: bind
+        source: ${TRADING_STATE:?Run ops/Stack.ps1 first}/data
+        target: /var/lib/trading
+        read_only: false
+        bind:
+          create_host_path: false
+    secrets:
+      - db-password
+      - owner-password
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 8s
+      timeout: 5s
+      retries: 12
+      start_period: 12s
+    stop_grace_period: 45s
+    networks: [trading]
+  gateway:
+    image: ${TRADING_IMAGE:-kis-ai-trading:local}
+    command: ["node", "ops/gateway.mjs"]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:${TRADING_PORT:-18765}:8080"
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 8
+    networks: [edge, trading]
+volumes:
+  postgres-data:
+networks:
+  edge: {}
+  trading:
+    internal: ${TRADING_INTERNAL:-true}
+secrets:
+  db-password:
+    file: ${TRADING_STATE:?Run ops/Stack.ps1 first}/secrets/db-password
+  owner-password:
+    file: ${TRADING_STATE:?Run ops/Stack.ps1 first}/secrets/owner-password

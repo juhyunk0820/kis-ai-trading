@@ -1,0 +1,250 @@
+export type Market = string;
+export type Holding = {
+  symbol: string;
+  name: string;
+  market: Market;
+  quantity: number;
+  valueKrw: number | null;
+  weightPct: number | null;
+};
+export type Order = {
+  id: string;
+  symbol: string;
+  side: string;
+  quantity: number;
+  filled: number;
+  market?: string;
+  realizedGross?: number | null;
+  status: string;
+  price: number | null;
+};
+export type Quote = {
+  symbol: string;
+  name: string;
+  price: number | null;
+  currency: string;
+  quality: string;
+  asOf: string;
+};
+export type Candidate = {
+  id: string;
+  symbol: string;
+  name: string;
+  market: Market;
+  reason: string;
+  side: string;
+  quantity: number;
+  price: number | null;
+  tradingDate: string;
+};
+export type Report = { id: string; title: string; body: string; asOf: string };
+export type Snapshot = {
+  mode: "fixture" | "paper" | "live";
+  asOf: string;
+  navKrw: number | null;
+  returnPct: number | null;
+  cashKrw: number | null;
+  accountDetails?: {
+    cash?: { KRW?: number | null; USD?: number | null };
+    overseasSecuritiesKrw?: number | null;
+  };
+  holdings: Holding[];
+  orders: Order[];
+  quotes: Quote[];
+  candidates: Candidate[];
+  reportTimes?: string[];
+  liveEnabled?: boolean;
+  reports: Report[];
+  journal?: {
+    id: string;
+    orderId?: string;
+    asOf: string;
+    event: string;
+    detail: string;
+  }[];
+  valuationNote?: string;
+  history: { at: string; valueKrw: number | null; returnPct?: number | null }[];
+  running: boolean;
+  ready: boolean;
+};
+export type Session = { base: string; token: string };
+export type Answer = {
+  answer: string;
+  sources: { id: string; label: string }[];
+};
+
+export function serverAddress(value: string): string {
+  const address =
+    /^(https?):\/\/(\[[\da-f:]+\]|[\da-z.-]+)(?::(\d{1,5}))?\/?$/i.exec(
+      value.trim(),
+    );
+  if (!address)
+    throw new Error("도메인과 포트를 포함한 홈 서버 주소를 입력하세요.");
+  const [, scheme, host, port] = address;
+  if (port && (Number(port) < 1 || Number(port) > 65535))
+    throw new Error("포트 번호를 확인하세요.");
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(
+    host.toLowerCase(),
+  );
+  if (scheme.toLowerCase() !== "https" && !local) {
+    throw new Error("원격 서버에는 HTTPS 주소가 필요합니다.");
+  }
+  return (
+    scheme.toLowerCase() + "://" + host.toLowerCase() + (port ? ":" + port : "")
+  );
+}
+export class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+export async function request<T>(
+  base: string,
+  path: string,
+  token?: string,
+  payload?: unknown,
+): Promise<T> {
+  const abort = new AbortController();
+  const timeout = setTimeout(
+    () => abort.abort(),
+    path === "/api/ax" ? 90000 : 15000,
+  );
+  try {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    if (payload !== undefined) headers["Content-Type"] = "application/json";
+    const res = await fetch(base + path, {
+      method: payload === undefined ? "GET" : "POST",
+      headers,
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+      signal: abort.signal,
+    });
+    if (!res.ok) {
+      const errorText =
+        res.status === 401 || res.status === 403
+          ? "인증을 확인할 수 없습니다. 오너 로그인을 다시 진행하세요."
+          : res.status === 429
+            ? "호출 제한에 도달했습니다. 잠시 후 다시 시도하세요."
+            : res.status === 404 && path === "/api/demo-session"
+              ? "이 서버에는 검증용 세션이 꺼져 있습니다."
+              : "서버가 요청을 처리하지 못했습니다. 상태 코드 " + res.status;
+      throw new HttpError(res.status, errorText);
+    }
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new Error(
+      abort.signal.aborted
+        ? "응답 시간이 초과됐습니다. 서버 상태를 확인하세요."
+        : "홈 서버에 연결할 수 없습니다. 서버 주소와 사설망 연결을 확인하세요.",
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+export async function signIn(
+  address: string,
+  password: string,
+  demo: boolean,
+): Promise<Session> {
+  const base = serverAddress(address);
+  const response = await request<{ token: string }>(
+    base,
+    demo ? "/api/demo-session" : "/api/session",
+    undefined,
+    demo ? {} : { password },
+  );
+  if (!response?.token) throw new Error("세션 응답이 올바르지 않습니다.");
+  return { base, token: response.token };
+}
+export type LinkState = "연결 중" | "변경 구독" | "재접속 중";
+export function watch(
+  session: Session,
+  update: (s: Snapshot) => void,
+  state: (s: LinkState) => void,
+  fail: (e: Error) => void,
+): { refresh: () => void; close: () => void } {
+  let active = true,
+    fetching = false,
+    requested = false,
+    retries = 0;
+  let ws: WebSocket | undefined,
+    retry: ReturnType<typeof setTimeout> | undefined;
+  async function refresh() {
+    if (fetching) {
+      requested = true;
+      return;
+    }
+    fetching = true;
+    try {
+      do {
+        requested = false;
+        const data = await request<Snapshot>(
+          session.base,
+          "/api/snapshot",
+          session.token,
+        );
+        if (active) update(data);
+      } while (active && requested);
+    } catch (e) {
+      if (active)
+        fail(e instanceof Error ? e : new Error("계좌 조회에 실패했습니다."));
+    } finally {
+      fetching = false;
+    }
+  }
+  function reconnect() {
+    if (!active) return;
+    state("재접속 중");
+    retry = setTimeout(
+      connect,
+      Math.min(30000, 1000 * 2 ** Math.min(retries++, 5)),
+    );
+  }
+  function connect() {
+    if (!active) return;
+    try {
+      ws = new WebSocket(session.base.replace(/^http/, "ws") + "/api/stream");
+    } catch {
+      reconnect();
+      return;
+    }
+    ws.onopen = () => {
+      if (!active) return;
+      retries = 0;
+      ws?.send(JSON.stringify({ token: session.token }));
+      state("변경 구독");
+      void refresh();
+    };
+    ws.onmessage = (event) => {
+      if (!active || typeof event.data !== "string") return;
+      try {
+        if (JSON.parse(event.data)?.type === "changed") void refresh();
+      } catch {
+        /* Ignore incomplete stream messages. */
+      }
+    };
+    ws.onclose = reconnect;
+    ws.onerror = () => {
+      ws?.close();
+    };
+  }
+  state("연결 중");
+  void refresh();
+  connect();
+  const checkpoint = setInterval(() => {
+    if (active) void refresh();
+  }, 30000);
+  return {
+    refresh,
+    close: () => {
+      active = false;
+      if (retry !== undefined) clearTimeout(retry);
+      clearInterval(checkpoint);
+      ws?.close();
+    },
+  };
+}

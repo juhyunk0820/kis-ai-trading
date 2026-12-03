@@ -1,0 +1,37 @@
+{
+  "name": "personal-trading-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": "26.14.0"
+  },
+  "scripts": {
+    "start": "react-native start",
+    "windows": "npx @react-native-community/cli run-windows",
+    "typecheck": "tsc --noEmit",
+    "bundle": "node scripts/bundle.cjs",
+    "test": "node --test test/connection.test.mjs",
+    "build:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1"
+  },
+  "dependencies": {
+    "react": "19.2.3",
+    "react-native": "0.83.10",
+    "react-native-windows": "0.83.0"
+  },
+  "devDependencies": {
+    "@babel/core": "7.28.5",
+    "@react-native-community/cli": "20.0.2",
+    "@react-native/babel-preset": "0.83.10",
+    "@react-native/metro-config": "0.83.10",
+    "@react-native/typescript-config": "0.83.10",
+    "@types/react": "19.2.3",
+    "typescript": "5.9.3"
+  },
+  "react-native-windows": {
+    "init-windows": {
+      "name": "TradingDesk",
+      "namespace": "TradingDesk",
+      "template": "cpp-app"
+    }
+  }
+}

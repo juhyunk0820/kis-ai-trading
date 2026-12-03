@@ -1,0 +1,1111 @@
+"use strict";
+const byId = (id) => document.getElementById(id);
+const titles = {
+  home: "운용 데스크",
+  portfolio: "포트폴리오",
+  markets: "시장·후보",
+  journal: "거래 일지",
+  ax: "AX·보고서",
+  account: "운영·계좌",
+};
+const modes = {
+  fixture: "검증용 합성 계좌",
+  paper: "KIS 모의계좌",
+  live: "KIS 실전계좌",
+};
+const states = {
+  planned: "판단 저장",
+  pending: "대기",
+  intent: "전송 준비",
+  submitting: "전송 중",
+  accepted: "접수",
+  submitted: "접수",
+  partial: "부분체결",
+  filled: "전량 체결",
+  cancelled: "취소",
+  rejected: "거절",
+  unknown: "전송 결과 확인 중",
+  uncertain: "전송 결과 확인 중",
+};
+const labels = {
+  KR: "국내",
+  US: "미국",
+  buy: "매수",
+  sell: "매도",
+  POINT: "pt",
+};
+const marketName = (value) => labels[value] || value || "—";
+const esc = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const fmt = (value) =>
+  value != null && Number.isFinite(Number(value))
+    ? new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 3 }).format(value)
+    : "—";
+const krw = (value) => (value == null ? "—" : fmt(value) + "원");
+const percent = (value) =>
+  value == null ? "—" : (value > 0 ? "+" : "") + Number(value).toFixed(2) + "%";
+const clock = (value) =>
+  value && Number.isFinite(Date.parse(value))
+    ? new Intl.DateTimeFormat("ko-KR", {
+        dateStyle: "short",
+        timeStyle: "medium",
+        timeZone: "Asia/Seoul",
+        hour12: false,
+      }).format(new Date(value)) + " KST"
+    : "확인 전";
+const detailButton = (kind, key, title) =>
+  '<button class="ref" data-detail="' +
+  esc(kind) +
+  '" data-key="' +
+  esc(key) +
+  '" type="button">' +
+  esc(title) +
+  "</button>";
+const go = (key, title) =>
+  '<button data-page="' +
+  esc(key) +
+  '" type="button">' +
+  esc(title) +
+  "</button>";
+const note = (text) => '<p class="meta">' + esc(text) + "</p>";
+const panel = (title, body, action = "") =>
+  '<section class="panel"><div class="panel-head"><h2>' +
+  esc(title) +
+  "</h2>" +
+  action +
+  "</div>" +
+  body +
+  "</section>";
+const row = (name, sub, value) =>
+  '<div class="row"><div><strong>' +
+  esc(name) +
+  "</strong>" +
+  (sub ? "<small>" + esc(sub) + "</small>" : "") +
+  "</div><span>" +
+  esc(value) +
+  "</span></div>";
+const dataRows = (headers, rows) =>
+  '<div class="tablewrap"><table><thead><tr>' +
+  headers.map((h) => '<th scope="col">' + esc(h) + "</th>").join("") +
+  "</tr></thead><tbody>" +
+  rows
+    .map(
+      (cells) =>
+        "<tr>" +
+        cells.map((cell) => "<td>" + cell + "</td>").join("") +
+        "</tr>",
+    )
+    .join("") +
+  "</tbody></table></div>";
+const input = (label, name, type, value = "", extra = "") =>
+  "<label>" +
+  esc(label) +
+  '<input name="' +
+  name +
+  '" type="' +
+  type +
+  '" value="' +
+  esc(value) +
+  '" ' +
+  extra +
+  "></label>";
+const form = (name, fields, submit) =>
+  '<form class="action-form" data-form="' +
+  name +
+  '">' +
+  fields +
+  '<button class="primary">' +
+  esc(submit) +
+  "</button></form>";
+const password = () =>
+  input(
+    "오너 비밀번호 재확인",
+    "password",
+    "password",
+    "",
+    'required autocomplete="off"',
+  );
+const refList = (sources) =>
+  '<div class="refs">' +
+  (Array.isArray(sources) ? sources : [])
+    .map((item) =>
+      detailButton(
+        "source",
+        typeof item === "string" ? item : item.id,
+        typeof item === "string" ? item : item.label + " · " + item.id,
+      ),
+    )
+    .join("") +
+  "</div>";
+let session = "",
+  snapshot = null,
+  page = "home",
+  epoch = 0,
+  ws,
+  retry,
+  checkpoint,
+  timer,
+  toastTimer,
+  attempts = 0,
+  loading = false,
+  dirty = false,
+  chat = [],
+  dialogContext = null,
+  busy = false,
+  marketFilter = "전체";
+function feedback(message, error = false) {
+  clearTimeout(toastTimer);
+  const f = byId("feedback");
+  f.textContent = message;
+  f.dataset.error = String(error);
+  f.hidden = !message;
+  if (!error) toastTimer = setTimeout(() => (f.hidden = true), 4500);
+}
+async function request(path, body, credential = session) {
+  const ac = new AbortController(),
+    timeout = setTimeout(() => ac.abort(), path === "/api/ax" ? 90000 : 20000);
+  try {
+    const headers = { Accept: "application/json" };
+    if (credential) headers.Authorization = "Bearer " + credential;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const response = await fetch(path, {
+      method: body === undefined ? "GET" : "POST",
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: ac.signal,
+      cache: "no-store",
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      const e = Error(result.error || "서버 요청 실패");
+      e.status = response.status;
+      throw e;
+    }
+    return result;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+function signOut() {
+  epoch++;
+  session = "";
+  snapshot = null;
+  chat = [];
+  page = "home";
+  dirty = false;
+  loading = false;
+  busy = false;
+  clearTimeout(retry);
+  clearTimeout(timer);
+  timer = null;
+  attempts = 0;
+  clearInterval(checkpoint);
+  if (ws) ws.close();
+  if (byId("detail").open) byId("detail").close();
+  byId("desk").hidden = true;
+  byId("login").hidden = false;
+  byId("status").textContent = "개인 홈 서버";
+  byId("data").replaceChildren();
+  byId("actions").replaceChildren();
+  byId("dialogBody").replaceChildren();
+  dialogContext = null;
+}
+async function login(path, body) {
+  if (busy) return;
+  busy = true;
+  try {
+    const result = await request(path, body, "");
+    if (!result.token) throw Error("세션을 열 수 없습니다.");
+    session = result.token;
+    epoch++;
+    byId("password").value = "";
+    byId("login").hidden = true;
+    byId("desk").hidden = false;
+    feedback("");
+    navigate("home");
+    connect(epoch);
+    await refresh();
+    checkpoint = setInterval(refresh, 30000);
+  } catch (e) {
+    feedback(e.message, true);
+  } finally {
+    busy = false;
+  }
+}
+function connect(id) {
+  if (id !== epoch || !session) return;
+  byId("link").textContent = attempts ? "재접속 중" : "구독 연결 중";
+  const current = new WebSocket(
+    (location.protocol === "https:" ? "wss://" : "ws://") +
+      location.host +
+      "/api/stream",
+  );
+  ws = current;
+  current.onopen = () => {
+    if (id !== epoch) return;
+    current.send(JSON.stringify({ token: session }));
+  };
+  current.onmessage = (event) => {
+    if (id !== epoch) return;
+    let msg;
+    try {
+      msg = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (msg.type === "changed") {
+      attempts = 0;
+      byId("link").textContent = "변경 구독 중";
+      queueRefresh();
+    }
+  };
+  current.onclose = (e) => {
+    if (id !== epoch || !session) return;
+    if (e.code === 1008) {
+      signOut();
+      feedback("세션이 만료됐습니다. 다시 로그인하세요.", true);
+      return;
+    }
+    byId("link").textContent = "재접속 중";
+    retry = setTimeout(
+      () => connect(id),
+      Math.min(30000, 1000 * 2 ** Math.min(5, attempts++)),
+    );
+  };
+  current.onerror = () => {};
+}
+function queueRefresh() {
+  if (!timer)
+    timer = setTimeout(() => {
+      timer = null;
+      void refresh();
+    }, 120);
+}
+async function refresh() {
+  if (!session) return;
+  if (loading) {
+    dirty = true;
+    return;
+  }
+  loading = true;
+  const id = epoch;
+  try {
+    do {
+      dirty = false;
+      const value = await request("/api/snapshot");
+      if (id !== epoch) return;
+      const prev = snapshot;
+      snapshot = value;
+      drawData();
+      if (
+        !prev ||
+        prev.mode !== value.mode ||
+        prev.liveEnabled !== value.liveEnabled ||
+        prev.running !== value.running
+      )
+        drawActions();
+    } while (dirty && id === epoch);
+  } catch (e) {
+    if (id === epoch) {
+      if (e.status === 401) signOut();
+      feedback(e.message, true);
+    }
+  } finally {
+    if (id === epoch) loading = false;
+  }
+}
+function navigate(to) {
+  if (!Object.hasOwn(titles, to)) return;
+  page = to;
+  byId("heading").textContent = titles[page];
+  byId("menu").innerHTML = Object.entries(titles)
+    .map(
+      ([key, label]) =>
+        '<button type="button" data-page="' +
+        key +
+        '" ' +
+        (key === page ? 'aria-current="page"' : "") +
+        ">" +
+        esc(label) +
+        "</button>",
+    )
+    .join("");
+  drawData();
+  drawActions();
+}
+function chart(points, key, format) {
+  const usable = points.map((p) => p[key]);
+  const valid = usable.filter(Number.isFinite);
+  if (valid.length < 2)
+    return note("비교할 평가 이력 두 건 이상이 필요합니다.");
+  const min = Math.min(...valid),
+    max = Math.max(...valid),
+    groups = [];
+  let group = [];
+  usable.forEach((v, i) => {
+    if (!Number.isFinite(v)) {
+      if (group.length) groups.push(group);
+      group = [];
+      return;
+    }
+    group.push(
+      (3 + (i * 634) / Math.max(1, points.length - 1)).toFixed(2) +
+        "," +
+        (max === min ? 68 : 119 - ((v - min) / (max - min)) * 108).toFixed(2),
+    );
+  });
+  if (group.length) groups.push(group);
+  return (
+    '<svg class="curve" viewBox="0 0 640 126" preserveAspectRatio="none" role="img" aria-label="' +
+    esc("최저 " + format(min) + " · 최고 " + format(max)) +
+    '">' +
+    [14, 65, 118]
+      .map((y) => '<line x1="0" x2="640" y1="' + y + '" y2="' + y + '"/>')
+      .join("") +
+    groups.map((g) => '<polyline points="' + g.join(" ") + '"/>').join("") +
+    '</svg><div class="split meta"><span>' +
+    esc(clock(points[0].at).split(" KST")[0]) +
+    "</span><span>" +
+    esc(format(valid.at(-1))) +
+    "</span></div>"
+  );
+}
+function home(s) {
+  const idx = s.quotes.filter(
+    (q) =>
+      q.currency === "POINT" ||
+      ["KOSPI", "KOSDAQ", "COMP", "DJI", "SPX"].includes(q.symbol),
+  );
+  const tape =
+    '<div class="tickers">' +
+    (idx.length
+      ? idx
+          .map(
+            (q) =>
+              '<div class="ticker"><small>' +
+              esc(q.name) +
+              "</small><strong>" +
+              esc(fmt(q.price)) +
+              "</strong><small>" +
+              esc(q.quality) +
+              "</small></div>",
+          )
+          .join("")
+      : note("주요 지수 수신 대기")) +
+    "</div>";
+  const latest = s.orders[0];
+  return (
+    tape +
+    '<div class="grid">' +
+    panel(
+      "원화 환산 평가액",
+      '<div class="metric">' +
+        esc(krw(s.navKrw)) +
+        '</div><p class="' +
+        (s.returnPct < 0 ? "loss" : "gain") +
+        '">' +
+        esc(percent(s.returnPct)) +
+        " 기간 수익률</p>" +
+        chart(s.history, "valueKrw", krw),
+      go("portfolio", "포트폴리오"),
+    ) +
+    panel(
+      "최근 주문",
+      latest
+        ? '<div class="metric">' +
+            esc(latest.symbol) +
+            "</div>" +
+            row(
+              marketName(latest.side),
+              states[latest.status] || latest.status,
+              fmt(latest.filled) + " / " + fmt(latest.quantity) + "주",
+            ) +
+            detailButton("order", latest.id, "주문 추적")
+        : note("접수된 주문이 없습니다."),
+    ) +
+    '</div><div class="grid">' +
+    panel(
+      "보유 자산",
+      s.holdings
+        .slice(0, 4)
+        .map((h) =>
+          row(h.name, h.symbol, percent(h.weightPct).replace("+", "")),
+        )
+        .join("") + row("현금", "원화 환산", krw(s.cashKrw)),
+      go("portfolio", "전체 보기"),
+    ) +
+    panel(
+      "운용 상태",
+      row("자동매매", "신규 주문", s.running ? "가동 중" : "일시중지") +
+        row("장전 후보", "국내·미국", s.candidates.length + "건") +
+        row("최근 평가서", "", s.reports[0]?.title || "발행 대기"),
+      go("account", "계좌 관리"),
+    ) +
+    "</div>"
+  );
+}
+function portfolio(s) {
+  const valid = s.history.filter((p) => p.returnPct != null).length >= 2;
+  const hist = s.history.map((p) => ({
+    ...p,
+    returnPct:
+      p.returnPct ??
+      (s.mode === "fixture" && s.history[0]?.valueKrw > 0 && p.valueKrw != null
+        ? (p.valueKrw / s.history[0].valueKrw - 1) * 100
+        : null),
+  }));
+  const has = valid || hist.filter((p) => p.returnPct != null).length >= 2;
+  return (
+    '<div class="grid">' +
+    panel(
+      "기간 수익률",
+      '<div class="metric">' +
+        esc(percent(s.returnPct)) +
+        "</div>" +
+        (has
+          ? chart(hist, "returnPct", percent)
+          : note("입출금과 평가 기록이 확인되면 수익률을 표시합니다.")),
+    ) +
+    panel(
+      "평가 이력",
+      '<div class="metric">' +
+        esc(krw(s.navKrw)) +
+        "</div>" +
+        chart(s.history, "valueKrw", krw),
+    ) +
+    "</div>" +
+    (s.accountDetails?.cash || s.accountDetails?.overseasSecuritiesKrw != null
+      ? panel(
+          "확인된 계좌 잔액",
+          row("원화 현금", "", krw(s.accountDetails.cash?.KRW)) +
+            row(
+              "달러 현금",
+              "",
+              s.accountDetails.cash?.USD == null
+                ? "—"
+                : fmt(s.accountDetails.cash.USD) + " USD",
+            ) +
+            row(
+              "해외 유가증권",
+              "원화 평가",
+              krw(s.accountDetails.overseasSecuritiesKrw),
+            ),
+        )
+      : "") +
+    panel(
+      "보유 종목과 비중",
+      s.holdings.length
+        ? dataRows(
+            ["종목", "시장", "수량", "평가액", "비중"],
+            s.holdings.map((h) => [
+              detailButton("holding", h.market + "/" + h.symbol, h.name),
+              esc(marketName(h.market)),
+              esc(fmt(h.quantity)) + "주",
+              esc(krw(h.valueKrw)),
+              esc(fmt(h.weightPct)) + "%",
+            ]),
+          ) + row("현금", "원화 환산", krw(s.cashKrw))
+        : note("조회된 보유 종목이 없습니다."),
+    ) +
+    note(s.valuationNote || "")
+  );
+}
+function markets(s) {
+  const items = s.candidates.filter(
+    (c) => marketFilter === "전체" || marketFilter === c.market,
+  );
+  return (
+    panel(
+      "시장 시세",
+      s.quotes.length
+        ? dataRows(
+            ["종목·지수", "시장", "가격", "수신 방식", "기준 시각"],
+            s.quotes.map((q) => [
+              esc(q.name),
+              esc(marketName(q.market)),
+              esc(fmt(q.price) + " " + marketName(q.currency)),
+              esc(q.quality),
+              esc(clock(q.sourceTime || q.asOf)),
+            ]),
+          )
+        : note("시세 수신 대기"),
+    ) +
+    panel(
+      "장전 판단",
+      '<div class="controls">' +
+        ["전체", "KR", "US"]
+          .map(
+            (v) =>
+              '<button data-filter="' +
+              v +
+              '" aria-pressed="' +
+              (v === marketFilter) +
+              '">' +
+              esc(marketName(v)) +
+              "</button>",
+          )
+          .join("") +
+        "</div>" +
+        (items.length
+          ? items
+              .map(
+                (c) =>
+                  '<div class="row"><div><strong>' +
+                  esc(c.name) +
+                  "</strong><small>" +
+                  esc(c.reason) +
+                  "</small></div>" +
+                  detailButton("candidate", c.id, "판단 근거") +
+                  "</div>",
+              )
+              .join("")
+          : note("선택한 시장의 후보가 없습니다.")),
+    ) +
+    panel(
+      "시장 자료",
+      s.news?.length
+        ? s.news
+            .map(
+              (n) =>
+                '<div class="row"><div><strong>' +
+                esc(n.title) +
+                "</strong><small>" +
+                esc(clock(n.asOf)) +
+                "</small></div>" +
+                detailButton("news", n.id, "자료 열기") +
+                "</div>",
+            )
+            .join("")
+        : note("수집된 시장 자료가 없습니다."),
+    )
+  );
+}
+function journal(s) {
+  return (
+    panel(
+      "주문 기록",
+      s.orders.length
+        ? dataRows(
+            ["종목", "구분", "주문 / 체결", "상태", "상세"],
+            s.orders.map((o) => [
+              esc(o.symbol),
+              esc(marketName(o.side)),
+              esc(fmt(o.quantity) + " / " + fmt(o.filled)),
+              esc(states[o.status] || o.status),
+              detailButton("order", o.id, "주문 열기"),
+            ]),
+          )
+        : note("계좌의 주문이 없습니다."),
+    ) +
+    panel(
+      "체결·대사 일지",
+      s.journal?.length
+        ? s.journal.map((j) => row(j.event, j.detail, clock(j.asOf))).join("")
+        : note("기록된 체결 이벤트가 없습니다."),
+    )
+  );
+}
+function reports(s) {
+  return panel(
+    "평가서 보관함",
+    s.reports.length
+      ? s.reports
+          .map(
+            (r) =>
+              '<div class="row"><div><strong>' +
+              esc(r.title) +
+              "</strong><small>" +
+              esc(clock(r.asOf)) +
+              "</small></div>" +
+              detailButton("report", r.id, "평가서 열기") +
+              "</div>",
+          )
+          .join("")
+      : note("저장된 평가서가 없습니다."),
+  );
+}
+function account(s) {
+  return (
+    '<div class="grid">' +
+    panel(
+      "계좌 연결",
+      row("선택 환경", "", modes[s.mode]) +
+        row("계좌 준비", "", s.ready ? "준비됨" : "자격 등록 대기") +
+        row("AX 연결", "", s.axReady ? "준비됨" : "자격 등록 대기") +
+        row("신규 주문", "", s.running ? "가동 중" : "일시중지"),
+    ) +
+    panel(
+      "예약 및 워커",
+      row(
+        "보고서 시각",
+        "한국 시간",
+        (s.reportTimes || []).join(", ") || "설정 대기",
+      ) +
+        (s.state || [])
+          .filter((x) => x.key !== "fixture-seeded")
+          .slice(0, 12)
+          .map((x) =>
+            row(
+              x.key,
+              clock(x.updatedAt),
+              typeof x.value === "object"
+                ? JSON.stringify(x.value).slice(0, 200)
+                : String(x.value),
+            ),
+          )
+          .join(""),
+    ) +
+    "</div>"
+  );
+}
+function drawData() {
+  if (!snapshot) {
+    byId("data").innerHTML = note("홈 서버에서 계좌 상태를 조회하고 있습니다.");
+    return;
+  }
+  const s = snapshot;
+  byId("status").textContent = modes[s.mode];
+  byId("stamp").textContent = "평가 기준 " + clock(s.asOf);
+  const views = { home, portfolio, markets, journal, ax: reports, account };
+  byId("data").innerHTML =
+    (s.ready
+      ? ""
+      : '<p class="status-note">계좌 연결 대기 · 홈 서버의 자격 등록을 확인하세요.</p>') +
+    views[page](s);
+}
+function drawChat() {
+  const box = byId("chatLog");
+  if (box)
+    box.innerHTML = chat
+      .map(
+        (a) =>
+          '<div class="entry"><h3>' +
+          esc(a.question) +
+          "</h3><p>" +
+          esc(a.answer) +
+          "</p>" +
+          refList(a.sources) +
+          "</div>",
+      )
+      .join("");
+}
+function drawActions() {
+  const s = snapshot;
+  let html = "";
+  if (s && page === "ax") {
+    html =
+      panel(
+        "계좌에 질문",
+        '<div id="chatLog"></div>' +
+          form(
+            "ax",
+            '<label>질문<textarea name="question" maxlength="1600" required placeholder="보유 비중과 미체결 주문을 알려줘"></textarea></label>',
+            "AX에 질문",
+          ),
+      ) + panel("평가서 생성", form("report", "", "지금 평가서 생성"));
+  }
+  if (s && page === "account") {
+    html =
+      '<div class="grid">' +
+      panel(
+        "신규 주문 제어",
+        note("접수된 주문의 체결 상태는 중지 중에도 대조합니다.") +
+          detailButton(
+            "control",
+            s.running ? "pause" : "resume",
+            s.running ? "신규 주문 중지" : "신규 주문 재개",
+          ),
+      ) +
+      panel(
+        "보고서 발행 일정",
+        form(
+          "times",
+          input(
+            "발행 시각 (KST, 쉼표 구분)",
+            "times",
+            "text",
+            (s.reportTimes || []).join(", "),
+            'placeholder="08:30, 16:10"',
+          ),
+          "예약 저장",
+        ),
+      ) +
+      "</div>";
+    if (s.mode !== "fixture")
+      html += panel(
+        "입출금 순액 확인",
+        note(
+          "직전 평가 이후 해당 날짜 평가까지 외부 입출금의 합계를 원화로 입력하세요. 입금은 양수, 출금은 음수입니다.",
+        ) +
+          form(
+            "cashflow",
+            input("평가일 (KST)", "day", "date", "", "required") +
+              input(
+                "확인된 순액 (원)",
+                "netKrw",
+                "number",
+                "",
+                'required step="any"',
+              ),
+            "입출금 확인 저장",
+          ),
+      );
+    if (s.mode === "live")
+      html += panel(
+        "실전 거래 권한",
+        s.liveEnabled
+          ? note("실전 활성화됨 · 시장 후보별 승인 상태를 확인하세요.")
+          : detailButton("enable", "", "실전 활성화 검토"),
+      );
+  }
+  byId("actions").innerHTML = html;
+  drawChat();
+}
+function dialog(title, markup, ctx) {
+  dialogContext = ctx;
+  byId("dialogTitle").textContent = title;
+  byId("dialogBody").innerHTML = markup;
+  byId("dialogError").textContent = "";
+  if (!byId("detail").open) byId("detail").showModal();
+}
+function details(kind, id) {
+  const s = snapshot;
+  if (!s) return;
+  const all = {
+    holding: s.holdings,
+    order: s.orders,
+    candidate: s.candidates,
+    report: s.reports,
+    news: s.news || [],
+    event: s.journal || [],
+  };
+  if (kind === "source") {
+    if (id === "portfolio") {
+      dialog(
+        "포트폴리오 평가",
+        row("현재 조회 기준", clock(s.asOf), krw(s.navKrw)) +
+          row("기간 수익률", s.valuationNote, percent(s.returnPct)) +
+          row("현금", "원화 환산", krw(s.cashKrw)),
+        { kind, id },
+      );
+      return;
+    }
+    const journalEntry = all.event.find(
+      (j) => "J-" + j.id === id || j.eventKey === id,
+    );
+    if (journalEntry) return details("event", journalEntry.id);
+    for (const [type, records] of Object.entries(all)) {
+      const obj = records.find((x) => String(x.id ?? x.symbol) === String(id));
+      if (obj)
+        return details(
+          type,
+          type === "holding" ? obj.market + "/" + obj.symbol : obj.id,
+        );
+    }
+    dialog(
+      "근거 식별자",
+      row("자료 ID", "현재 조회 범위 밖에 있는 원본 기록", id),
+      { kind, id },
+    );
+    return;
+  }
+  if (kind === "control") {
+    dialog(
+      "신규 주문 " + (id === "pause" ? "중지" : "재개"),
+      row("계좌 환경", "", modes[s.mode]) +
+        form(
+          "control",
+          note("이 계좌에 적용할 운영 변경을 확인하세요."),
+          "변경 확인",
+        ),
+      { kind, id },
+    );
+    return;
+  }
+  if (kind === "enable" && s.mode === "live" && !s.liveEnabled) {
+    dialog(
+      "실전 거래 활성화",
+      form(
+        "enable",
+        note("활성화 후 승인한 후보가 실제 자금으로 주문될 수 있습니다.") +
+          password(),
+        "실전 거래 활성화 확인",
+      ),
+      { kind, id },
+    );
+    return;
+  }
+  const rec = all[kind]?.find(
+    (x) =>
+      String(kind === "holding" ? x.market + "/" + x.symbol : x.id) ===
+      String(id),
+  );
+  if (!rec) return;
+  if (kind === "holding")
+    dialog(
+      rec.name,
+      row("종목", marketName(rec.market), rec.symbol) +
+        row("수량", "", fmt(rec.quantity) + "주") +
+        row("평가액", "", krw(rec.valueKrw)) +
+        row("비중", "", fmt(rec.weightPct) + "%"),
+      { kind, id },
+    );
+  if (kind === "order") {
+    let html =
+      row("주문 ID", rec.symbol, rec.id) +
+      row(
+        marketName(rec.side),
+        "지정가",
+        fmt(rec.price) + " " + (rec.market === "US" ? "USD" : "KRW"),
+      ) +
+      row(
+        "주문 / 체결",
+        states[rec.status] || rec.status,
+        fmt(rec.quantity) + " / " + fmt(rec.filled) + "주",
+      ) +
+      (rec.side === "sell"
+        ? row(
+            "비용 전 실현손익",
+            "계좌 통화",
+            rec.realizedGross == null
+              ? "—"
+              : fmt(rec.realizedGross) +
+                  " " +
+                  (rec.market === "US" ? "USD" : "KRW"),
+          )
+        : "") +
+      (s.journal || [])
+        .filter((j) => j.orderId === rec.id)
+        .map((j) => row(j.event, j.detail, clock(j.asOf)))
+        .join("");
+    if (
+      s.mode !== "fixture" &&
+      ["unknown", "uncertain", "submitting"].includes(rec.status)
+    )
+      html += form(
+        "reconcile",
+        input("KIS 원주문번호", "brokerId", "text", "", "required") +
+          password(),
+        "주문 대조 요청",
+      );
+    dialog(rec.symbol + " 주문 상세", html, { kind, id });
+  }
+  if (kind === "candidate") {
+    let html =
+      row(
+        "종목 · 시장",
+        rec.name,
+        marketName(rec.market) + " · " + rec.symbol,
+      ) +
+      row("거래일", marketName(rec.side), rec.tradingDate) +
+      row("수량", "", fmt(rec.quantity) + "주") +
+      row(
+        "지정가",
+        "",
+        fmt(rec.price) + " " + (rec.market === "US" ? "USD" : "KRW"),
+      ) +
+      "<p>" +
+      esc(rec.reason) +
+      "</p>" +
+      refList(rec.evidence);
+    if (
+      s.mode === "live" &&
+      s.liveEnabled &&
+      rec.price > 0 &&
+      Number.isInteger(rec.quantity) &&
+      rec.quantity > 0 &&
+      ["buy", "sell"].includes(rec.side)
+    )
+      html += form("approve", password(), "표시된 실전 주문 승인");
+    dialog(rec.name + " 장전 판단", html, { kind, id, candidate: { ...rec } });
+  }
+  if (kind === "report")
+    dialog(
+      rec.title,
+      note(clock(rec.asOf)) +
+        '<p class="reportbody">' +
+        esc(rec.body) +
+        "</p>" +
+        refList(rec.sources),
+      { kind, id },
+    );
+  if (kind === "news") {
+    let url;
+    try {
+      const parsed = new URL(rec.url);
+      if (parsed.protocol === "https:") url = parsed.href;
+    } catch {}
+    dialog(
+      rec.title,
+      note(clock(rec.asOf)) +
+        "<p>" +
+        esc(rec.summary) +
+        "</p>" +
+        (url
+          ? '<a href="' +
+            esc(url) +
+            '" target="_blank" rel="noopener noreferrer">원문 보기</a>'
+          : ""),
+      { kind, id },
+    );
+  }
+  if (kind === "event")
+    dialog(
+      rec.event,
+      row("시각", rec.orderId || "", clock(rec.asOf)) +
+        "<p>" +
+        esc(rec.detail) +
+        "</p>",
+      { kind, id },
+    );
+}
+async function submitAction(event) {
+  const f = event.target.closest("form[data-form]");
+  if (!f) return;
+  event.preventDefault();
+  if (busy || !snapshot) return;
+  const values = Object.fromEntries(new FormData(f));
+  const type = f.dataset.form,
+    ctx = dialogContext,
+    s = snapshot,
+    id = epoch,
+    button = f.querySelector("button");
+  busy = true;
+  button.disabled = true;
+  try {
+    let path, body;
+    switch (type) {
+      case "ax": {
+        const question = values.question.trim();
+        if (!question) throw Error("질문을 입력하세요.");
+        const a = await request("/api/ax", { question });
+        if (id !== epoch) return;
+        chat.push({ question, ...a });
+        f.reset();
+        drawChat();
+        feedback("답변이 도착했습니다.");
+        return;
+      }
+      case "control":
+        path = "control";
+        body = { action: ctx.id };
+        break;
+      case "report":
+        path = "report";
+        body = {};
+        break;
+      case "times": {
+        const times = values.times
+          .trim()
+          .split(/[,\s]+/)
+          .filter(Boolean);
+        if (
+          times.some((v) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) ||
+          times.length !== new Set(times).size
+        )
+          throw Error("중복되지 않는 HH:mm 시각을 입력하세요.");
+        path = "report-times";
+        body = { times };
+        break;
+      }
+      case "cashflow":
+        if (s.mode === "fixture")
+          throw Error("합성 계좌는 입출금 확인 대상이 아닙니다.");
+        path = "cashflow";
+        body = { day: values.day, netKrw: Number(values.netKrw) };
+        break;
+      case "enable":
+        if (s.mode !== "live" || s.liveEnabled)
+          throw Error("활성화 상태를 다시 확인하세요.");
+        path = "live-enable";
+        body = { password: values.password, confirm: true };
+        break;
+      case "approve": {
+        const c = s.candidates.find((x) => x.id === ctx.id);
+        if (
+          s.mode !== "live" ||
+          !s.liveEnabled ||
+          !c ||
+          ["market", "symbol", "side", "quantity", "price", "tradingDate"].some(
+            (k) => c[k] !== ctx.candidate[k],
+          )
+        )
+          throw Error("표시된 주문 조건이 바뀌었습니다. 다시 검토하세요.");
+        path = "approve";
+        body = { candidateId: ctx.id, password: values.password };
+        break;
+      }
+      case "reconcile":
+        if (s.mode === "fixture")
+          throw Error("합성 계좌에서는 대조 요청을 보낼 수 없습니다.");
+        path = "reconcile";
+        body = {
+          orderId: ctx.id,
+          brokerId: values.brokerId.trim(),
+          password: values.password,
+        };
+        break;
+      default:
+        throw Error("알 수 없는 작업입니다.");
+    }
+    await request("/api/" + path, body);
+    if (id !== epoch) return;
+    if (byId("detail").open) byId("detail").close();
+    feedback("요청을 처리했습니다.");
+    await refresh();
+  } catch (e) {
+    if (id !== epoch) return;
+    if (byId("detail").open) byId("dialogError").textContent = e.message;
+    else feedback(e.message, true);
+  } finally {
+    if (id === epoch) {
+      busy = false;
+      button.disabled = false;
+      const pw = f.querySelector("input[type=password]");
+      if (pw) pw.value = "";
+    }
+  }
+}
+document.addEventListener("submit", submitAction);
+document.addEventListener("click", (event) => {
+  const el = event.target.closest("button");
+  if (!el) return;
+  if (el.dataset.page) navigate(el.dataset.page);
+  else if (el.dataset.detail) details(el.dataset.detail, el.dataset.key);
+  else if (el.dataset.filter) {
+    marketFilter = el.dataset.filter;
+    drawData();
+  }
+});
+byId("auth").onsubmit = (e) => {
+  e.preventDefault();
+  void login("/api/session", { password: byId("password").value });
+};
+byId("demo").onclick = () => login("/api/demo-session", {});
+byId("logout").onclick = () => {
+  const old = session;
+  signOut();
+  void request("/api/logout", {}, old).catch(() =>
+    feedback(
+      "로컬 세션을 닫았습니다. 서버 만료 전까지 이전 세션이 유지될 수 있습니다.",
+      true,
+    ),
+  );
+};
+byId("close").onclick = () => byId("detail").close();
+byId("detail").addEventListener("close", () => {
+  dialogContext = null;
+  byId("dialogBody").replaceChildren();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && session) void refresh();
+});
+request("/api/session-info", undefined, "")
+  .then((x) => (byId("demo").hidden = !x.demo))
+  .catch((e) => feedback(e.message, true));

@@ -1,0 +1,15 @@
+node_modules/
+.bundle/
+.vs/
+*.user
+windows/packages/
+windows/**/bin/
+windows/**/obj/
+windows/**/x64/
+windows/**/Generated\ Files/
+windows/**/Bundle/*.bundle
+windows/**/Bundle/*.json
+windows/AppPackages/
+windows/Generated Files/
+windows/**/*.binlog
+windows/**/*.log

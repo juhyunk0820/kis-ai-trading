@@ -1,0 +1,110 @@
+export type AccountMode = 'paper' | 'live';
+export type Market = 'KR' | 'US';
+export type Currency = 'KRW' | 'USD';
+export type UsExchange = 'NASD' | 'NYSE' | 'AMEX';
+
+export interface KisCredentials {
+  appKey: string;
+  appSecret: string;
+  account: string;
+  product: string;
+}
+
+export interface Holding {
+  market: Market;
+  exchange: string;
+  symbol: string;
+  name: string;
+  currency: Currency;
+  quantity: number;
+  availableQuantity: number | null;
+  averagePrice: number | null;
+  price: number | null;
+  marketValue: number | null;
+}
+
+export interface AccountBalances {
+  mode: AccountMode;
+  receivedAt: string;
+  holdings: Holding[];
+  /** Cash is reported per currency; an unknown balance is never converted to zero. */
+  cash: Record<Currency, number | null>;
+  exchangeRateUsdKrw: number | null;
+  /** Only a reconciled, account-wide KRW net asset figure belongs here. */
+  totalNavKrw: number | null;
+  /** KIS execution-basis overseas securities valuation at the broker's daily FX rate. */
+  overseasSecuritiesKrw?: number | null;
+}
+
+export interface Quote {
+  market: Market;
+  symbol: string;
+  currency: Currency | 'POINT';
+  price: number;
+  /** The broker may omit the source timestamp from snapshot responses. */
+  sourceTime: string | null;
+  receivedAt: string;
+  kind: 'snapshot' | 'trade' | 'index';
+  /** Receive order for ticks that share the same local millisecond. */
+  sequence?: number;
+}
+
+export interface OrderRequest {
+  market: Market;
+  symbol: string;
+  exchange?: string;
+  side: 'buy' | 'sell';
+  quantity: number;
+  /** A positive limit in the instrument's currency. */
+  price: number;
+}
+
+export interface OrderReceipt {
+  brokerOrderId: string;
+  branch: string | null;
+  brokerTime: string | null;
+}
+
+export interface ExecutionQuery {
+  market: Market;
+  /** Both dates are YYYYMMDD as trading dates, not UTC timestamps. */
+  from: string;
+  to: string;
+}
+
+export interface BrokerOrder {
+  market: Market;
+  symbol: string;
+  tradingDate: string;
+  brokerOrderId: string;
+  branch: string | null;
+  side: 'buy' | 'sell';
+  orderedQuantity: number;
+  limitPrice?: number | null;
+  /** Cumulative quantities and amounts: applying repeated snapshots as new fills overcounts. */
+  filledQuantity: number;
+  filledAmount: number | null;
+  averageFillPrice: number | null;
+  remainingQuantity: number | null;
+  status: 'open' | 'partial' | 'filled' | 'cancelled' | 'rejected' | 'unknown';
+}
+
+export interface DailyPrice {
+  tradingDate: string;
+  close: number;
+  volume: number | null;
+}
+
+export interface Instrument {
+  market: Market;
+  exchange: string;
+  symbol: string;
+  name: string;
+}
+
+export interface BrokerGateway {
+  balances(): Promise<AccountBalances>;
+  quote(market: Market, symbol: string, exchange?: string): Promise<Quote>;
+  order(request: OrderRequest): Promise<OrderReceipt>;
+  executions(query: ExecutionQuery): Promise<BrokerOrder[]>;
+}

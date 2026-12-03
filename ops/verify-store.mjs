@@ -1,0 +1,22 @@
+// Run the SQL migration and order-projection tests against the current development fixture only.
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+const project = process.argv[2];
+assert.match(project ?? '', /^(?:kis-ci-[0-9]+-[0-9]+|kis-ai-development-fixture)$/);
+assert.equal(process.env.APP_MODE, 'fixture');
+assert.equal(process.env.DEPLOY_ENV, 'development');
+const testDir = fileURLToPath(new URL('../test', import.meta.url));
+const bootstrap = `
+import {readFileSync} from 'node:fs';
+if (process.env.APP_MODE !== 'fixture' || process.env.DEPLOY_ENV !== 'development') throw Error('Development fixture required');
+const url = new URL('postgresql://trading@db:5432/trading');
+url.password = readFileSync(process.env.DB_PASSWORD_FILE, 'utf8').trim();
+process.env.TEST_EXTERNAL_DATABASE_URL = url.href;
+`;
+const preload = 'data:text/javascript;base64,' + Buffer.from(bootstrap).toString('base64');
+const child = spawnSync('docker', ['compose','-p',project,'run','--rm','--no-deps','--pull','never','-T',
+  '--volume',testDir + ':/app/test:ro','app','node','--import',preload,'--test',
+  'test/kis-external.test.ts','test/kis-projection.test.ts'], {stdio:'inherit',timeout:60_000});
+if (child.error) throw child.error;
+process.exitCode = child.status ?? 1;

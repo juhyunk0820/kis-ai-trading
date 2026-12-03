@@ -1,0 +1,69 @@
+import type pg from 'pg';
+import { db } from './db.ts';
+import { credentials,mode } from './config.ts';
+import { seedFixture } from './fixture.ts';
+import { scheduledReports,makeReport } from './ax.ts';
+import { collectHeadlines } from './headlines.ts';
+import { MarketFeed } from './feed.ts';
+import { KisClient } from './kis/client.ts';
+import { setState } from './market-data.ts';
+import { marketClock } from './market-calendar.ts';
+import { tradeSession,reconcile } from './execution.ts';
+import { planSession } from './strategy.ts';
+
+let current:KisClient|null=null;
+export function currentBroker(){return current;}
+export async function startWorker(changed:()=>void){
+  if(mode==='fixture')await seedFixture();
+  let leader:pg.PoolClient|null=null;
+  let feed:MarketFeed|null=null;
+  let closed=false,loaded='',nextReport=0;
+  let timer:NodeJS.Timeout|undefined,working:Promise<void>|undefined;
+  function lost(){leader=null;void feed?.stop();current=null;feed=null;loaded='';}
+  async function tick(){
+    if(!leader){
+      const c=await db.connect();const lock=await c.query('SELECT pg_try_advisory_lock(4172510) AS ok');
+      if(!lock.rows[0].ok){c.release();return;}leader=c;
+      c.once('error',()=>{lost();c.release(true);});
+    }
+    const owner=leader;const now=new Date();
+    if(mode==='fixture'){
+      if(now.getTime()>=nextReport){nextReport=now.getTime()+30_000;await scheduledReports(now);changed();}return;
+    }
+    const secrets=await credentials();
+    if(!secrets.kis){await setState('worker',{ok:true,message:'KIS 자격 등록 대기'});return;}
+    const id=JSON.stringify(secrets.kis);
+    if(id!==loaded){await feed?.stop();current=new KisClient(mode,secrets.kis);feed=new MarketFeed(current,changed);loaded=id;}
+    const gateway=current!,data=feed!;
+    const controls=(await db.query('SELECT running,live_enabled FROM settings')).rows[0];
+    for(const market of ['KR','US'] as const){
+      if(closed||leader!==owner)return;
+      const session=marketClock(market,now);
+      try{
+        if(session.phase==='open'&&controls.running){
+          await reconcile(gateway,market,session.date);
+          if(!closed&&leader===owner)await tradeSession(gateway,mode,market,session.date);
+        }else if(session.phase==='pre'&&session.open&&Date.parse(session.open)-now.getTime()<=30*60_000&&controls.running&&secrets.openai){await planSession(secrets.openai,market,session.date);}
+        if(!controls.running||session.phase!=='open'){
+          await data.task('reconcile-'+market,120_000,async()=>{
+            if(session.open||(await db.query("SELECT 1 FROM orders WHERE market=$1 AND status IN ('sending','uncertain','open','partial') LIMIT 1",[market])).rowCount)await reconcile(gateway,market,session.date);
+          });
+        }
+        if(session.phase==='post'&&secrets.openai){await data.task('closing-'+market,300_000,async()=>{await makeReport('R-CLOSE-'+market+'-'+session.date,market+' '+session.date+' 마감 일지');});}
+      }catch{await setState('trading-'+market,{ok:false,message:'시세·판단·주문 대사 자료 확인 대기'});}
+    }
+    if(closed||leader!==owner)return;
+    await data.tick(now);
+    await data.task('headlines',2*3600_000,collectHeadlines);
+    if(secrets.openai)await data.task('scheduled-reports',30_000,async()=>{await scheduledReports(new Date());});
+    await setState('worker',{ok:true,message:'서버 작업 실행 중'});changed();
+  }
+  function schedule(ms:number){
+    if(closed)return;
+    timer=setTimeout(()=>{working=tick().catch(()=>{console.error('서버 작업 재시도 대기');}).finally(()=>schedule(1500));},ms);
+  }
+  schedule(0);
+  return async()=>{closed=true;if(timer)clearTimeout(timer);await working;await feed?.stop();current=null;
+    if(leader){const c=leader;leader=null;await c.query('SELECT pg_advisory_unlock(4172510)').catch(()=>{});c.release();}
+  };
+}

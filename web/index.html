@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>운용 데스크 · KIS AI Trading</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="wordmark">
+        <svg aria-hidden="true" viewBox="0 0 34 34">
+          <rect width="34" height="34" rx="8" />
+          <path d="M6 23l7-8 5 3 10-11m-6 0h6v6" /></svg
+        ><b>운용 데스크</b>
+      </div>
+      <span id="status">개인 홈 서버</span>
+    </header>
+    <main id="login">
+      <div class="sign">
+        <h1>내 계좌에 연결</h1>
+        <p>홈 서버의 포트폴리오와 매매 일지를 확인하세요.</p>
+        <form id="auth">
+          <label
+            >오너 비밀번호<input
+              id="password"
+              type="password"
+              autocomplete="current-password"
+              required /></label
+          ><button class="primary">로그인</button>
+        </form>
+        <button id="demo" hidden>합성 계좌 둘러보기</button>
+      </div>
+    </main>
+    <div id="desk" hidden>
+      <aside>
+        <nav id="menu" aria-label="주 메뉴"></nav>
+        <div class="rail-end">
+          <span id="link" role="status"></span
+          ><button id="logout">로그아웃</button>
+        </div>
+      </aside>
+      <main class="workspace">
+        <div class="title-row">
+          <h1 id="heading"></h1>
+          <span id="stamp"></span>
+        </div>
+        <section id="data"></section>
+        <section id="actions"></section>
+      </main>
+    </div>
+    <p id="feedback" role="status" aria-live="polite" hidden></p>
+    <dialog id="detail">
+      <div class="dialog-head">
+        <h2 id="dialogTitle"></h2>
+        <button id="close" aria-label="닫기">닫기</button>
+      </div>
+      <div id="dialogBody"></div>
+      <p id="dialogError" role="alert"></p>
+    </dialog>
+    <script src="/app.js"></script>
+  </body>
+</html>

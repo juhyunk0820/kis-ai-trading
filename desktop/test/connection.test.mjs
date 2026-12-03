@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  HttpError,
+  request,
+  serverAddress,
+  signIn,
+  watch,
+} from "../src/connection.ts";
+
+test("owner sessions accept HTTPS or HTTP on loopback only", () => {
+  assert.equal(
+    serverAddress(" HTTP://LOCALHOST:18765/ "),
+    "http://localhost:18765",
+  );
+  assert.equal(serverAddress("https://home.example"), "https://home.example");
+  for (const address of [
+    "http://localhost.evil.example",
+    "http://127.0.0.1@other.example",
+    "https://a:pw@home.example",
+    "https://home.example/api",
+    "https://home.example#foo",
+    "http://192.168.1.2",
+    "http://[::1]:70000",
+  ]) {
+    assert.throws(() => serverAddress(address));
+  }
+});
+
+test("fixture login never forwards a password and owner login forwards it to the session endpoint", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([url, JSON.parse(init.body)]);
+    return Response.json({ token: "example-token" });
+  });
+  const base = "http://localhost:18765";
+  assert.deepEqual(await signIn(base, "dummy", true), {
+    base,
+    token: "example-token",
+  });
+  await signIn(base, "dummy", false);
+  assert.deepEqual(calls, [
+    [base + "/api/demo-session", {}],
+    [base + "/api/session", { password: "dummy" }],
+  ]);
+});
+
+test("unauthorized snapshot returns a typed authentication error", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(null, { status: 401 }),
+  );
+  await assert.rejects(
+    request("https://home.example", "/api/snapshot", "expired"),
+    (e) => e instanceof HttpError && e.status === 401,
+  );
+});
+
+test("authenticates websocket in first message and coalesces snapshot reloads", async (t) => {
+  let socket;
+  const sent = [],
+    calls = [],
+    updates = [];
+  class Socket {
+    constructor(url) {
+      this.url = url;
+      socket = this;
+    }
+    send(value) {
+      sent.push(JSON.parse(value));
+    }
+    close() {
+      this.onclose?.();
+    }
+  }
+  const oldWebSocket = globalThis.WebSocket;
+  globalThis.WebSocket = Socket;
+  t.after(() => {
+    globalThis.WebSocket = oldWebSocket;
+  });
+  t.mock.method(
+    globalThis,
+    "fetch",
+    (url, init) =>
+      new Promise((resolve) =>
+        calls.push({ url, headers: init.headers, resolve }),
+      ),
+  );
+  const stream = watch(
+    { base: "https://home.example", token: "only-in-header" },
+    (s) => updates.push(s),
+    () => {},
+    (e) => assert.fail(e.message),
+  );
+  try {
+    assert.equal(socket.url, "wss://home.example/api/stream");
+    socket.onopen();
+    assert.deepEqual(sent, [{ token: "only-in-header" }]);
+    assert.equal(calls[0].headers.Authorization, "Bearer only-in-header");
+    socket.onmessage({ data: JSON.stringify({ type: "changed" }) });
+    socket.onmessage({ data: JSON.stringify({ type: "changed" }) });
+    assert.equal(calls.length, 1);
+    calls[0].resolve(Response.json({ asOf: 1 }));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, 2);
+    calls[1].resolve(Response.json({ asOf: 2 }));
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(updates, [{ asOf: 1 }, { asOf: 2 }]);
+  } finally {
+    stream.close();
+  }
+});

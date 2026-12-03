@@ -38,7 +38,7 @@ KRX·NYSE 운영 달력은 2026~2027년을 포함한다. 2027년 한국 첫 개�
 
 KIS 자격 및 계좌번호는 홈 서버에서만 사용한다. 모델에는 개인 포트폴리오 요약, 거래 수량, 파생 지표와 공개 뉴스 제목 등이 전달된다. 일별 평가서와 대화 이력은 해당 계좌 환경의 PostgreSQL에 저장된다.
 
-이 홈 서버는 Tailscale Serve의 새 HTTPS 9444 포트를 운영 모의계좌에 연결한다. Tailscale DNS를 사용하는 기기에서 [개인 대시보드](https://juhkang-lab.tail85afb5.ts.net:9444/)를 연다. 홈 서버 자체에서는 [운영 모의 주소](http://127.0.0.1:18776/)로 접속할 수 있다. 이 PC는 Tailscale DNS 수락을 꺼둔 상태라 일반 DNS로는 같은 호스트명이 기존 Funnel 주소로 해석된다. 새 포트는 Tailnet 주소에서만 응답한다. 기존 443·8443 Funnel 설정은 별개다.
+이 홈 서버의 Tailscale Serve HTTPS 9444 포트는 운영 모의계좌에 연결된다. 홈 PC와 같은 Tailnet에 로그인하고 Tailscale DNS를 사용하는 기기에서 [개인 대시보드](https://juhkang-lab.tail85afb5.ts.net:9444/)를 연다. 홈 PC에서는 Tailscale DNS 수락이 켜져 있고, Windows 앱의 기본 [운영 모의 주소](http://127.0.0.1:18776/)로도 접속할 수 있다. 다른 기기에서는 전용 HTTPS 주소를 입력한다. 9444는 Tailnet에서만 응답한다.
 
 ## 한국 거래일 정기 보고서
 

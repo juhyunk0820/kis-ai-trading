@@ -78,6 +78,7 @@ export type Answer = {
   answer: string;
   sources: { id: string; label: string }[];
 };
+export const defaultServerAddress = "http://127.0.0.1:18776";
 
 export function serverAddress(value: string): string {
   const address =
@@ -128,14 +129,17 @@ export async function request<T>(
       signal: abort.signal,
     });
     if (!res.ok) {
-      const errorText =
-        res.status === 401 || res.status === 403
-          ? "인증을 확인할 수 없습니다. 오너 로그인을 다시 진행하세요."
-          : res.status === 429
-            ? "호출 제한에 도달했습니다. 잠시 후 다시 시도하세요."
-            : res.status === 404 && path === "/api/demo-session"
-              ? "이 서버에는 검증용 세션이 꺼져 있습니다."
-              : "서버가 요청을 처리하지 못했습니다. 상태 코드 " + res.status;
+      let errorText = "서버가 요청을 처리하지 못했습니다. 상태 코드 " + res.status;
+      if (path === "/api/demo-session" && (res.status === 403 || res.status === 404))
+        errorText = "검증용 합성 계좌는 개발 샘플 서버에서 열 수 있습니다.";
+      else if (res.status === 401 && path === "/api/session")
+        errorText = "홈 서버 주소와 해당 환경에 등록한 오너 비밀번호를 확인하세요.";
+      else if (res.status === 401)
+        errorText = "오너 세션이 만료되었거나 유효하지 않습니다. 다시 로그인하세요.";
+      else if (res.status === 403)
+        errorText = "서버에서 이 요청을 허용하지 않았습니다. 접속 주소와 권한을 확인하세요.";
+      else if (res.status === 429)
+        errorText = "호출 제한에 도달했습니다. 잠시 후 다시 시도하세요.";
       throw new HttpError(res.status, errorText);
     }
     if (res.status === 204) return undefined as T;

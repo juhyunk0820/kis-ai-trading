@@ -17,7 +17,7 @@ import type {
   Session,
   Snapshot,
 } from "./connection";
-import { HttpError, request, serverAddress, signIn, watch } from "./connection";
+import { defaultServerAddress, HttpError, request, serverAddress, signIn, watch } from "./connection";
 
 const ink = "#142d3a",
   navy = "#10212d",
@@ -229,11 +229,15 @@ function Trend({
     </View>
   );
 }
-function Authentication({ onSession }: { onSession: (s: Session) => void }) {
-  const [base, setBase] = useState("http://127.0.0.1:18765"),
+function Authentication({ initialBase, initialError, onSession }: {
+  initialBase: string;
+  initialError: string;
+  onSession: (s: Session) => void;
+}) {
+  const [base, setBase] = useState(initialBase),
     [password, setPassword] = useState(""),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(initialError);
   const [checkedBase, setCheckedBase] = useState(base),
     [demoBase, setDemoBase] = useState("");
   useEffect(() => {
@@ -288,7 +292,10 @@ function Authentication({ onSession }: { onSession: (s: Session) => void }) {
         <Text style={s.label}>홈 서버 주소</Text>
         <TextInput
           value={base}
-          onChangeText={setBase}
+          onChangeText={(value) => {
+            setBase(value);
+            setError("");
+          }}
           onEndEditing={() => setCheckedBase(base)}
           style={s.input}
           accessibilityLabel="홈 서버 주소"
@@ -296,6 +303,9 @@ function Authentication({ onSession }: { onSession: (s: Session) => void }) {
           autoCorrect={false}
           editable={!busy}
         />
+        {demoBase === base && demoBase !== "" && (
+          <Text style={s.note}>현재 주소는 개발용 합성 계좌입니다.</Text>
+        )}
         <Text style={s.label}>오너 비밀번호</Text>
         <TextInput
           value={password}
@@ -325,8 +335,7 @@ function Authentication({ onSession }: { onSession: (s: Session) => void }) {
           </Button>
         )}
         <Text style={s.note}>
-          검증용 세션은 개발 서버에서만 사용할 수 있습니다. 증권 계좌 키는 홈
-          서버에서 관리합니다.
+          홈 서버 PC에서 운영 모의계좌에 접속할 때는 {defaultServerAddress}를 사용하세요.
         </Text>
       </View>
     </ScrollView>
@@ -337,7 +346,7 @@ function Dashboard({
   logout,
 }: {
   session: Session;
-  logout: () => void;
+  logout: (message?: string) => void;
 }) {
   const [page, setPage] = useState<Page>("운용 홈"),
     [data, setData] = useState<Snapshot | null>(null),
@@ -374,7 +383,7 @@ function Dashboard({
       (e) => {
         if (!alive) return;
         if (e instanceof HttpError && e.status === 401) {
-          logout();
+          logout(e.message);
           return;
         }
         setError(e.message);
@@ -400,7 +409,7 @@ function Dashboard({
     setError("");
   }
   function failure(e: unknown) {
-    if (e instanceof HttpError && e.status === 401) logout();
+    if (e instanceof HttpError && e.status === 401) logout(e.message);
     else setError(e instanceof Error ? e.message : "요청 실패");
   }
   async function control() {
@@ -503,7 +512,7 @@ function Dashboard({
         }),
       );
     } catch (e) {
-      if (e instanceof HttpError && e.status === 401) logout();
+      if (e instanceof HttpError && e.status === 401) logout(e.message);
       else setAxError(e instanceof Error ? e.message : "답변 조회 실패");
     } finally {
       setBusy(false);
@@ -1174,11 +1183,15 @@ function Dashboard({
 }
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
-  const logout = React.useCallback(() => setSession(null), []);
+  const [login, setLogin] = useState({ base: defaultServerAddress, error: "" });
+  const logout = React.useCallback((message = "") => {
+    setLogin({ base: session?.base ?? defaultServerAddress, error: message });
+    setSession(null);
+  }, [session]);
   return session ? (
     <Dashboard session={session} logout={logout} />
   ) : (
-    <Authentication onSession={setSession} />
+    <Authentication initialBase={login.base} initialError={login.error} onSession={setSession} />
   );
 }
 

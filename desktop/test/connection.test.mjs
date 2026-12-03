@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  defaultServerAddress,
   HttpError,
   request,
   serverAddress,
   signIn,
   watch,
 } from "../src/connection.ts";
+
+test("the desktop starts on the local production paper account", () => {
+  assert.equal(defaultServerAddress, "http://127.0.0.1:18776");
+});
 
 test("owner sessions accept HTTPS or HTTP on loopback only", () => {
   assert.equal(
@@ -53,8 +58,21 @@ test("unauthorized snapshot returns a typed authentication error", async (t) => 
   );
   await assert.rejects(
     request("https://home.example", "/api/snapshot", "expired"),
-    (e) => e instanceof HttpError && e.status === 401,
+    (e) => e instanceof HttpError && e.status === 401 && e.message.includes("세션"),
   );
+});
+
+test("sign-in errors identify the affected login method and never try a second address", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls.push(url);
+    return new Response(null, {status: url.endsWith("/api/demo-session") ? 403 : 401});
+  });
+  await assert.rejects(signIn(defaultServerAddress, "fixture-only", false),
+    (e) => e instanceof HttpError && e.status === 401 && e.message.includes("오너 비밀번호"));
+  await assert.rejects(signIn(defaultServerAddress, "", true),
+    (e) => e instanceof HttpError && e.status === 403 && e.message.includes("개발 샘플 서버"));
+  assert.deepEqual(calls,[defaultServerAddress + "/api/session",defaultServerAddress + "/api/demo-session"]);
 });
 
 test("authenticates websocket in first message and coalesces snapshot reloads", async (t) => {

@@ -3,6 +3,7 @@ const marketView = (() => {
   let market = "KR", selected = "", search = "", matches = null, resultPage = 0, candidateCount = 6;
   let detail = null, book = null, sources = null, searchMessage = "", detailMessage = "", serial = 0, searchSerial = 0;
   let pager=null, bookWatch=null, chartTimer, chartPhase, selectedBar=null, bookError="", drag=null;
+  let drawing=null, chartResize=null, hoverPoint=null;
   const ticker = (symbol, label) => '<button class="market-symbol" type="button" data-market-symbol="' + esc(symbol) + '">' + esc(label) + "</button>";
   const external = (item) => {
     let url;
@@ -47,12 +48,42 @@ const marketView = (() => {
       (list.length>candidateCount?'<button type="button" data-market-more>이전 판단 더 보기</button>':'') : note("이 시장에 저장된 장전 판단이 없습니다."));
   }
   function chartShell() {
-    return '<h4>가격 차트</h4><div id="chartIntervals" class="controls chart-intervals" role="group" aria-label="봉 간격">'+
+    return '<div class="chart-toolbar"><h4>가격 차트</h4><div id="chartIntervals" class="controls chart-intervals" role="group" aria-label="봉 간격">'+
       Object.entries(stockChart.intervals).map(([id,label])=>'<button type="button" data-chart-interval="'+id+'">'+label+'</button>').join("")+
-      '</div><div id="chartDrawing"></div><p id="chartPoint" class="chart-point"></p>'+
+      '</div></div><p id="chartPoint" class="chart-point"></p><div id="chartDrawing"></div>'+
       '<div class="controls chart-nav"><button type="button" data-chart-action="older">← 이전 구간</button>'+
       '<button type="button" data-chart-action="newer">다음 구간 →</button><button type="button" data-chart-action="latest">최신 구간</button></div>'+
       '<p class="meta" id="chartNotice" role="status"></p>';
+  }
+  const chartMarkup='<div class="chart-grid"><div id="pricePlot" role="img" tabindex="0" aria-describedby="chartPoint">'+
+    '<div id="chartSurface"></div><div id="chartCross" aria-hidden="true" hidden><i></i><b></b><em></em></div>'+
+    '<div id="barTip" aria-hidden="true" hidden><strong></strong><dl></dl></div></div><div id="chartAxis" aria-hidden="true" class="chart-axis"></div>'+
+    '<div id="chartDates" class="chart-dates" aria-hidden="true"></div></div>';
+  const priceFormat=new Intl.NumberFormat("ko-KR",{maximumFractionDigits:4});
+  const priceText=value=>Number.isFinite(value)?priceFormat.format(value):"—";
+  function pointDetails(index){
+    const bar=drawing.bars[index],interval=drawing.interval;
+    const date=stockChart.timeLabel(bar.at,interval,market,true)+(stockChart.minutes[interval]?(market==="US"?" 뉴욕":" KST"):"");
+    return {date,unit:market==="KR"?"KRW":"USD",fields:[["시가",priceText(bar.open)],["고가",priceText(bar.high)],
+      ["저가",priceText(bar.low)],["종가",priceText(bar.close)],["거래량",Number.isFinite(bar.volume)?priceText(bar.volume)+"주":"—"]]};
+  }
+  function inspectBar(index, force=false){
+    if(!drawing||(!force&&selectedBar===index))return;
+    selectedBar=index;
+    const active=index!==null,latest=drawing.bars.length-1,plot=drawing.plot;
+    const {date,unit,fields}=pointDetails(active?index:latest);
+    const cross=byId("chartCross"),tip=byId("barTip");
+    cross.hidden=tip.hidden=!active;
+    byId("chartPoint").textContent=(active?"선택 봉":"최근 봉")+" · "+date+" · "+
+      fields.map(([k,v])=>k+" "+v+(k==="종가"?" "+unit:"")).join(" · ");
+    if(!active)return;
+    const {x,y}=plot.points[index];
+    cross.style.setProperty("--cx",x+"px");cross.style.setProperty("--cy",y+"px");
+    tip.firstElementChild.textContent=date+" · "+unit;
+    tip.lastElementChild.innerHTML=fields.map(([k,v])=>"<dt>"+k+"</dt><dd>"+esc(v)+"</dd>").join("");
+    const tipWidth=tip.offsetWidth;
+    tip.style.left=Math.max(2,Math.min(plot.width-tipWidth-2,x+tipWidth+14>plot.width?x-tipWidth-12:x+12))+"px";
+    tip.style.top=Math.max(2,Math.min(plot.height-tip.offsetHeight-2,y-tip.offsetHeight/2))+"px";
   }
   function showChart(){
     if(!pager || !byId("chartDrawing"))return;
@@ -60,29 +91,33 @@ const marketView = (() => {
     for(const el of byId("chartIntervals").children)el.setAttribute("aria-pressed",String(el.dataset.chartInterval===st.interval));
     for(const el of document.querySelectorAll("[data-chart-action]")){
       const action=el.dataset.chartAction;
-      el.disabled=st.loading || (action==="older"&&!st.older) || (action==="newer"&&!st.newer);
+      el.disabled=(st.loading && !st.page) || (action==="older"&&!st.older) || (action==="newer"&&!st.newer);
     }
-    const width=Math.max(80,Math.round((host.clientWidth || 600)-69)), height=width>=840?244:174;
-    const chart=stockChart.plot(bars,width,height,selectedBar);
-    const focus=document.activeElement?.id==="pricePlot";
-    if(chart){
-      const fixed=(at)=>stockChart.timeLabel(at,st.interval,market);
-      const axes=chart.guides.map(g=>'<span>'+esc(g.label)+'</span>').join("");
-      const middle=bars.length>3?'<span>'+esc(fixed(bars[Math.floor((bars.length-1)/2)].at))+'</span>':'';
-      patch("chartDrawing",'<div class="chart-grid"><div id="pricePlot" role="img" tabindex="0" aria-label="'+
-        esc(stockChart.intervals[st.interval]+'봉, '+bars.length+'개. 방향키로 가격 확인')+'">'+chart.svg+
-        '</div><div class="chart-axis">'+axes+'</div></div><div class="market-scale chart-dates"><span>'+esc(fixed(bars[0].at))+'</span>'+
-        middle+(bars.length>1?'<span>'+esc(fixed(bars.at(-1).at))+'</span>':'')+'</div>');
-      if(focus && document.activeElement?.id!=="pricePlot")byId("pricePlot")?.focus({preventScroll:true});
-      const bar=bars[chart.index], currency=market==="KR"?"KRW":"USD";
-      byId("chartPoint").textContent=stockChart.timeLabel(bar.at,st.interval,market,true)+(stockChart.minutes[st.interval]?(market==="US"?" 뉴욕":" KST"):"")+
-        (bar.open!=null?' · 시 '+fmt(bar.open)+' · 고 '+fmt(bar.high)+' · 저 '+fmt(bar.low):'')+' · 종 '+fmt(bar.close)+' '+currency+(bar.volume!=null?' · 거래량 '+fmt(bar.volume)+'주':'');
+    if(bars.length){
+      patch("chartDrawing",chartMarkup);
+      const el=byId("pricePlot"),width=el.clientWidth,height=width>=840?244:174;
+      if(width>=8 && (drawing?.bars!==bars || drawing.interval!==st.interval || drawing.plot.width!==width || drawing.node!==el)){
+        const oldTime=drawing?.interval===st.interval ? drawing.bars[selectedBar]?.at : null;
+        const plot=stockChart.plot(bars,width,height,null,st.interval);
+        drawing={plot,bars,interval:st.interval,node:el};
+        el.setAttribute("aria-label",stockChart.intervals[st.interval]+'봉 '+bars.length+'개. 방향키로 봉 조회');
+        patch("chartSurface",plot.svg);
+        patch("chartAxis",plot.guides.map(g=>'<span>'+esc(g.label)+'</span>').join(""));
+        const ticks=plot.ticks.map(i=>{
+          const x=plot.points[i].x,label=stockChart.timeLabel(bars[i].at,st.interval,market);
+          const anchor=x<50?"start":width-x<50?"end":"middle";
+          return '<text x="'+x.toFixed(2)+'" y="15" text-anchor="'+anchor+'">'+esc(label)+'</text>';
+        }).join("");
+        patch("chartDates",'<svg width="100%" height="20" viewBox="0 0 '+width+' 20">'+ticks+'</svg>');
+        const current=oldTime?bars.findIndex(b=>b.at===oldTime):-1;
+        inspectBar(hoverPoint?pointerIndex(hoverPoint):current>=0?current:null,true);
+      }
     }else{
-      patch("chartDrawing",note(st.loading?"차트 조회 중":st.error?"차트 조회 대기":"이 구간의 관측 자료가 없습니다."));
+      drawing=null;selectedBar=null;
+      patch("chartDrawing",note(st.loading || st.page?.refreshAfterMs?"차트 조회 중":st.error?"차트 조회 대기":"이 구간의 관측 자료가 없습니다."));
       byId("chartPoint").textContent="";
     }
-    byId("chartNotice").textContent=[st.loading?"조회 중":null,st.error,st.page?.source,st.page?.notice,
-      chart?.hasCloses?"시가·고가·저가가 없는 구간은 종가선으로 표시합니다.":null].filter(Boolean).join(" · ");
+    byId("chartNotice").textContent=[st.error,st.page?.source,st.page?.notice].filter(Boolean).join(" · ");
   }
   function scheduleChart() {
     clearTimeout(chartTimer);
@@ -126,6 +161,9 @@ const marketView = (() => {
       root.innerHTML='<section class="panel"><div class="panel-head"><h2 id="marketStockTitle"></h2><button type="button" data-market-close>상세 닫기</button></div>'+
         '<div id="marketStockSummary"></div>'+chartShell()+'<div class="panel-head"><h4>호가</h4><button type="button" data-book-refresh>호가 새로고침</button></div>'+
         '<div id="marketBook"></div><div id="marketSources"></div></section>';
+      chartResize?.disconnect();
+      chartResize=new ResizeObserver(()=>{if(pager)showChart();});
+      chartResize.observe(byId("chartDrawing"));
     }
     const q=s.quotes.find(q=>q.market===market && q.symbol===selected) || detail?.quote;
     byId("marketStockTitle").textContent=detail?.name || stocks(s).find(x=>x.symbol===selected)?.name || selected;
@@ -153,6 +191,7 @@ const marketView = (() => {
   function refreshView() { if(page==="markets" && snapshot) draw(byId("data"),snapshot); }
   function stopDetail(){
     ++serial;clearTimeout(chartTimer);pager?.dispose();pager=null;bookWatch?.dispose();bookWatch=null;
+    chartResize?.disconnect();chartResize=null;drawing=null;drag=null;hoverPoint=null;
     selected="";selectedBar=null;bookError="";chartPhase=undefined;detail=book=sources=null;detailMessage="";
   }
   function leave(){stopDetail();++searchSerial;searchMessage="";}
@@ -168,7 +207,7 @@ const marketView = (() => {
       if(id===serial){book=value;bookError=error;patch("marketBook",bookMarkup());}
     },marketIsOpen);
     bookWatch.active(!document.hidden);
-    void request(path).then(r=>{if(id===serial)detail=r;}).catch(e=>{if(id===serial)detailMessage=e.message;}).finally(refreshView);
+    void request(path+"?history=0").then(r=>{if(id===serial)detail=r;}).catch(e=>{if(id===serial)detailMessage=e.message;}).finally(refreshView);
     void request(path+"/sources").then(r=>{if(id===serial)sources=r;}).catch(e=>{if(id===serial)sources={notice:e.message};}).finally(refreshView);
   }
   document.addEventListener("input",e=>{ if(e.target.id==="marketTerm")search=e.target.value; });
@@ -191,21 +230,36 @@ const marketView = (() => {
     } else if(el.dataset.marketSymbol)openSymbol(el.dataset.marketSymbol);
     else if("marketClose" in el.dataset){stopDetail();refreshView();}
     else if("bookRefresh" in el.dataset && selected)void bookWatch?.refresh();
-    else if(el.dataset.chartInterval && pager){selectedBar=null;void pager.select(el.dataset.chartInterval);}
-    else if(el.dataset.chartAction && pager){selectedBar=null;void pager[el.dataset.chartAction]();}
+    else if(el.dataset.chartInterval && pager){hoverPoint=null;inspectBar(null);void pager.select(el.dataset.chartInterval);}
+    else if(el.dataset.chartAction && pager){hoverPoint=null;inspectBar(null);void pager[el.dataset.chartAction]();}
     else if("marketClear" in el.dataset){++searchSerial;search="";matches=null;searchMessage="";resultPage=0;byId("marketTerm").value="";refreshView();}
     else if("marketStep" in el.dataset){resultPage=Math.max(0,resultPage+Number(el.dataset.marketStep));refreshView();}
     else if("marketMore" in el.dataset){candidateCount+=12;refreshView();}
   });
   document.addEventListener("visibilitychange",()=>{
     if(!selected||page!=="markets")return;
-    bookWatch?.active(!document.hidden);scheduleChart();
+    bookWatch?.active(!document.hidden);pager?.active(!document.hidden);scheduleChart();
   });
   window.addEventListener("online",()=>{if(selected&&!document.hidden){void bookWatch?.refresh();if(pager&&!pager.state().loading)void pager.retry();}});
-  window.addEventListener("resize",()=>{if(selected && page==="markets")showChart();});
+  function pointerIndex(point){
+    const box=drawing.node.getBoundingClientRect();
+    if(point.y<box.top || point.y>box.bottom || !box.width)return null;
+    return drawing.plot.indexAt((point.x-box.left)*drawing.plot.width/box.width);
+  }
+  function inspectPointer(e){
+    if(!drawing || !drawing.node.contains(e.target))return;
+    const point={x:e.clientX,y:e.clientY};
+    hoverPoint=e.pointerType==="touch"?null:point;
+    inspectBar(pointerIndex(point));
+  }
+  document.addEventListener("pointermove",e=>{if(!drag && e.pointerType!=="touch")inspectPointer(e);});
+  document.addEventListener("pointerout",e=>{
+    if(!drag && drawing?.node.contains(e.target) && !drawing.node.contains(e.relatedTarget)){hoverPoint=null;inspectBar(null);}
+  });
+  document.addEventListener("focusout",e=>{if(e.target===drawing?.node){hoverPoint=null;inspectBar(null);}});
   document.addEventListener("pointerdown",e=>{
-    const el=e.target.closest("#pricePlot");if(!el||!pager)return;
-    drag={start:e.clientX,id:e.pointerId,market,symbol:selected};
+    const el=e.target.closest("#pricePlot");if(!el||!pager||e.button!==0)return;
+    hoverPoint=null;drag={start:e.clientX,id:e.pointerId,market,symbol:selected};
     el.setPointerCapture(e.pointerId);
   });
   document.addEventListener("pointerup",e=>{
@@ -215,18 +269,17 @@ const marketView = (() => {
     if(!plot||!pager||d.market!==market||d.symbol!==selected)return;
     const box=plot.getBoundingClientRect(), shift=e.clientX-d.start;
     if(Math.abs(shift)>Math.max(36,box.width*.12)){
-      selectedBar=null;
+      inspectBar(null);
       if(shift>0)void pager.older();else void pager.newer();
     }else{
-      const count=pager.state().page?.bars.length||0;
-      selectedBar=Math.max(0,Math.min(count-1,Math.round((count-1)*(e.clientX-box.left)/box.width)));showChart();
+      inspectPointer(e);
     }
   });
-  document.addEventListener("pointercancel",()=>{drag=null;});
+  document.addEventListener("pointercancel",()=>{drag=null;inspectBar(null);});
   document.addEventListener("keydown",e=>{
-    if(e.target.id!=="pricePlot"||!pager||!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
-    e.preventDefault();const end=(pager.state().page?.bars.length||1)-1;
-    selectedBar=e.key==="Home"?0:e.key==="End"?end:Math.max(0,Math.min(end,(selectedBar??end)+(e.key==="ArrowRight"?1:-1)));showChart();
+    if(e.target.id!=="pricePlot"||!drawing||!["ArrowLeft","ArrowRight","Home","End","Escape"].includes(e.key))return;
+    e.preventDefault();hoverPoint=null;const end=drawing.bars.length-1;
+    inspectBar(e.key==="Escape"?null:e.key==="Home"?0:e.key==="End"?end:Math.max(0,Math.min(end,(selectedBar??end)+(e.key==="ArrowRight"?1:-1))));
   });
   return {draw,leave,reset};
 })();

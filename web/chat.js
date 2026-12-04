@@ -11,7 +11,9 @@ const chatView = (() => {
   const err = message => { byId("threadError").textContent=message; };
   const busy = () => sending || !!actionBusy || loading || turns.some(t=>t.status==="pending");
   const updateControls = () => {
-    byId("threadSend").disabled=busy() || !byId("threadQuestion").value.trim();
+    const button=byId("threadSend");
+    button.disabled=busy() || !byId("threadQuestion").value.trim();
+    button.setAttribute("aria-busy",String(sending));
     byId("threadNew").disabled=sending || !!actionBusy;
   };
   const actionLabels={pending:"확인 대기",processing:"처리 중",done:"처리 완료",cancelled:"거부",failed:"처리 실패",expired:"만료"};
@@ -138,8 +140,8 @@ const chatView = (() => {
       '<h2>대화 목록</h2><div id="threadList"></div><button type="button" id="threadMore" hidden>이전 대화 더 보기</button></section>'+
       '<section class="thread-room"><h2 id="threadTitle">새 대화</h2><button type="button" id="earlierTurns" hidden>이전 메시지 더 보기</button>'+
       '<div id="threadTurns" aria-label="메시지" tabindex="0"></div><p role="status" id="threadError"></p>'+
-      '<form id="threadForm"><label for="threadQuestion">메시지</label><textarea id="threadQuestion" rows="2" maxlength="3000" placeholder="계좌에 대해 물어보세요"></textarea>'+
-      '<button type="submit" class="primary" id="threadSend" disabled>보내기</button></form></section></div>';
+      '<form id="threadForm"><textarea aria-label="AX 메시지" id="threadQuestion" rows="2" maxlength="3000" placeholder="계좌에 대해 물어보세요"></textarea>'+
+      '<button type="submit" class="primary" id="threadSend" aria-label="메시지 보내기" title="메시지 보내기 (Enter)" disabled><span aria-hidden="true">↑</span></button></form></section></div>';
     byId("threadNew").onclick=()=>select(freshKey(),false);
     byId("threadMore").onclick=()=>void list(true);
     byId("earlierTurns").onclick=()=>void read(true);

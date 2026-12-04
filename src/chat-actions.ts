@@ -9,6 +9,8 @@ import {makeReport} from './ax.ts';
 import {askModel, ModelRequestError, objectSchema, textField} from './model.ts';
 import {getStrategy, saveStrategy, validateStrategyDraft, StrategyError, type StrategyDraft} from './strategy-settings.ts';
 import {parseChatCommand, type ChatOrder} from './chat-command.ts';
+import {resolveOrderInstrument} from './order-instrument.ts';
+import {automationSession} from './automation-status.ts';
 import type {Market} from './kis/types.ts';
 
 type Order = {kind:'order'; market:Market; name:string; symbol:string; exchange:string; side:'buy'|'sell'; quantity:number; price:number; day:string};
@@ -51,20 +53,23 @@ export async function getChatActions(ids:string[]) {
 }
 
 async function draftOrder(request:ChatOrder):Promise<Draft|string> {
-  const {rows} = await db.query<{market:Market;symbol:string;name:string;exchange:string}>(`SELECT market,symbol,name,exchange FROM instruments
-    WHERE active AND ($2::text IS NULL OR market=$2) AND (lower(symbol)=lower($1) OR lower(replace(name,' ',''))=lower(replace($1,' ',''))) LIMIT 2`,
-    [request.term,request.market]);
-  if(rows.length!==1) return '종목을 한 개로 확인할 수 없습니다. 시장과 종목 코드를 지정해 주세요. 예: 국내 000660 1주 매수';
-  const item = rows[0], currency = item.market==='KR'?'KRW':'USD';
+  const item=await resolveOrderInstrument(request.term,request.market,request.symbol);
+  if (typeof item==='string') return item;
+  const currency = item.market==='KR'?'KRW':'USD';
+  const orderName=item.name+' ('+item.symbol+') '+request.quantity+'주 '+sideName[request.side];
   if (request.currency && request.currency!==currency) return '이 종목의 지정가 통화는 '+currency+'입니다.';
-  const session = marketClock(item.market,marketNow());
-  if (session.phase!=='open') return marketName[item.market]+' 정규장에 주문할 수 있습니다. 개장 후 다시 요청해 주세요.';
+  const now=marketNow(),session = marketClock(item.market,now);
+  if (session.phase!=='open') {
+    const {nextOpen}=automationSession(item.market,now);
+    const opening=nextOpen ? ' 다음 정규장 개장은 '+new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'long',timeStyle:'short'}).format(new Date(nextOpen))+' KST입니다.' : '';
+    return orderName+' 요청을 확인했습니다. '+marketName[item.market]+' 정규장에 주문할 수 있습니다.'+opening+' 개장 후 다시 요청해 주세요.';
+  }
   let price = request.price;
   if (price===null) {
     const broker = currentBroker();
     const quote = mode==='fixture' ? (await db.query('SELECT price::float8 AS price FROM latest_quotes WHERE market=$1 AND symbol=$2 AND currency=$3',[item.market,item.symbol,currency])).rows[0]
-      : await broker?.quote(item.market,item.symbol,item.exchange);
-    if (!quote || !Number.isFinite(quote.price) || quote.price<=0) return '현재가를 확인할 수 없습니다. 지정가를 명시하거나 시세 수신 후 다시 요청해 주세요.';
+      : await broker?.quote(item.market,item.symbol,item.exchange).catch(()=>null);
+    if (!quote || !Number.isFinite(quote.price) || quote.price<=0) return orderName+' 요청의 현재가를 확인할 수 없습니다. 지정가를 명시하거나 시세 수신 후 다시 요청해 주세요.';
     price=limitPrice(item.market,quote.price,0,request.side);
   }
   if (price!==limitPrice(item.market,price,0,request.side)) return '지정가가 이 시장의 호가 단위와 맞지 않습니다.';
@@ -104,6 +109,7 @@ export async function routeChatAction(question:string, turn:{threadId:string;mes
   if (/^(?:승인|거부|취소|확인)[.!]?$/u.test(question.trim())) return say('해당 요청에 표시된 승인 또는 거부 버튼을 선택하세요.');
   const command = parseChatCommand(question);
   if (!command) return null;
+  if (command.kind==='order_help') return say('주문 조건을 확인해 주세요. “삼성전자(005930) 5개만 매수해봐”처럼 종목명 또는 코드, 정수 수량, 매수·매도를 입력하면 승인 카드를 준비합니다.');
   let draft:Draft|string;
   try {
     if (command.kind==='order') draft=await draftOrder(command);

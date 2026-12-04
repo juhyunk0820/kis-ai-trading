@@ -180,7 +180,8 @@ const server = http.createServer(async (req, res) => {
           throw e;
         }
       }
-      const detail = await (marketRoute[3] === 'book' ? orderBook : marketDetail)(market, symbol);
+      const detail = marketRoute[3] === 'book' ? await orderBook(market,symbol) :
+        await marketDetail(market,symbol,new URL(req.url!, 'http://localhost').searchParams.get('history') !== '0');
       return reply(res, detail ? 200 : 404, detail ?? {error:'해당 시장에서 종목을 찾을 수 없습니다.'});
     }
     const strategyRoute = /^\/api\/strategy\/(KR|US)(?:\/(preview|test))?$/.exec(path ?? '');

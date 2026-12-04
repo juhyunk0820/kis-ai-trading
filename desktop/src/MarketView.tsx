@@ -51,7 +51,7 @@ function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapsh
   }
   useEffect(()=>{
     let active=true;
-    void request<Detail>(session.base,path,session.token).then(x=>{if(active)setDetail(x);})
+    void request<Detail>(session.base,path+"?history=0",session.token).then(x=>{if(active)setDetail(x);})
       .catch(e=>{if(active)failure(e,setDetailError);});
     void request<Sources>(session.base,path+"/sources",session.token).then(x=>{if(active)setSources(x);})
       .catch(e=>{if(active)failure(e,setSourceError);});

@@ -46,6 +46,41 @@ test('Owner threads migrate the prior conversation, isolate histories and serial
       const demo=await chat('체결 현황',false,separate,randomUUID());
       assert.equal(demo.id,null);assert.equal((await get('/'+separate)).items.length,1);
       assert.equal((await readThreads('/api/threads',new URLSearchParams('before=NaN'),true)).status,400);
+
+      // The migrated and new conversation UIs both post to this same owner action.
+      const {seedFixture}=await import('../src/fixture.ts');
+      const {runAction}=await import('../src/service.ts');
+      await seedFixture();
+      await client.query("INSERT INTO instruments(market,symbol,exchange,name) VALUES('US','SKHY','NASD','SK하이닉스(ADR)')");
+      const orderCount=async()=>(await client.query('SELECT count(*)::int AS n FROM orders')).rows[0].n;
+      const beforeOrders=await orderCount();
+      for (const id of ['previous-messages',randomUUID()]) {
+        for (const [question,symbol,quantity] of [
+          ['하이닉스 1주 매수해봐.','000660',1],
+          ['삼성전자(005930) 5개만 매수해봐.','005930',5],
+        ] as const) {
+          const requestId=randomUUID();
+          const reply=await runAction('/api/ax',{question,threadId:id,requestId},()=>{},true);
+          assert.equal(reply.status,200);
+          const proposal=await client.query(`SELECT a.status,a.payload,a.description FROM chat_actions a JOIN chat_messages m ON m.id=a.message_id
+            WHERE m.thread_id=$1 AND m.request_id=$2`,[id,requestId]);
+          assert.equal(proposal.rowCount,1);
+          const {status,payload,description}=proposal.rows[0];
+          assert.equal(status,'pending');
+          assert.equal(payload.market,'KR');assert.equal(payload.symbol,symbol);
+          assert.equal(payload.quantity,quantity);assert.equal(payload.side,'buy');
+          assert.ok(description.includes(symbol) && description.includes(quantity+'주'));
+        }
+      }
+      for (const question of ['하이닉스(005930) 1주 매수해봐.','삼성전자(000660) 5개 매수해봐.']) {
+        const requestId=randomUUID();
+        const reply=await runAction('/api/ax',{question,threadId:separate,requestId},()=>{},true);
+        assert.equal(reply.status,200);
+        const result=await client.query(`SELECT a.message_id FROM chat_actions a JOIN chat_messages m ON m.id=a.message_id
+          WHERE m.request_id=$1`,[requestId]);
+        assert.equal(result.rowCount,0);
+      }
+      assert.equal(await orderCount(),beforeOrders);
     } finally {await db.end();}
   } finally {
     await client.query('DROP SCHEMA IF EXISTS '+namespace+' CASCADE');client.release();await pool.end();

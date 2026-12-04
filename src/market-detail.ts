@@ -60,19 +60,19 @@ const fetchHistory = cache(15 * 60_000, async (item) => {
   return prices.map(p => ({ day: p.tradingDate.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'), close:p.close, volume:p.volume }));
 });
 
-export async function marketDetail(market: Market, symbol: string) {
+export async function marketDetail(market: Market, symbol: string, includeHistory = true) {
   const item = await instrument(market,symbol);
   if (!item) return null;
   const [series, quote] = await Promise.all([
-    db.query<{day:string;close:number;volume:number|null}>(`SELECT day::text,close::float8,volume::float8 FROM daily_prices
-      WHERE market=$1 AND symbol=$2 ORDER BY day DESC LIMIT 90`,[market,symbol]),
+    includeHistory ? db.query<{day:string;close:number;volume:number|null}>(`SELECT day::text,close::float8,volume::float8 FROM daily_prices
+      WHERE market=$1 AND symbol=$2 ORDER BY day DESC LIMIT 90`,[market,symbol]) : {rows:[]},
     db.query(`SELECT price::float8,as_of AS "asOf",source_time AS "sourceTime",quality FROM latest_quotes
       WHERE market=$1 AND symbol=$2 AND currency<>'POINT'`,[market,symbol]),
   ]);
   let history = series.rows.reverse(), historyNote = null;
   const lastDay = history.at(-1)?.day;
   const stale = !lastDay || Date.parse(lastDay+'T00:00:00Z') < Date.now()-7*86_400_000;
-  if ((history.length < 2 || stale) && mode !== 'fixture') {
+  if (includeHistory && (history.length < 2 || stale) && mode !== 'fixture') {
     try {
       const fresh = await fetchHistory(item);
       const days = new Map([...history,...fresh].map(p => [p.day,p]));

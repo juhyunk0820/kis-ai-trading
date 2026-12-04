@@ -1,13 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {barStart,chartParams,groupBars} from '../src/chart.ts';
+import {barStart,chartParams,groupBars,minutePageEnds} from '../src/chart.ts';
 import {exchangeStamp,kisChartPage,parseChartRows,type Bar} from '../src/kis/chart.ts';
 import {bookSubscription,parseBooks,requestStreamBook,demandedBooks} from '../src/kis/book-stream.ts';
 import {KisHttp} from '../src/kis/http.ts';
+import {spawnSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import pg from 'pg';
 
 const kr={market:'KR',symbol:'005930',name:'삼성전자',exchange:'KOSPI'} as const;
 const us={market:'US',symbol:'AAPL',name:'Apple',exchange:'NASD'} as const;
 const day=new Date('2026-12-04T03:25:00.000Z');
+test('PostgreSQL and 30-row KIS pages fill the session progressively and reuse source minutes', {
+  skip:!process.env.TEST_EXTERNAL_DATABASE_URL,
+},async()=>{
+  const connection=new URL(process.env.TEST_EXTERNAL_DATABASE_URL!);
+  const pool=new pg.Pool({connectionString:connection.href});
+  const schema='test_chart_'+randomUUID().replaceAll('-','');
+  try {
+    await pool.query('CREATE SCHEMA '+schema);
+    connection.searchParams.set('options','-c search_path='+schema);
+    const result=spawnSync(process.execPath,[fileURLToPath(new URL('./support/chart-history.mjs',import.meta.url)),schema],{
+      encoding:'utf8',timeout:20_000,env:{...process.env,DATABASE_URL:connection.href,APP_MODE:'paper'},
+    });
+    assert.equal(result.status,0,result.stderr || result.error?.message);
+  } finally {await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');await pool.end();}
+});
+test('domestic minute chart intervals reuse historical page ends and stop at the regular open',()=>{
+  const m=60_000,open=Date.parse('2026-12-04T00:00Z'),end=open+390*m;
+  const pages=(unit:'1m'|'5m'|'15m'|'1h',at=end)=>minutePageEnds(open,at,unit).map(t=>(t-open)/m);
+  assert.deepEqual(pages('1m'),[390,360,330]);
+  assert.deepEqual(pages('5m'),pages('15m'));
+  assert.deepEqual(pages('5m'),pages('1h'));
+  assert.equal(pages('5m').at(-1),0);
+  assert.deepEqual(pages('5m',open+13*m),[13]);
+  assert.deepEqual(pages('5m',open+57*m),[57,30,0]);
+});
 test('chart parameters and exchange-local bucketing have exclusive ISO cursors',()=>{
   assert.deepEqual(chartParams(new URLSearchParams()),{unit:'1d',before:null});
   assert.throws(()=>chartParams(new URLSearchParams('interval=2m')));

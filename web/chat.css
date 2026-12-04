@@ -16,8 +16,11 @@
 .thread-turn small {color:#9cc0c6;}
 .thread-action {border:1px solid #689a8a;padding:10px;border-radius:6px;margin-top:7px;}
 #threadError {color:#ffb8a5;margin:5px 0;}
-#threadForm {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;margin:12px 0 0;}
-#threadForm label {grid-column:1/-1;}
-#threadForm textarea {width:100%;resize:vertical;}
-#threadForm button {align-self:end;}
+#threadForm {display:flex;align-items:flex-end;gap:8px;margin:12px 0 0;padding:8px;border:1px solid #526174;border-radius:14px;background:#0d1a28;}
+#threadForm:focus-within {border-color:var(--mint);}
+#threadQuestion {flex:1;min-width:0;min-height:44px;max-height:220px;line-height:1.5;padding:6px 5px;border:0;background:transparent;resize:vertical;}
+#threadQuestion:focus-visible {outline:none;}
+#threadSend {flex:none;width:42px;height:42px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;font:600 25px/1 'Segoe UI',sans-serif;}
+#threadSend:disabled {background:#344355;color:#b2c2cf;opacity:1;}
+#threadSend:focus-visible {outline:3px solid var(--gold);outline-offset:2px;}
 @media(max-width:740px){.thread-layout{grid-template-columns:minmax(0,1fr)}#threadList{max-height:110px}.thread-sidebar h2{margin:6px 0}.thread-sidebar,.thread-room{padding:10px;}}

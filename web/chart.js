@@ -5,15 +5,19 @@ const stockChart = (() => {
   const intervals = {"1m":"1분","5m":"5분","15m":"15분","1h":"1시간","1d":"1일","1w":"1주","1mo":"1개월","1y":"1년"};
   const minutes = {"1m":1,"5m":5,"15m":15,"1h":60};
   const digits = new Intl.NumberFormat("ko-KR",{maximumFractionDigits:4});
+  const clockFormats=new Map();
   function timeLabel(at, interval, market, full = false) {
     if (!minutes[interval]) return interval === "1y" ? at.slice(0,4) : interval === "1mo" ? at.slice(0,7) : at.slice(0,10);
-    return new Intl.DateTimeFormat("ko-KR", {
+    const key=market+(full?"-full":"-short");
+    if(!clockFormats.has(key))clockFormats.set(key,new Intl.DateTimeFormat("ko-KR", {
       timeZone:market === "US" ? "America/New_York" : "Asia/Seoul",
-      month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false,
+      month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23",
       ...(full ? {year:"numeric"} : {}),
-    }).format(new Date(at));
+    }));
+    return clockFormats.get(key).format(new Date(at));
   }
-  function plot(bars, width, height, selected) {
+  const maxSpacing={"1m":14,"5m":16,"15m":18,"1h":20,"1d":20,"1w":22,"1mo":24,"1y":30};
+  function plot(bars, width, height, selected, interval="1d") {
     if (!bars.length || width < 8 || height < 8) return null;
     const complete = b=>[b.open,b.high,b.low,b.close].every(Number.isFinite) &&
       b.low <= Math.min(b.close,b.open) && b.high >= Math.max(b.close,b.open);
@@ -22,9 +26,21 @@ const stockChart = (() => {
     const margin = (high-low)*0.10 || Math.max(Math.abs(high)*.002, .001);
     const top = high+margin, bottom = Math.max(0,low-margin);
     const y = n => 4+(height-8)*(top-n)/(top-bottom);
-    const x = i => bars.length===1 ? width/2 : 4+(width-8)*i/(bars.length-1);
+    // Align the newest bar at the right edge. A short page must not stretch a few
+    // minutes across the whole session or report a quote in the empty history.
+    const inset=Math.min(9,width/8), usable=width-2*inset;
+    const step=Math.min(maxSpacing[interval]??20,usable/Math.max(1,bars.length));
+    const first=width-inset-step*(bars.length-0.5);
+    const x=i=>first+i*step;
+    const points=bars.map((b,i)=>({x:x(i),y:y(b.close)}));
+    const indexAt=offset=>{
+      if(!Number.isFinite(offset) || offset<first-step/2 || offset>points[points.length-1].x+step/2)return null;
+      return Math.min(bars.length-1,Math.round((offset-first)/step));
+    };
+    const span=(bars.length-1)*step;
+    const labels=Math.min(bars.length,1+Math.floor(span/(minutes[interval]?128:105)));
+    const ticks=Array.from({length:labels},(_,i)=>labels===1?bars.length-1:Math.round(i*(bars.length-1)/(labels-1)));
     const index = Math.max(0,Math.min(bars.length-1,selected??bars.length-1));
-    const step = (width-8)/Math.max(1,bars.length-1);
     const bodyWidth = Math.min(12,Math.max(1,step*.66));
     let path="", candles="", dots="", hasCandles=false, hasCloses=false;
     for(let i=0;i<bars.length;i++) {
@@ -51,29 +67,61 @@ const stockChart = (() => {
       candles+(path ? '<path d="'+path+'" fill="none" stroke="#299178" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>' : "")+dots+
       (selected!=null ? '<path d="M'+dot.x.toFixed(2)+' 0V'+height+'" stroke="#907845" stroke-width="1"/>' : "")+
       (selected!=null ? '<circle cx="'+dot.x.toFixed(2)+'" cy="'+dot.y.toFixed(2)+'" r="3" fill="#927134"/>' : "")+'</svg>';
-    return {svg,guides,high,low,index,hasCandles,hasCloses};
+    return {svg,guides,high,low,index,hasCandles,hasCloses,points,indexAt,ticks,step,width,height};
   }
   function createPager(load,onChange) {
-    let interval="1d", stack=[null], index=0, page=null, loading=false, error="", generation=0;
+    let interval="1d", stack=[null], index=0, page=null, loading=false, error="", generation=0, lifetime=0;
+    let visible=true, timer, failures=0;
+    // A pager belongs to one symbol and session. Keep prior intervals and cursors ready when navigating back.
+    const cache=new Map(), pending=new Map();
     const state=()=>({interval,page,loading,error,older:!!page?.nextBefore,newer:index>0});
-    async function fetchPage(cursor, nextStack, nextIndex, fresh=false) {
+    function schedule() {
+      clearTimeout(timer);
+      if(!visible || !page?.refreshAfterMs || failures>=3)return;
+      timer=setTimeout(()=>fetchPage(stack[index],stack,index,true),Math.max(1000,page.refreshAfterMs)*2**failures);
+    }
+    function read(key,unit,cursor) {
+      if(pending.has(key))return pending.get(key);
+      const owner=lifetime;
+      const task=(async()=>{
+        const result=await load(unit,cursor);
+        if(owner===lifetime){
+          cache.delete(key);
+          cache.set(key,{page:result,at:Date.now()});
+          if(cache.size>32)cache.delete(cache.keys().next().value);
+        }
+        return result;
+      })();
+      pending.set(key,task);
+      const clear=()=>{if(pending.get(key)===task)pending.delete(key);};
+      task.then(clear,clear);
+      return task;
+    }
+    async function fetchPage(cursor, nextStack, nextIndex, force=false) {
+      clearTimeout(timer);
+      const key=interval+":"+(cursor??""), entry=cache.get(key);
       const ticket=++generation;
-      loading=true;error="";
-      if(fresh){stack=[null];index=0;page=null;}
-      onChange(state());
+      error="";
+      if(entry) {
+        page=entry.page;stack=nextStack;index=nextIndex;loading=false;
+        const ttl=page.refreshAfterMs || (cursor?300000:minutes[interval]?25000:65000);
+        if(!force && Date.now()-entry.at<ttl){onChange(state());schedule();return;}
+      }
+      loading=!entry && (!page || stack[index]!==cursor);
+      if(!force || loading)onChange(state());
       try {
-        const result=await load(interval,cursor);
+        const result=await read(key,interval,cursor);
         if(ticket!==generation)return;
-        page=result;stack=nextStack;index=nextIndex;
-      }catch(e){if(ticket===generation)error=e instanceof Error?e.message:"차트 데이터를 조회할 수 없습니다.";}
-      finally{if(ticket===generation){loading=false;onChange(state());}}
+        page=result;stack=nextStack;index=nextIndex;failures=0;
+      }catch(e){if(ticket===generation){error=e instanceof Error?e.message:"차트 데이터를 조회할 수 없습니다.";failures++;}}
+      finally{if(ticket===generation){loading=false;onChange(state());schedule();}}
     }
     return {
       state,
       select(value) {
         if(!Object.prototype.hasOwnProperty.call(intervals,value))return;
-        interval=value;
-        return fetchPage(null,[null],0,true);
+        if(value!==interval){page=null;stack=[null];index=0;failures=0;}
+        interval=value;return fetchPage(null,[null],0);
       },
       latest(){return fetchPage(null,[null],0);},
       older(){
@@ -83,8 +131,9 @@ const stockChart = (() => {
         return fetchPage(cursor,[...stack.slice(0,index+1),cursor],index+1);
       },
       newer(){if(!loading && index>0)return fetchPage(stack[index-1],stack,index-1);},
-      retry(){return fetchPage(stack[index],stack,index);},
-      dispose(){++generation;}
+      retry(){return fetchPage(stack[index],stack,index,true);},
+      active(value){visible=value;schedule();},
+      dispose(){++generation;++lifetime;clearTimeout(timer);pending.clear();cache.clear();}
     };
   }
   function watchBook(read, publish, isOpen) {

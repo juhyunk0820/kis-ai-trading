@@ -18,6 +18,41 @@ test("a response from the previously selected interval cannot overwrite the curr
   const old=pager.select("1w");await pager.select("1h");finishSlow({interval:"1w",bars:[]});await old;
   assert.equal(pager.state().page.interval,"1h");
 });
+test("rapid interval changes share in-flight reads and returning to a cached interval renders immediately",async()=>{
+  const calls=[],resolvers=new Map(),updates=[];
+  const pager=chart.createPager((unit,cursor)=>{
+    calls.push([unit,cursor]);
+    return new Promise(resolve=>resolvers.set(unit,resolve));
+  },s=>updates.push(s));
+  const first=pager.select("5m"), daily=pager.select("1d"), again=pager.select("5m");
+  assert.equal(calls.length,2);
+  const bars=[{at:"a",close:10}];
+  resolvers.get("5m")({interval:"5m",bars,nextBefore:null});
+  await Promise.all([first,again]);
+  resolvers.get("1d")({interval:"1d",bars:[],nextBefore:null});
+  await daily;
+  const start=updates.length;
+  await pager.select("1d");await pager.select("5m");
+  assert.equal(calls.length,2);
+  assert.ok(updates.slice(start).every(s=>s.page && !s.loading));
+  assert.equal(pager.state().page.bars,bars);
+  pager.dispose();
+});
+test("background backfill keeps the current bars visible and pauses when hidden",async()=>{
+  let timer=null,reads=0,finish;
+  const c=runInNewContext(script,{Intl,Date,Error,setTimeout:fn=>{timer=fn;return 1;},clearTimeout:()=>{timer=null;}});
+  const pager=c.createPager(async interval=>{
+    if(++reads===1)return {interval,bars:[{close:12}],refreshAfterMs:2000};
+    return new Promise(resolve=>{finish=()=>resolve({interval,bars:[{close:11},{close:12}]});});
+  },()=>{});
+  await pager.select("5m");
+  assert.ok(timer);
+  pager.active(false);assert.equal(timer,null);
+  pager.active(true);const refreshing=timer();
+  assert.equal(pager.state().page.bars.length,1);assert.equal(pager.state().loading,false);
+  finish();await refreshing;
+  assert.equal(pager.state().page.bars.length,2);assert.equal(timer,null);pager.dispose();
+});
 test("the plot uses actual high/low ranges, a connected close-only path, and a visible flat bar",()=>{
   const bars=[{open:11,close:11,high:16,low:8},{close:10},{close:12},{open:12,close:15,high:15,low:9}];
   const result=chart.plot(bars,500,200,1);

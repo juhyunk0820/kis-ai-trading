@@ -104,6 +104,7 @@ export function ChatView({session,owner}:{session:Session;owner:boolean}) {
     } catch(e){if(mounted.current && navigation.current===ver)setError(message(e));}
     finally {if(mounted.current && navigation.current===ver){await read(current,ver,undefined,true);lock.current=false;setBusy(false);}}
   }
+  const sendDisabled=busy || loading || pending || !question.trim();
   return <View style={[s.layout,width<1050 && s.stacked]}>
     <View style={[s.sidebar,width<1050 && s.full]}>
       <Button secondary disabled={busy} onPress={()=>{init.current=true;select(newKey(),false);}}>새 대화</Button>
@@ -141,9 +142,14 @@ export function ChatView({session,owner}:{session:Session;owner:boolean}) {
         </View>)}
       </ScrollView>
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-      <TextInput accessibilityLabel="AX 메시지" editable={!busy} value={question} onChangeText={edit}
-        style={s.input} placeholder="계좌에 대해 물어보세요" placeholderTextColor="#586a6c" multiline maxLength={3000}/>
-      <Button disabled={busy || loading || pending || !question.trim()} onPress={()=>void send()}>보내기</Button>
+      <View style={s.composer}>
+        <TextInput accessibilityLabel="AX 메시지" editable={!busy} value={question} onChangeText={edit}
+          style={s.input} placeholder="계좌에 대해 물어보세요" placeholderTextColor="#586a6c" multiline maxLength={3000}/>
+        <Pressable accessibilityRole="button" accessibilityLabel="메시지 보내기" accessibilityState={{disabled:!!sendDisabled,busy}}
+          disabled={!!sendDisabled} onPress={()=>void send()} style={({pressed})=>[s.send,sendDisabled && s.sendDisabled,pressed && s.sendPressed]}>
+          <Text accessible={false} style={[s.arrow,sendDisabled && s.arrowDisabled]}>↑</Text>
+        </Pressable>
+      </View>
     </View>
   </View>;
 }
@@ -156,6 +162,11 @@ const s=StyleSheet.create({
   transcript:{minHeight:125,maxHeight:395},turn:{marginBottom:13,gap:7},
   user:{alignSelf:"flex-end",maxWidth:"93%",padding:10,backgroundColor:"#cce7da",borderRadius:7},
   reply:{alignSelf:"flex-start",maxWidth:"97%",padding:10,backgroundColor:"#e5ece9",borderRadius:7,gap:4},
-  body:{fontSize:14,lineHeight:21,color:"#1f353a"},error:{color:"#8b352c"},input:{minHeight:53,color:"#192e33",backgroundColor:"white",borderWidth:1,borderColor:"#a2b5ae",padding:9,borderRadius:5},
+  body:{fontSize:14,lineHeight:21,color:"#1f353a"},error:{color:"#8b352c"},
+  composer:{flexDirection:"row",alignItems:"flex-end",backgroundColor:"white",borderWidth:1,borderColor:"#8da79b",borderRadius:14,padding:5,gap:6},
+  input:{flex:1,minWidth:0,minHeight:40,maxHeight:124,color:"#192e33",backgroundColor:"white",borderWidth:0,paddingHorizontal:9,paddingVertical:8},
+  send:{alignItems:"center",justifyContent:"center",width:40,height:40,borderRadius:20,backgroundColor:"#1e5749"},
+  sendDisabled:{backgroundColor:"#e2e9e5"},sendPressed:{backgroundColor:"#134336"},arrow:{fontSize:23,lineHeight:29,fontWeight:"600",color:"#fff"},
+  arrowDisabled:{color:"#63786d"},
   card:{borderRadius:5,borderWidth:1,borderColor:"#89aa99",padding:10,gap:6},buttons:{flexDirection:"row",flexWrap:"wrap",gap:7},
 });

@@ -5,6 +5,7 @@ import { currentBroker } from './worker.ts';
 import { instrument } from './market-detail.ts';
 import { chartIntervals, exchangeStamp, kisChartPage, minuteCount, type Bar, type Interval } from './kis/chart.ts';
 import type { Instrument, Market } from './kis/types.ts';
+import type { KisHttp } from './kis/http.ts';
 import { marketClock } from './market-calendar.ts';
 
 const minute=60_000, day=86_400_000, pageSize=80;
@@ -104,7 +105,10 @@ async function archived(item:Instrument,interval:Interval,until:string) {
     result.set(at,complete?groupBars(parts,smaller,interval,item.market)[0]:
       {at,open:null,high:null,low:null,close:parts[parts.length-1].close,volume:null});
   }
-  for (const b of direct) result.set(b.at,b);
+  for (const b of direct) {
+    const fromComponents=result.get(b.at);
+    if(!fromComponents || (fromComponents.open===null && fromComponents.close===b.close))result.set(b.at,b);
+  }
   return [...result.values()];
 }
 function archiveComponent(interval:Interval):Interval {
@@ -127,82 +131,135 @@ async function observed(item:Instrument,interval:Interval,until:string) {
   return r.rows.reverse().map(b=>({at:b.at.toISOString(),open:null,high:null,low:null,close:b.close,volume:null} as Bar));
 }
 
-type Provider={bars:Bar[]; source:boolean; error:boolean};
-const cache=new Map<string,{until:number;result:Promise<Provider>}>();
-const active=new Set<string>();
-async function fromKis(item:Instrument,interval:Interval,until:string,first:boolean,now:Date):Promise<Provider> {
-  const broker=currentBroker();
-  if (!broker || mode==='fixture') return {bars:[],source:false,error:false};
-  const minutes=minuteCount[interval];
-  let end=new Date(Date.parse(until)-(minutes && !first?minute:1));
-  if(minutes) {
-    end=latestMinuteEnd(item,end);
-    if(mode==='paper' && (item.market==='US'|| exchangeStamp('KR',end).slice(0,8)!==exchangeStamp('KR',now).slice(0,8)))
-      return {bars:[],source:false,error:false};
+// KIS paper returns at most 30 one-minute candles in each domestic request. Align older pages
+// to the same session grid so changes between 1m/5m/15m/1h reuse the identical source pages.
+export function minutePageEnds(open:number,end:number,interval:Interval,latest=end) {
+  const chunk=30*minute, start=Math.max(open,end-(pageSize+1)*(minuteCount[interval]??1)*minute);
+  const head=Math.min(latest,open+Math.ceil((end-open)/chunk)*chunk);
+  const ends=[head];
+  for(let edge=open+Math.floor((head-open-1)/chunk)*chunk; edge>=open; edge-=chunk) {
+    if(ends.at(-1)!-29*minute<=start)break;
+    ends.push(edge);
   }
-  const key=[item.market,item.symbol,interval,first?'latest':until].join(':');
-  const found=cache.get(key);
-  if (found && (found.until>Date.now()||active.has(key))) return found.result;
-  if(active.size>=3) return {bars:[],source:false,error:true};
-  active.add(key);
-  const task=(async () => {
-    try {
-      const originals=new Map<string,Bar>(), maxPages=item.market==='KR' && minutes===60 && mode==='paper'?3:1;
-      const unit=originalUnit(item.market,interval);
-      for(let i=0;i<maxPages;i++) {
-        const result=await kisChartPage(broker.http,item,interval,end,first&&i===0);
-        const valid=result.bars.filter(b=>Date.parse(b.at)<=+end);
-        if(!valid.length)break;
-        valid.forEach(b=>originals.set(b.at,b));
-        const previous=new Date(Date.parse(valid[0].at)-minute);
-        if(!minutes || +previous>=+end || exchangeStamp(item.market,previous).slice(0,8)!==exchangeStamp(item.market,end).slice(0,8))break;
-        end=previous;
-      }
-      const raw=[...originals.values()].sort((a,b)=>a.at.localeCompare(b.at));
-      const bars=groupBars(raw,unit,interval,item.market,true);
-      if(unit!==interval) await storeOriginal(item,unit,groupBars(raw,unit,unit,item.market));
-      await storeOriginal(item,interval,bars);
-      return {bars,source:true,error:false};
-    } catch {return {bars:[],source:false,error:true};}
-    finally {active.delete(key);}
-  })();
-  if(cache.size>=200) for(const k of cache.keys())if(!active.has(k)){cache.delete(k);break;}
-  cache.set(key,{result:task,until:Date.now()+(first?(minutes?12_000:70_000):300_000)});
-  const result=await task;
-  if(result.error)cache.delete(key);
-  return result;
+  return ends;
 }
 
-export async function chartPage(market:Market,symbol:string,params:URLSearchParams) {
+type ProviderPage = {bars:Bar[]; expires:number; pending?:Promise<void>; error:boolean};
+const pageCache=new Map<string,ProviderPage>();
+let pendingPages=0;
+
+function requestPage(key:string,ttl:number,load:()=>Promise<Bar[]>):ProviderPage {
+  const cached=pageCache.get(key);
+  if(cached && (cached.pending || cached.expires>Date.now()))return cached;
+  if(pendingPages>=3)return {bars:cached?.bars??[],expires:0,error:false};
+  for(const [id,page] of pageCache){
+    if(pageCache.size<240)break;
+    if(!page.pending && id!==key)pageCache.delete(id);
+  }
+  const page:ProviderPage={bars:cached?.bars??[],expires:0,error:false};
+  pageCache.set(key,page);
+  pendingPages++;
+  page.pending=load().then(bars=>{
+    page.bars=bars;
+    page.expires=Date.now()+ttl;
+  },()=>{
+    page.error=true;
+    page.expires=Date.now()+30_000;
+  }).finally(()=>{pendingPages--;delete page.pending;});
+  return page;
+}
+
+type WindowResult={bars:Bar[]; loading:boolean; error:boolean; wait?:Promise<void>};
+type ChartFeed=Pick<KisHttp,'mode'|'request'>;
+function fromKis(feed:ChartFeed|undefined,item:Instrument,interval:Interval,until:string,first:boolean,now:Date):WindowResult {
+  const blank={bars:[],loading:false,error:false};
+  if (!feed || mode==='fixture')return blank;
+  const minutes=minuteCount[interval], domesticMinutes=item.market==='KR' && !!minutes;
+  let end = new Date(Date.parse(until)-1);
+  if(minutes) {
+    end=latestMinuteEnd(item,end);
+    end=new Date(Math.floor(+end/minute)*minute);
+    if(mode==='paper' && (item.market==='US'|| exchangeStamp('KR',end).slice(0,8)!==exchangeStamp('KR',now).slice(0,8)))return blank;
+  }
+  const session=marketClock(item.market,end);
+  const latest=first || !session.close ? +end : Math.min(Math.floor(+now/minute)*minute,Date.parse(session.close));
+  const ends=domesticMinutes && session.open ? minutePageEnds(Date.parse(session.open),+end,interval,latest) : [+end];
+  const unit=originalUnit(item.market,interval), raw=new Map<string,Bar>();
+  let loading=false, error=false, wait:Promise<void>|undefined;
+  let coveredFrom=Infinity;
+  for(const [index,edge] of ends.entries()) {
+    if(index>0 && coveredFrom<=Math.max(edge-29*minute,Date.parse(session.open!)))continue;
+    const date=new Date(edge), current=first && index===0;
+    // A forming minute has a stable key throughout that minute. Non-intraday latest pages use
+    // the exchange date. A historical US continuation and latest use different KIS parameters.
+    const stamp=minutes ? date.toISOString() : date.toISOString().slice(0,10);
+    const key=[item.market,item.symbol,unit,stamp,item.market==='US'&&minutes?current:''].join(':');
+    const forming=minutes ? edge>=+now-minute : current;
+    const page=requestPage(key,forming?(minutes?12_000:70_000):6*3_600_000,async()=>{
+      const result=await kisChartPage(feed,item,unit,date,current);
+      const valid=result.bars.filter(b=>Date.parse(b.at)<=edge &&
+        (!domesticMinutes || !session.open || Date.parse(b.at)>=Date.parse(session.open)));
+      const originals=groupBars(valid,unit,unit,item.market);
+      await storeOriginal(item,unit,originals);
+      return originals;
+    });
+    // Newer (including live) windows win at their overlapping edge.
+    for(const b of page.bars)if(b.at<until && !raw.has(b.at))raw.set(b.at,b);
+    if(page.bars.length)coveredFrom=Math.min(coveredFrom,Date.parse(page.bars[0].at));
+    if(page.error){error=true;break;}
+    if(page.pending || !page.expires){loading=true;wait=page.pending;break;}
+    if(!page.bars.length && !raw.size)break;
+  }
+  const bars=groupBars([...raw.values()].sort((a,b)=>a.at.localeCompare(b.at)),unit,interval,item.market,true);
+  return {bars,loading,error,wait};
+}
+
+export async function chartPage(market:Market,symbol:string,params:URLSearchParams,feed:ChartFeed|undefined=currentBroker()?.http) {
   const {unit:interval,before}=chartParams(params);
   const item=await instrument(market,symbol);
   if(!item)return null;
   const now=mode==='fixture'?new Date(fixtureAt):new Date(), intraday=!!minuteCount[interval];
   const end=before ?? new Date(intraday?+now+1:+utcDay(exchangeStamp(market,now))+day).toISOString();
-  const fetched=await fromKis(item,interval,end,before===null,now);
-  let bars=fetched.bars.filter(b=>b.at<end), local=false, usedArchive=false;
-  if (!bars.length) {
-    const [original,samples]=await Promise.all([archived(item,interval,end),observed(item,interval,end)]);
-    const all=new Map(samples.map(b=>[b.at,b]));
-    original.forEach(b=>all.set(b.at,b));
-    bars=[...all.values()].filter(b=>b.at<end).sort((a,b)=>a.at.localeCompare(b.at));
-    local=samples.some(s=>!original.some(o=>o.at===s.at));usedArchive=original.length>0;
+  const fetchWindow=()=>fromKis(feed,item,interval,end,before===null,now);
+  let fetched=fetchWindow();
+  const saved=await archived(item,interval,end);
+  // Serve persisted candles immediately while fresh KIS data or the next source page is in flight.
+  const needSamples=(!saved.length && !fetched.bars.length) || (!fetched.loading && !fetched.bars.length);
+  const samples=needSamples ? await observed(item,interval,end) : [];
+  if(fetched.wait && !saved.length && !samples.length && !fetched.bars.length) {
+    let timer:NodeJS.Timeout|undefined;
+    try {await Promise.race([fetched.wait,new Promise<void>(resolve=>{timer=setTimeout(resolve,650);})]);}
+    finally {clearTimeout(timer);}
   }
+  if(fetched.loading)fetched=fetchWindow();
+  const all=new Map<string,Bar>();
+  for(const bar of [...samples,...saved])if(bar.at<end)all.set(bar.at,bar);
+  for(const bar of fetched.bars) {
+    const stored=all.get(bar.at);
+    if(bar.at<end && (bar.open!==null || !stored || stored.close!==bar.close || stored.open===null))all.set(bar.at,bar);
+  }
+  const bars=[...all.values()].sort((a,b)=>a.at.localeCompare(b.at));
   const limited=bars.slice(-pageSize), constraints=[];
   if (mode==='paper' && market==='US' && intraday)constraints.push('미국 모의 분봉은 저장된 시세 관측 구간을 표시합니다.');
   else if(mode==='paper' && intraday)constraints.push('국내 모의 분봉은 당일 조회 및 이전에 저장한 구간을 제공합니다.');
   if(fetched.error)constraints.push('KIS 자료 재조회 대기.');
-  if(!bars.length)constraints.push('이 구간에 확인된 자료가 없습니다.');
-  else if(bars.some(b=>b.open===null||b.high===null||b.low===null))constraints.push('가격만 확인된 구간은 마지막 관측점으로 표시합니다.');
+  if(!bars.length && !fetched.loading)constraints.push('이 구간에 확인된 자료가 없습니다.');
+  if(bars.some(b=>b.open===null||b.high===null||b.low===null))constraints.push('가격만 확인된 구간은 마지막 관측점으로 표시합니다.');
   const source=mode==='fixture'?'검증용 합성 자료':fetched.bars.length?'한국투자증권 봉 데이터':
-    usedArchive?(local?'저장한 KIS 봉 · 시세 관측':'저장한 KIS 봉'):'저장된 시세 관측';
+    saved.length?'저장한 KIS 봉':samples.length?'저장된 시세 관측':fetched.loading?'KIS 조회 중':'한국투자증권';
   let nextBefore:string|null=limited[0]?.at ?? null;
-  if(nextBefore && !fetched.bars.length && bars.length<=pageSize) {
-    const older=await db.query(`SELECT 1 WHERE EXISTS (SELECT FROM chart_bars WHERE market=$1 AND symbol=$2 AND unit IN ($3,$5) AND at<$4)
-      OR (${intraday?'EXISTS (SELECT FROM quotes WHERE market=$1 AND symbol=$2 AND as_of<$4 AND price>0)':
-      "EXISTS (SELECT FROM daily_prices WHERE market=$1 AND symbol=$2 AND day<($4::timestamptz AT TIME ZONE 'UTC')::date)"})`,
-      [market,symbol,interval,nextBefore,archiveComponent(interval)]);
-    if(!older.rowCount)nextBefore=null;
+  if(nextBefore && bars.length<=pageSize) {
+    const canAskProvider=fetched.bars.length>0 && (!intraday || mode!=='paper' ||
+      (market==='KR'&& exchangeStamp('KR',new Date(nextBefore)).slice(0,8)===exchangeStamp('KR',now).slice(0,8) &&
+        Date.parse(nextBefore)>Date.parse(marketClock('KR',new Date(nextBefore)).open??'')));
+    if(!canAskProvider) {
+      const older=await db.query(`SELECT 1 WHERE EXISTS (SELECT FROM chart_bars WHERE market=$1 AND symbol=$2 AND unit IN ($3,$5) AND at<$4)
+        OR (${intraday?'EXISTS (SELECT FROM quotes WHERE market=$1 AND symbol=$2 AND as_of<$4 AND price>0)':
+        "EXISTS (SELECT FROM daily_prices WHERE market=$1 AND symbol=$2 AND day<($4::timestamptz AT TIME ZONE 'UTC')::date)"})`,
+        [market,symbol,interval,nextBefore,archiveComponent(interval)]);
+      if(!older.rowCount)nextBefore=null;
+    }
   }
-  return {market,symbol,interval,bars:limited,nextBefore,asOf:now.toISOString(),source,notice:constraints.join(' ')||null};
+  return {market,symbol,interval,bars:limited,nextBefore,asOf:now.toISOString(),source,notice:constraints.join(' ')||null,
+    ...(fetched.loading?{refreshAfterMs:1500}:{})};
 }

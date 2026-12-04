@@ -21,14 +21,18 @@ export async function snapshot() {
     );
     const history = series.map((v, i) => ({ ...v, returnPct: returns[i] })).slice(-365);
     const orders = await q(
-      'SELECT id,symbol,side,market,quantity,filled,price::float8,filled_amount::float8 AS "filledAmount", (CASE WHEN side=\'sell\' AND filled>0 THEN filled_amount-filled*cost_basis END)::float8 AS "realizedGross", status, created_at AS "createdAt" FROM orders ORDER BY created_at DESC LIMIT 200',
+      `SELECT id,symbol,side,market,quantity,filled,price::float8,filled_amount::float8 AS "filledAmount",
+        (CASE WHEN side='sell' AND filled>0 THEN filled_amount-filled*cost_basis END)::float8 AS "realizedGross",
+        (SELECT origin FROM candidates c WHERE c.id=o.candidate_id) AS origin, status,created_at AS "createdAt"
+        FROM orders o ORDER BY created_at DESC LIMIT 200`,
     );
     const quotes = await q(
       'SELECT symbol,name,market,price::float8,currency,quality,as_of AS "asOf",source_time AS "sourceTime" FROM latest_quotes ORDER BY market,symbol',
     );
-    const candidates = await q(
-      'SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,strategy_version AS "strategyVersion",trading_date::text AS "tradingDate" FROM candidates ORDER BY created_at DESC LIMIT 100',
-    );
+    const candidates = (await c.query(
+      `SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,origin,strategy_version AS "strategyVersion",trading_date::text AS "tradingDate"
+       FROM candidates WHERE origin='strategy' OR $1='live' ORDER BY created_at DESC LIMIT 100`, [mode],
+    )).rows;
     const reports = await q(
       `SELECT ${reportFields} FROM reports ORDER BY as_of DESC,id LIMIT 100`,
     );

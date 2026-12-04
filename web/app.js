@@ -156,7 +156,6 @@ let session = "",
   attempts = 0,
   loading = false,
   dirty = false,
-  chat = [],
   dialogContext = null,
   busy = false;
 function feedback(message, error = false) {
@@ -169,7 +168,7 @@ function feedback(message, error = false) {
 }
 async function request(path, body, credential = session) {
   const ac = new AbortController(),
-    timeout = setTimeout(() => ac.abort(), path === "/api/ax" || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
+    timeout = setTimeout(() => ac.abort(), path === "/api/ax" || path.endsWith("/confirm") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
   try {
     const headers = { Accept: "application/json" };
     if (credential) headers.Authorization = "Bearer " + credential;
@@ -200,7 +199,7 @@ function signOut() {
   marketView.reset();
   archiveView.reset();
   byId("archive").hidden = true;
-  chat = [];
+  chatView.reset();
   page = "home";
   dirty = false;
   loading = false;
@@ -347,7 +346,7 @@ function navigate(to) {
   page = to;
   byId("marketIndices").hidden = page !== "markets";
   byId("archive").hidden = page !== "ax";
-  if (page === "ax" && snapshot) archiveView.open(snapshot);
+  byId("chatPage").hidden = page !== "ax";
   byId("heading").textContent = titles[page];
   drawMenu();
   byId("strategy").hidden = page !== "strategy";
@@ -546,7 +545,7 @@ function journal(s) {
             ["종목", "구분", "주문 / 체결", "상태", "상세"],
             s.orders.map((o) => [
               esc(o.symbol),
-              esc(marketName(o.side)),
+              esc((o.origin === "owner_chat" ? "AX 오너 · " : "") + marketName(o.side)),
               esc(fmt(o.quantity) + " / " + fmt(o.filled)),
               esc(states[o.status] || o.status),
               detailButton("order", o.id, "주문 열기"),
@@ -633,37 +632,13 @@ function drawData() {
       ? ""
       : '<p class="status-note">계좌 연결 대기 · 홈 서버의 자격 등록을 확인하세요.</p>') +
     views[page](s);
-  if (page === "ax") archiveView.sync(s);
-}
-function drawChat() {
-  const box = byId("chatLog");
-  if (box)
-    box.innerHTML = chat
-      .map(
-        (a) =>
-          '<div class="entry"><h3>' +
-          esc(a.question) +
-          "</h3>" +
-          archiveView.markdown(a.blocks, a.answer) +
-          refList(a.sources) +
-          "</div>",
-      )
-      .join("");
+  if (page === "ax") chatView.sync(s);
 }
 function drawActions() {
   const s = snapshot;
   let html = "";
   if (s && page === "ax") {
-    html =
-      panel(
-        "계좌에 질문",
-        '<div id="chatLog"></div>' +
-          form(
-            "ax",
-            '<label>질문<textarea name="question" maxlength="1600" required placeholder="보유 비중과 미체결 주문을 알려줘"></textarea></label>',
-            "AX에 질문",
-          ),
-      ) + panel("평가서 생성", form("report", "", "지금 평가서 생성"));
+    html = panel("평가서 생성", form("report", "", "지금 평가서 생성"));
   }
   if (s && page === "account") {
     html =
@@ -720,7 +695,7 @@ function drawActions() {
       );
   }
   byId("actions").innerHTML = html;
-  drawChat();
+
 }
 function dialog(title, markup, ctx) {
   dialogContext = ctx;
@@ -827,7 +802,7 @@ function details(kind, id) {
     );
   if (kind === "order") {
     let html =
-      row("주문 ID", rec.symbol, rec.id) +
+      row("주문 ID", (rec.origin === "owner_chat" ? "AX 오너 · " : "") + rec.symbol, rec.id) +
       row(
         marketName(rec.side),
         "지정가",
@@ -941,17 +916,6 @@ async function submitAction(event) {
   try {
     let path, body;
     switch (type) {
-      case "ax": {
-        const question = values.question.trim();
-        if (!question) throw Error("질문을 입력하세요.");
-        const a = await request("/api/ax", { question });
-        if (id !== epoch) return;
-        chat.push({ question, ...a });
-        f.reset();
-        drawChat();
-        feedback("답변이 도착했습니다.");
-        return;
-      }
       case "control":
         path = "control";
         body = { action: ctx.id };
@@ -1027,7 +991,6 @@ async function submitAction(event) {
   } finally {
     if (id === epoch) {
       busy = false;
-      if (type === "ax") archiveView.refresh("questions");
       button.disabled = false;
       const pw = f.querySelector("input[type=password]");
       if (pw) pw.value = "";

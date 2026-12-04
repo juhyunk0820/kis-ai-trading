@@ -2,6 +2,7 @@ import WebSocket from 'ws';
 import {setTimeout as delay} from 'node:timers/promises';
 import { type KisHttp, number } from './http.ts';
 import type {Instrument,Quote} from './types.ts';
+import {bookIds, bookSubscription, demandedBooks, parseBooks} from './book-stream.ts';
 
 const usKeys: Record<string,string> = { NASD:'NAS', NYSE:'NYS', AMEX:'AMS' };
 const indexKeys: Record<string,string> = {KOSPI:'0001',KOSDAQ:'1001'};
@@ -42,14 +43,28 @@ async function connection(http: KisHttp, items: Instrument[], onQuote:(q:Quote)=
     const ws = new WebSocket(url, {handshakeTimeout:15000, maxPayload:2*1024*1024});
     const stop = () => ws.terminate();
     let last = Date.now(), next = 0;
+    const activeBooks=new Map<string,Instrument>();
+    const denied=new Set<string>();
+    const send=(input:{tr_id:string;tr_key:string},tr_type:string) => ws.send(JSON.stringify({
+      header:{approval_key:key,custtype:'P',tr_type,'content-type':'utf-8'},body:{input},
+    }));
     const subscribe = setInterval(() => {
-      if (ws.readyState !== WebSocket.OPEN || next === items.length) return;
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (next === items.length) {
+        const wanted=demandedBooks(http);
+        for (const [k,item] of activeBooks) if (!wanted.has(k)) {
+          send(bookSubscription(item),'2');activeBooks.delete(k);return;
+        }
+        if (items.length+activeBooks.size<41) for (const [k,slot] of wanted) {
+          if (activeBooks.has(k) || denied.has(bookIds[slot.item.market])) continue;
+          send(bookSubscription(slot.item),'1');activeBooks.set(k,slot.item);return;
+        }
+        return;
+      }
       const item = items[next++], kr = item.market === 'KR';
       const isIndex = item.exchange === 'INDEX';
-      ws.send(JSON.stringify({header:{approval_key:key,custtype:'P',tr_type:'1','content-type':'utf-8'},
-        body:{input:{tr_id:isIndex ? 'H0UPCNT0' : kr ? 'H0STCNT0':'HDFSCNT0',
-          tr_key:isIndex ? indexKeys[item.symbol] : kr ? item.symbol:'D'+usKeys[item.exchange]+item.symbol}}}));
-      if (next === items.length) clearInterval(subscribe);
+      send({tr_id:isIndex ? 'H0UPCNT0' : kr ? 'H0STCNT0':'HDFSCNT0',
+          tr_key:isIndex ? indexKeys[item.symbol] : kr ? item.symbol:'D'+usKeys[item.exchange]+item.symbol},'1');
     },120);
     const watchdog = setInterval(() => { if (Date.now() - last > 120000) stop(); },15000);
     signal.addEventListener('abort', stop, {once:true});
@@ -61,8 +76,15 @@ async function connection(http: KisHttp, items: Instrument[], onQuote:(q:Quote)=
         if (raw.startsWith('{')) {
           const msg = JSON.parse(raw);
           if (msg.header?.tr_id === 'PINGPONG') ws.pong(raw);
-          else if (msg.body?.rt_cd && msg.body.rt_cd !== '0') stop();
+          else if (msg.body?.rt_cd && msg.body.rt_cd !== '0') {
+            if (Object.values(bookIds).includes(msg.header?.tr_id)) denied.add(msg.header.tr_id);
+            else stop();
+          }
         } else {
+          if (activeBooks.size) for (const {key:k,book} of parseBooks(raw)) {
+            const slot=demandedBooks(http).get(k);
+            if (slot && activeBooks.has(k)) slot.last=book;
+          }
           for (const q of parseTrades(raw)) if (items.some(item => item.market === q.market && item.symbol === q.symbol)) onQuote(q);
         }
       } catch { stop(); }

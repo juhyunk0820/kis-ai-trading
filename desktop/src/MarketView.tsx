@@ -1,13 +1,12 @@
 import React,{useEffect,useRef,useState} from "react";
 import {AppState,Linking,Pressable,StyleSheet,Text,TextInput,View} from "react-native";
 import {Box,Button} from "./controls";
+import {StockChart} from "./StockChart";
+import {watchBook,type Book} from "../../web/chart";
 import {HttpError,request,type Candidate,type Quote,type Session,type Snapshot} from "./connection";
 
 type Stock={market:string;symbol:string;name:string;exchange?:string;quote?:Quote};
-type Point={day:string;close:number};
-type Detail=Stock&{history:Point[];historyNote:string|null;quote?:Quote};
-type Level={level:number;price:number;quantity:number|null};
-type Book={asks:Level[];bids:Level[];notice:string|null;asOf:string|null};
+type Detail=Stock&{quote?:Quote};
 type SourceLink={title:string;url:string;date?:string|null};
 type Sources={filings:SourceLink[];statements:SourceLink[];links:SourceLink[];news?:SourceLink[];
   metrics:{label:string;value:string}[];source:string;unit:string|null;period:string|null;notice:string|null};
@@ -21,23 +20,6 @@ export function IndexTape({quotes}:{quotes:Quote[]}) {
   return <View style={styles.tape} accessibilityLabel="주요 지수">{indices.length ? indices.map(q=>
     <View style={styles.index} key={q.symbol}><Text style={styles.light}>{q.name}</Text><Text style={styles.indexPrice}>{fmt(q.price)}</Text><Text style={styles.light}>{q.quality}</Text></View>)
     :<Text style={styles.light}>주요 지수 수신 대기</Text>}</View>;
-}
-function PriceChart({points,currency}:{points:Point[];currency:string}) {
-  const [width,setWidth]=useState(0);
-  if(!points.length)return <Hint>조회된 일봉이 없습니다.</Hint>;
-  const min=Math.min(...points.map(p=>p.close)), max=Math.max(...points.map(p=>p.close));
-  const y=(v:number)=>max===min?50:94-88*(v-min)/(max-min);
-  const dx=width/Math.max(1,points.length-1);
-  return <View>{points.length>1 && <View accessible accessibilityLabel={"일별 종가 차트, 최저 "+fmt(min)+", 최고 "+fmt(max)} style={styles.plot}
-    onLayout={e=>setWidth(e.nativeEvent.layout.width)}>
-    {[7,49,93].map(top=><View key={top} style={[styles.grid,{top}]}/>)}
-    {width>0 && points.slice(1).map((p,i)=>{
-      const leftY=y(points[i].close),rightY=y(p.close),length=Math.hypot(dx,rightY-leftY);
-      return <View key={p.day} style={[styles.segment,{width:length,left:(i+.5)*dx-length/2,top:(leftY+rightY)/2-1,
-        transform:[{rotate:Math.atan2(rightY-leftY,dx)+"rad"}]}]}/>;
-    })}</View>}
-    <View style={styles.between}><Hint>{points[0].day}</Hint><Hint>{points.at(-1)?.day}</Hint></View>
-    <Hint>최저 {fmt(min)} · 최고 {fmt(max)} · 최근 종가 {fmt(points.at(-1)?.close)} {currency}</Hint></View>;
 }
 function Links({items,onError}:{items:SourceLink[];onError:(message:string)=>void}) {
   return <>{items.filter(x=>/^https:\/\//i.test(x.url)).map(x=><Pressable key={x.url} accessibilityRole="link" style={styles.linkRow}
@@ -56,10 +38,13 @@ function stockList(data:Snapshot,market:string) {
 }
 function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapshot;session:Session;market:string;symbol:string;onClose:()=>void;onExpired:()=>void}) {
   const [detail,setDetail]=useState<Detail|null>(null),[book,setBook]=useState<Book|null>(null),[sources,setSources]=useState<Sources|null>(null);
-  const [detailError,setDetailError]=useState(""),[bookError,setBookError]=useState(""),[sourceError,setSourceError]=useState(""),[reload,setReload]=useState(0);
+  const [detailError,setDetailError]=useState(""),[bookError,setBookError]=useState(""),[sourceError,setSourceError]=useState("");
   const path="/api/market/"+market+"/"+encodeURIComponent(symbol);
   const expiry=useRef(onExpired);expiry.current=onExpired;
-  const isOpen=data.state?.some(x=>x.key==="session-"+market && (x.value as {phase?:string}).phase==="open");
+  const phase=data.state?.find(x=>x.key==="session-"+market)?.value as {phase?:string}|undefined;
+  const isOpen=phase?.phase?phase.phase==="open":undefined;
+  const opened=useRef(isOpen);opened.current=isOpen;
+  const watcher=useRef<ReturnType<typeof watchBook>|null>(null);
   function failure(err:unknown,show:(message:string)=>void){
     if(err instanceof HttpError && err.status===401)expiry.current();
     else show(err instanceof Error?err.message:"자료 조회 실패");
@@ -73,31 +58,29 @@ function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapsh
     return ()=>{active=false;};
   },[path,session.base,session.token]);
   useEffect(()=>{
-    let active=true, timer:ReturnType<typeof setTimeout>|undefined;
-    async function read(){
-      if(!active)return;
-      try{
-        const b=await request<Book>(session.base,path+"/book",session.token);
-        if(!active)return;
-        setBook(b);setBookError("");
-        if(b.asOf && isOpen)timer=setTimeout(()=>{if(AppState.currentState==="active")void read();},15000);
-      }catch(e){if(active)failure(e,setBookError);}
-    }
-    void read();
-    return ()=>{active=false;if(timer!==undefined)clearTimeout(timer);};
-  },[path,reload,session.base,session.token,isOpen]);
+    const bookWatch=watchBook(async()=>{
+      try{return await request<Book>(session.base,path+"/book",session.token);}
+      catch(e){if(e instanceof HttpError && e.status===401)expiry.current();throw e;}
+    },(b,error)=>{setBook(b);setBookError(error);},()=>opened.current);
+    watcher.current=bookWatch;
+    bookWatch.active(AppState.currentState!=="background" && AppState.currentState!=="inactive");
+    const sub=AppState.addEventListener("change",state=>bookWatch.active(state==="active"));
+    return ()=>{watcher.current=null;sub.remove();bookWatch.dispose();};
+  },[path,session.base,session.token]);
+  useEffect(()=>{if(isOpen===true)void watcher.current?.refresh();},[isOpen]);
   const q=data.quotes.find(x=>x.market===market && x.symbol===symbol) || detail?.quote, currency=market==="KR"?"KRW":"USD";
   const levels=[...new Set([...(book?.asks||[]),...(book?.bids||[])].map(x=>x.level))].sort((a,b)=>a-b);
   return <Box title={detail?.name || symbol}>
     <View style={styles.between}><Text style={styles.price}>{q?fmt(q.price)+" "+currency:"현재가 대기"}</Text><Button secondary onPress={onClose}>상세 닫기</Button></View>
     <Hint>{symbol} · {detail?.exchange || (market==="KR"?"국내":"미국")}{q?" · "+q.quality+" · "+clock(q.sourceTime||q.asOf):""}</Hint>
-    <Sub>일별 종가</Sub>{detail?<><PriceChart points={detail.history} currency={currency}/>{detail.historyNote?<Hint>{detail.historyNote}</Hint>:null}</>:<Hint>{detailError || "일봉 조회 중"}</Hint>}
-    <View style={styles.between}><Sub>호가</Sub><Button secondary onPress={()=>setReload(v=>v+1)}>호가 새로고침</Button></View>
+    {detailError?<Hint>{detailError}</Hint>:null}
+    <StockChart session={session} path={path} market={market} isOpen={isOpen} onExpired={onExpired}/>
+    <View style={styles.between}><Sub>호가</Sub><Button secondary onPress={()=>void watcher.current?.refresh()}>호가 새로고침</Button></View>
     {levels.length>0 && <View style={styles.header}>{["단계","매도 호가","매도 잔량","매수 호가","매수 잔량"].map(x=><Text style={styles.cell} key={x}>{x}</Text>)}</View>}
     {levels.map(i=>{const a=book!.asks.find(x=>x.level===i),b=book!.bids.find(x=>x.level===i);
       return <View style={styles.row} key={i}>{[String(i),fmt(a?.price),fmt(a?.quantity),fmt(b?.price),fmt(b?.quantity)].map((v,j)=>
         <Text key={j} style={styles.cell}>{v}</Text>)}</View>;})}
-    <Hint>{bookError || book?.notice || (book?.asOf?"KIS 조회 "+clock(book.asOf)+" · "+currency+" / 주":"호가 조회 중")}</Hint>
+    <Hint>{[bookError,book?.notice,book?.asOf?(book.source==="stream"?"KIS 실시간 구독":"KIS 조회")+" · "+clock(book.asOf)+" · "+currency+" / 주":null].filter(Boolean).join(" · ") || "호가 조회 중"}</Hint>
     {sources?.news?.length ? <><Sub>관련 기사</Sub><Links items={sources.news} onError={setSourceError}/>
       <Links items={[{title:"SBHNews · 기사 제목 원문 · CC BY 4.0",url:"https://creativecommons.org/licenses/by/4.0/"}]} onError={setSourceError}/></>:null}
     <Sub>최근 공시</Sub>{sources?.filings.length?<Links items={sources.filings} onError={setSourceError}/>:<Hint>{sources?"확인된 회사별 공시 목록이 없습니다.":sourceError || "공식 자료 조회 중"}</Hint>}
@@ -163,8 +146,7 @@ const styles=StyleSheet.create({
   sub:{fontSize:16,color:"#1e3b34",fontWeight:"700",marginTop:10},price:{color:"#173c31",fontSize:24,fontWeight:"700"},
   stock:{paddingVertical:8,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:"#bacbc4",flexDirection:"row",alignItems:"center",gap:8},
   link:{color:"#155641",fontWeight:"600",fontSize:14,textDecorationLine:"underline"},linkRow:{paddingVertical:5},
-  plot:{height:100,overflow:"hidden",marginTop:8},grid:{position:"absolute",width:"100%",height:1,backgroundColor:"#d1ddd7"},
-  segment:{position:"absolute",backgroundColor:"#17705a",height:2},candidate:{gap:4,marginBottom:8},
+  candidate:{gap:4,marginBottom:8},
   header:{flexDirection:"row",backgroundColor:"#d7e7df",paddingVertical:5},row:{flexDirection:"row",paddingVertical:3},
   cell:{flex:1,textAlign:"right",color:"#264039",fontSize:13},
 });

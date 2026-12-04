@@ -23,6 +23,8 @@ try {
   assert.equal((await request('/api/snapshot')).status, 401);
   assert.equal((await request('/api/strategy/KR')).status, 401);
   assert.equal((await request('/api/archive/questions')).status, 401);
+  assert.equal((await request('/api/threads')).status, 401);
+  assert.equal((await request('/api/chat-actions/1/confirm', 'POST')).status, 401);
   assert.equal((await request('/api/market/US/AAPL')).status, 401);
   assert.equal((await request('/api/control', 'POST')).status, 401);
 } finally {

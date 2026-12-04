@@ -168,7 +168,7 @@ async function tradeReport(c: PoolClient, d: Draft, cutoff: Date, days: ReportDa
     for (const o of [...local, ...external]) {
       const scope =
         o.origin === 'app'
-          ? '앱 주문'
+          ? (o.orderOrigin === 'owner_chat' ? 'AX 오너 주문' : '앱 주문')
           : o.classification === 'external'
             ? '계좌 외부 주문'
             : '계좌 관측 · 앱 주문과의 연결 미확인';

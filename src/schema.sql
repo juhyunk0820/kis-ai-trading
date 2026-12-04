@@ -19,7 +19,8 @@ CREATE INDEX IF NOT EXISTS quotes_latest ON quotes(market,symbol,as_of DESC);
 CREATE TABLE IF NOT EXISTS candidates (
   id text PRIMARY KEY, market text NOT NULL, symbol text NOT NULL, name text NOT NULL, exchange text NOT NULL,
   trading_date date NOT NULL, side text NOT NULL, quantity integer NOT NULL DEFAULT 0, price numeric,
-  reason text NOT NULL, evidence jsonb NOT NULL DEFAULT '[]', created_at timestamptz NOT NULL DEFAULT now()
+  reason text NOT NULL, evidence jsonb NOT NULL DEFAULT '[]', created_at timestamptz NOT NULL DEFAULT now(),
+  origin text NOT NULL DEFAULT 'strategy' CHECK(origin IN ('strategy','owner_chat'))
 );
 CREATE TABLE IF NOT EXISTS orders (
   id text PRIMARY KEY, candidate_id text REFERENCES candidates(id), market text NOT NULL, symbol text NOT NULL,

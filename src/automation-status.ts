@@ -96,7 +96,7 @@ export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, 
     FROM (VALUES ('KR',$1::date),('US',$2::date)) AS s(market,day)
     LEFT JOIN strategy_sessions r ON r.market=s.market AND r.trading_date=s.day
     CROSS JOIN LATERAL (SELECT count(*)::int AS candidates FROM candidates x
-      WHERE x.market=s.market AND x.trading_date=s.day) c
+      WHERE x.origin='strategy' AND x.market=s.market AND x.trading_date=s.day) c
     CROSS JOIN LATERAL (
       SELECT count(*) FILTER (WHERE broker_id IS NOT NULL)::int AS accepted,
         count(*) FILTER (WHERE status IN ('open','partial'))::int AS "openOrders",
@@ -106,6 +106,7 @@ export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, 
         coalesce(sum(filled) FILTER (WHERE side='buy'),0)::float8 AS "buyShares",
         coalesce(sum(filled) FILTER (WHERE side='sell'),0)::float8 AS "sellShares"
       FROM orders x WHERE x.market=s.market AND x.trading_date=s.day
+        AND NOT EXISTS (SELECT 1 FROM candidates p WHERE p.id=x.candidate_id AND p.origin='owner_chat')
     ) o CROSS JOIN LATERAL (
       SELECT count(*) FILTER (WHERE classification='external')::int AS external,
         count(*) FILTER (WHERE classification='unresolved')::int AS unclassified

@@ -12,8 +12,16 @@
 .market-link { color:inherit; text-underline-offset:3px; overflow-wrap:anywhere; }
 .market-source { padding:.4rem 0; border-bottom:1px solid #cedbd538; }
 .market-scale,.market-pagination { display:flex; justify-content:space-between; align-items:center; }
-.market-chart { display:block; width:100%; height:128px; color:#187359; }
-.market-chart path { fill:none; stroke:#879892; stroke-width:.6; }
-.market-chart polyline { fill:none; stroke:currentColor; vector-effect:non-scaling-stroke; stroke-width:2.5; }
+.chart-intervals button { min-width:2.8rem; padding:.35rem .55rem; }
+.chart-grid { margin-top:.65rem; display:grid; grid-template-columns:minmax(0,1fr) 61px; gap:8px; align-items:stretch; }
+#pricePlot { min-width:0; touch-action:pan-y; cursor:crosshair; }
+#pricePlot:focus-visible { outline:2px solid #54b49e; }
+#pricePlot svg { display:block; width:100%; }
+.chart-axis { font-variant-numeric:tabular-nums; font-size:.76rem; opacity:.78; display:flex; flex-direction:column; justify-content:space-between; }
+.chart-dates { margin-right:69px; font-size:.76rem; gap:4px; }
+.chart-dates span { min-width:0; }
+.chart-point { margin:.65rem 0; font-variant-numeric:tabular-nums; }
+.chart-nav { margin:.45rem 0; }
+@media(max-width:530px) { .chart-dates span:nth-child(2):not(:last-child){display:none;} }
 .market-workspace .meta:empty,.market-workspace > div:empty { display:none; }
 @media(max-width:580px) { .market-search input { flex-basis:100%; } }

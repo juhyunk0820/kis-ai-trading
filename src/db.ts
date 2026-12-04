@@ -41,7 +41,8 @@ export async function initDb() {
     await c.query('INSERT INTO account_environment(mode) VALUES($1) ON CONFLICT DO NOTHING', [mode]);
     if ((await c.query('SELECT mode FROM account_environment')).rows[0].mode !== mode)
       throw new Error('Database and account mode differ');
-    for (const name of ['schema.sql', 'external-schema.sql', 'market-schema.sql', 'daily-report-schema.sql', 'strategy-schema.sql', 'archive-schema.sql', 'sbh-news-schema.sql'])
+    for (const name of ['schema.sql', 'external-schema.sql', 'market-schema.sql', 'daily-report-schema.sql', 'strategy-schema.sql', 'archive-schema.sql', 'sbh-news-schema.sql',
+      'chat-thread-schema.sql', 'chat-action-schema.sql', 'chart-schema.sql'])
       await c.query(await readFile(new URL(name, import.meta.url), 'utf8'));
   });
 }

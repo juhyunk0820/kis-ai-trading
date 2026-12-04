@@ -17,8 +17,10 @@ const rnwPath = fs.realpathSync(
  */
 
 const config = {
+  watchFolders: [path.resolve(__dirname, '../web')],
   //
   resolver: {
+    nodeModulesPaths: [path.resolve(__dirname, 'node_modules')],
     blockList: [
       // This stops "npx @react-native-community/cli run-windows" from causing the metro server to crash if its already running
       new RegExp(

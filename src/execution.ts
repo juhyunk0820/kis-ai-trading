@@ -127,7 +127,8 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
 export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',market:Market,day:string){
   const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate"
     FROM candidates c LEFT JOIN orders o ON o.candidate_id=c.id LEFT JOIN live_approvals a ON a.candidate_id=c.id
-    WHERE c.market=$1 AND c.trading_date=$2 AND (o.id IS NULL OR o.status='not_sent') AND ($3='paper' OR a.expires_at>now()) ORDER BY c.created_at,c.id`,[market,day,account]);
+    WHERE c.market=$1 AND c.trading_date=$2 AND (o.id IS NULL OR o.status='not_sent')
+      AND (c.origin='strategy' OR $3='live') AND ($3='paper' OR a.expires_at>now()) ORDER BY c.created_at,c.id`,[market,day,account]);
   const holds: Record<string,number> = {};
   for (const row of r.rows) {
     const status = await sendIntent(gw,account,row as Intent);

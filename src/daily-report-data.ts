@@ -129,6 +129,7 @@ interface Decision {
 export interface OrderAt {
   id: string;
   origin: 'app' | 'broker';
+  orderOrigin: string | null;
   market: Market;
   symbol: string;
   side: 'buy' | 'sell';
@@ -150,7 +151,7 @@ export async function tradeInputs(c: Client, cutoff: Date, days: ReportDays) {
     await c.query<Decision>(
       `SELECT c.id,c.market,c.symbol,c.name,c.side,c.quantity,c.price::float8,c.reason,c.evidence
     FROM candidates c JOIN ${sessions} ON c.market=sess.market AND c.trading_date=sess.day
-    WHERE c.created_at<=$3 ORDER BY c.market,c.created_at,c.id`,
+    WHERE c.origin='strategy' AND c.created_at<=$3 ORDER BY c.market,c.created_at,c.id`,
       params,
     )
   ).rows;
@@ -171,6 +172,7 @@ export async function tradeInputs(c: Client, cutoff: Date, days: ReportDays) {
       FROM external_order_observations e JOIN ${sessions} ON e.market=sess.market AND e.trading_date=sess.day WHERE e.first_seen<=$3
     )
     SELECT x.origin,x.id,x.market,x.symbol,x.side,x.quantity::float8,x.decision,
+      (SELECT origin FROM candidates c WHERE c.id=x.decision) AS "orderOrigin",
       h.limit_price::float8 AS price,h.filled::float8,h.filled_amount::float8 AS amount,h.cost_basis::float8 AS cost,h.status,h.classification,
       e.detail AS "eventReason",e.event_key AS "eventId"
     FROM subjects x LEFT JOIN LATERAL (

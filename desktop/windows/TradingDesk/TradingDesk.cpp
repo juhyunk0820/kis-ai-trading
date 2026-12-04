@@ -9,6 +9,40 @@
 #include "NativeModules.h"
 #include <MddBootstrap.h>
 #include <WindowsAppSDK-VersionInfo.h>
+#include <algorithm>
+#include <commctrl.h>
+#pragma comment(lib, "comctl32.lib")
+
+namespace {
+RECT monitorWorkArea(HWND window) {
+  MONITORINFO monitor{sizeof(MONITORINFO)};
+  if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor))
+    return monitor.rcWork;
+  RECT area{};
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+  return area;
+}
+
+SIZE fitToMonitor(HWND window, LONG widthDip, LONG heightDip, const RECT &area) {
+  const auto dpi = GetDpiForWindow(window);
+  return {std::min<LONG>(MulDiv(widthDip, dpi ? dpi : 96, 96), area.right - area.left),
+          std::min<LONG>(MulDiv(heightDip, dpi ? dpi : 96, 96), area.bottom - area.top)};
+}
+
+LRESULT CALLBACK windowLimits(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+                              UINT_PTR id, DWORD_PTR) {
+  if (message == WM_GETMINMAXINFO) {
+    const auto result = DefSubclassProc(window, message, wParam, lParam);
+    auto &track = reinterpret_cast<MINMAXINFO *>(lParam)->ptMinTrackSize;
+    const auto size = fitToMonitor(window, 1024, 680, monitorWorkArea(window));
+    track.x = std::max(track.x, size.cx);
+    track.y = std::max(track.y, size.cy);
+    return result;
+  }
+  if (message == WM_NCDESTROY) RemoveWindowSubclass(window, windowLimits, id);
+  return DefSubclassProc(window, message, wParam, lParam);
+}
+}
 
 // A PackageProvider containing any turbo modules you define within this app project
 struct CompReactPackageProvider
@@ -88,7 +122,13 @@ _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE, PSTR 
   // Get the AppWindow so we can configure its initial title and size
   auto appWindow{reactNativeWin32App.AppWindow()};
   appWindow.Title(L"Trading Desk");
-  appWindow.Resize({1200, 800});
+  const HWND window = winrt::Microsoft::UI::GetWindowFromWindowId(appWindow.Id());
+  SetWindowSubclass(window, windowLimits, 1, 0);
+  const RECT area = monitorWorkArea(window);
+  const auto initial = fitToMonitor(window, 1440, 900, area);
+  appWindow.MoveAndResize({area.left + (area.right - area.left - initial.cx) / 2,
+                           area.top + (area.bottom - area.top - initial.cy) / 2,
+                           initial.cx, initial.cy});
 
   // Get the ReactViewOptions so we can set the initial RN component to load
   auto viewOptions{reactNativeWin32App.ReactViewOptions()};

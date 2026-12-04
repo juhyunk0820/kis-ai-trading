@@ -79,6 +79,43 @@ try {
   ).rows[0];
   assert.deepEqual(counts, { candidates: 0, orders: 0, sessions: 0, plans: 0, revisions: 2, activity: 0 });
   assert.deepEqual(await getStrategy('US'), initial);
+  // Verify approvals in the isolated paper-mode schema. External fetch is disabled.
+  const {chat} = await import('../../src/ax.ts');
+  const {changeChatAction} = await import('../../src/chat-actions.ts');
+  const {tradeSession} = await import('../../src/execution.ts');
+  const instant = new Date('2026-12-03T01:10:00Z');
+  mock.timers.setTime(instant.valueOf());
+  await db.query("INSERT INTO instruments(market,symbol,exchange,name) VALUES('KR','000660','KOSPI','SK하이닉스')");
+  await db.query('UPDATE settings SET running=true');
+  let sends=0, available=2;
+  const gw={async buyableQuantity(){return available;},
+    async quote(){return {market:'KR',symbol:'000660',currency:'KRW',price:100000,kind:'snapshot',receivedAt:instant.toISOString(),sourceTime:null};},
+    async order(){return {brokerOrderId:String(++sends),branch:'99'};}};
+  const runtime={account:'paper',gateway:gw,now:()=>instant};
+  const request='SK하이닉스 1주 100,000원에 매수해줘';
+  const first=await chat(request,true,'thread-test-owner','request-buy-001');
+  assert.equal(first.action.status,'pending'); assert.equal(sends,0);
+  assert.equal((await chat(request,true,'thread-test-owner','request-buy-001')).id,first.id);
+  await Promise.all([changeChatAction(first.id,true,runtime),changeChatAction(first.id,true,runtime)]);
+  assert.equal(sends,1);
+  assert.match((await changeChatAction(first.id,true,runtime)).body.action.result,/체결 0\/1주/);
+  const second=await chat(request,true,'thread-test-owner','request-buy-002');
+  assert.equal((await changeChatAction(second.id,false,runtime)).body.action.status,'cancelled');
+  assert.equal((await changeChatAction(second.id,true,runtime)).body.action.status,'cancelled');
+  const third=await chat(request,true,'thread-test-owner','request-buy-003');
+  available=0;
+  assert.equal((await changeChatAction(third.id,true,runtime)).body.action.status,'failed');
+  available=2;
+  await tradeSession(gw,'paper','KR','2026-12-03');
+  assert.equal(sends,1,'an unsubmitted owner request cannot become a scheduled strategy order');
+  const fourth=await chat(request,true,'thread-test-owner','request-buy-004');
+  await db.query("UPDATE chat_actions SET expires_at=now()-interval '1 second' WHERE message_id=$1",[fourth.id]);
+  assert.equal((await changeChatAction(fourth.id,true,runtime)).body.action.status,'expired');
+  const a=await chat('국내 후보 수를 10개로 변경해줘',true,'thread-test-owner','request-edit-01');
+  const b=await chat('국내 후보 수를 11개로 변경해줘',true,'thread-test-owner','request-edit-02');
+  assert.equal((await changeChatAction(a.id,true,runtime)).body.action.status,'done');
+  assert.equal((await changeChatAction(b.id,true,runtime)).body.action.status,'failed');
+  assert.equal((await getStrategy('KR')).settings.limit,10);
 } finally {
   mock.timers.reset();
   await db.end();

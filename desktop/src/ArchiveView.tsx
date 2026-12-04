@@ -32,19 +32,13 @@ export function ArchiveMarkdown({ blocks, fallback = "" }: { blocks?: ArchiveBlo
   })}</View>;
 }
 
-type Section = "reports" | "questions";
 type Item = { id: string; title: string; asOf: string; kind?: string; scheduledFor?: string; status: string };
 type Detail = Item & { blocks: ArchiveBlock[]; body: string; sources: (string | {id: string; label: string})[] };
 type Category = {id: string; label: string};
 type Page = {items: Item[]; next: string | null; categories: Category[]};
 const time = (value: string) => new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", hour12: false }) + " KST";
-function state(section: Section, status: string) {
-  if (section === "reports") return status === "pending" ? "AI 해설 대기" : "";
-  const labels: Record<string,string> = {answered:"답변 완료", pending:"답변 작성 중", failed:"답변 실패", interrupted:"답변 미완료"};
-  return labels[status] || "";
-}
-export function ArchiveView({ session, owner, refreshKey }: { session: Session; owner: boolean; refreshKey: string | number }) {
-  const [section, setSection] = useState<Section>("reports"), [kind, setKind] = useState(""), [search, setSearch] = useState("");
+export function ArchiveView({ session, refreshKey }: { session: Session; refreshKey: string | number }) {
+  const [kind, setKind] = useState(""), [search, setSearch] = useState("");
   const [query, setQuery] = useState(""), [filterOpen, setFilterOpen] = useState(false), [categories, setCategories] = useState<Category[]>([]);
   const [rows, setRows] = useState<Item[]>([]), [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(false), [error, setError] = useState(""), [detail, setDetail] = useState<Detail | null>(null);
@@ -54,51 +48,45 @@ export function ArchiveView({ session, owner, refreshKey }: { session: Session; 
     const seq = ++pageVersion.current;
     setLoading(true); setError("");
     if (!cursor) { setRows([]); setNext(null); }
-    const params = [query && "q=" + encodeURIComponent(query), section === "reports" && kind && "kind=" + encodeURIComponent(kind),
+    const params = [query && "q=" + encodeURIComponent(query), kind && "kind=" + encodeURIComponent(kind),
       cursor && "cursor=" + encodeURIComponent(cursor)].filter(Boolean).join("&");
     try {
-      const response = await request<Page>(session.base, "/api/archive/" + section + (params ? "?" + params : ""), session.token);
+      const response = await request<Page>(session.base, "/api/archive/reports" + (params ? "?" + params : ""), session.token);
       if (seq !== pageVersion.current) return;
       setRows(prior => cursor ? prior.concat(response.items) : response.items); setNext(response.next);
-      if (section === "reports") setCategories(response.categories);
+      setCategories(response.categories);
     } catch (e) { if (seq === pageVersion.current) setError(e instanceof Error ? e.message : "기록 조회 실패"); }
     finally { if (seq === pageVersion.current) setLoading(false); }
-  }, [session.base, session.token, section, kind, query]);
+  }, [session.base, session.token, kind, query]);
   useEffect(() => { void load(null); return () => { pageVersion.current++; }; }, [load, refreshKey]);
   useEffect(() => {
     if (!selectedId) return;
     const seq = ++detailVersion.current;
     setDetail(null); setDetailError("");
-    void request<Detail>(session.base, "/api/archive/" + section + "/" + encodeURIComponent(selectedId), session.token)
+    void request<Detail>(session.base, "/api/archive/reports" + "/" + encodeURIComponent(selectedId), session.token)
       .then(r => { if (seq === detailVersion.current) setDetail(r); })
       .catch((e: Error) => { if (seq === detailVersion.current) setDetailError(e.message); });
     return () => { detailVersion.current++; };
-  }, [session.base, session.token, section, selectedId, refreshKey]);
-  function change(tab: Section) {
-    setSelectedId(""); setDetail(null); setDetailError(""); setQuery(""); setSearch(""); setKind(""); setFilterOpen(false); setSection(tab);
-  }
+  }, [session.base, session.token, selectedId, refreshKey]);
   function find() {
     setSelectedId("");
     if (query === search.trim()) void load(null);
     else setQuery(search.trim());
   }
-  const pretty = (r: Item) => [time(r.scheduledFor || r.asOf), categories.find(c => c.id === r.kind)?.label, state(section, r.status)].filter(Boolean).join(" · ");
-  const questions = section === "questions";
-  return <Box title={questions ? "질문 보관함" : "평가서 보관함"}>
+  const pretty = (r: Item) => [time(r.scheduledFor || r.asOf), categories.find(c => c.id === r.kind)?.label, r.status==="pending"?"AI 해설 대기":""].filter(Boolean).join(" · ");
+  return <Box title="평가서 보관함">
     <View style={s.buttons}>
-      <Button onPress={() => change("reports")} secondary={questions} selected={!questions}>평가서</Button>
-      {owner && <Button onPress={() => change("questions")} secondary={!questions} selected={questions}>질문과 답변</Button>}
       <Button secondary disabled={loading} onPress={() => void load(null)}>새로고침</Button>
     </View>
-    {!questions && <Button secondary onPress={() => setFilterOpen(v => !v)}>
+    <Button secondary onPress={() => setFilterOpen(v => !v)}>
       {"종류 · " + (categories.find(c => c.id === kind)?.label || "모든 종류")}
-    </Button>}
-    {filterOpen && !questions && <View style={s.buttons}>{[{id:"",label:"모든 종류"}, ...categories].map(c =>
+    </Button>
+    {filterOpen && <View style={s.buttons}>{[{id:"",label:"모든 종류"}, ...categories].map(c =>
       <Button key={"kind-" + c.id} selected={c.id === kind} secondary={c.id !== kind} onPress={() => {
         setSelectedId(""); setKind(c.id); setFilterOpen(false); setQuery(search.trim());
       }}>{c.label}</Button>)}</View>}
     <View style={s.searchRow}>
-      <TextInput accessibilityLabel="보관함 검색어" placeholder={questions ? "질문 또는 답변 검색" : "제목 또는 본문 검색"}
+      <TextInput accessibilityLabel="보관함 검색어" placeholder="제목 또는 본문 검색"
         placeholderTextColor="#566d72" style={s.input} value={search} maxLength={160} onChangeText={setSearch} onSubmitEditing={find} />
       <Button secondary onPress={find}>검색</Button>
     </View>
@@ -108,7 +96,7 @@ export function ArchiveView({ session, owner, refreshKey }: { session: Session; 
       {detailError ? <Text style={s.error}>{detailError}</Text> : detail ?
         <><Text style={s.heading} accessibilityRole="header" selectable>{detail.title}</Text>
           <Text style={s.meta}>{pretty(detail)}</Text>
-          {detail.body ? <ArchiveMarkdown blocks={detail.blocks} fallback={detail.body} /> : <Text style={s.meta}>{state(section, detail.status)}</Text>}
+          {detail.body ? <ArchiveMarkdown blocks={detail.blocks} fallback={detail.body} /> : <Text style={s.meta}>{detail.status==="pending"?"AI 해설 대기":""}</Text>}
           {detail.sources.map((src,i) => <Text selectable key={i} style={s.meta}>근거 · {typeof src === "string" ? src : src.label + " · " + src.id}</Text>)}</>
         : <Text style={s.meta}>기록을 불러오는 중…</Text>}
     </View> : <>
@@ -118,7 +106,7 @@ export function ArchiveView({ session, owner, refreshKey }: { session: Session; 
         <Text style={s.open}>열기</Text></Pressable>)}
       {loading ? <Text style={s.meta}>기록을 불러오는 중…</Text> : null}
       {!rows.length && !loading && !error ? <Text style={s.meta}>{query || kind ? "조건에 맞는 기록이 없습니다."
-        : questions ? "아직 저장된 질문이 없습니다." : "아직 저장된 평가서가 없습니다."}</Text> : null}
+        : "아직 저장된 평가서가 없습니다."}</Text> : null}
       {next && <Button disabled={loading} secondary onPress={() => void load(next)}>이전 기록 더 보기</Button>}
     </>}
   </Box>;

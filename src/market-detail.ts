@@ -4,6 +4,8 @@ import { currentBroker } from './worker.ts';
 import type { Instrument, Market } from './kis/types.ts';
 import { number } from './kis/http.ts';
 import { issuerSources } from './market-detail-sources.ts';
+import { marketClock } from './market-calendar.ts';
+import { requestStreamBook } from './kis/book-stream.ts';
 
 export async function searchInstruments(market: Market, query: string) {
   const term = query.trim().slice(0, 80);
@@ -15,7 +17,7 @@ export async function searchInstruments(market: Market, query: string) {
   return { items: result.rows };
 }
 
-async function instrument(market: Market, symbol: string): Promise<Instrument | null> {
+export async function instrument(market: Market, symbol: string): Promise<Instrument | null> {
   if (!(market === 'KR' ? /^[A-Z0-9]{6}$/ : /^[A-Z0-9][A-Z0-9.-]{0,15}$/).test(symbol)) return null;
   const { rows } = await db.query<Instrument>(`
     SELECT $1::text AS market,$2::text AS symbol,name,exchange FROM (
@@ -97,7 +99,7 @@ export function readBook(market: Market, body: Raw) {
   return { asks: levels('ask'), bids: levels('bid') };
 }
 
-const fetchBook = cache(8000, async (item) => {
+const fetchBook = cache(2800, async (item) => {
   const broker = currentBroker();
   const kr = item.market === 'KR';
   const empty = { asks: [], bids: [], asOf:null, notice:null as string|null };
@@ -117,7 +119,16 @@ const fetchBook = cache(8000, async (item) => {
 });
 export async function orderBook(market: Market, symbol: string) {
   const item = await instrument(market,symbol);
-  return item ? fetchBook(item) : null;
+  if (!item) return null;
+  const open=marketClock(market,new Date()).phase==='open';
+  const broker=currentBroker();
+  if (open && broker && mode!=='fixture') {
+    const book=requestStreamBook(broker.http,item);
+    if (book) return {...book, notice:null, source:'stream',refreshAfterMs:1000};
+  }
+  const book=await fetchBook(item);
+  const supported=mode!=='fixture' && !(market==='US' && mode==='paper');
+  return {...book, source:book.asOf?'snapshot':'unavailable', refreshAfterMs:supported?(open?3000:30_000):0};
 }
 
 const sourceCache = cache(20 * 60_000, (item) => issuerSources(item,mode === 'fixture'));

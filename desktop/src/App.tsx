@@ -11,7 +11,6 @@ import {
   useWindowDimensions,
 } from "react-native";
 import type {
-  Answer,
   Candidate,
   LinkState,
   Session,
@@ -22,7 +21,8 @@ import { defaultServerAddress, HttpError, request, serverAddress, signIn, watch 
 import { Button, Box } from "./controls";
 import { MarketView, IndexTape } from "./MarketView";
 import { AutomationStatus } from "./AutomationStatus";
-import { ArchiveView, ArchiveMarkdown } from "./ArchiveView";
+import { ChatView } from "./ChatView";
+import { ArchiveView } from "./ArchiveView";
 import { StrategySettings } from "./StrategySettings";
 
 const ink = "#142d3a",
@@ -303,12 +303,10 @@ function Dashboard({
     [link, setLink] = useState<LinkState>("연결 중"),
     [error, setError] = useState("");
   const [selected, setSelected] = useState(""),
-    [question, setQuestion] = useState(""),
-    [answer, setAnswer] = useState<Answer | null>(null),
     [busy, setBusy] = useState(false),
     [confirm, setConfirm] = useState(""),
     [archiveRevision, setArchiveRevision] = useState(0);
-  const [axError, setAxError] = useState("");
+  const [axTab,setAxTab] = useState<"chat"|"reports">("chat");
   const [openedStrategy, setOpenedStrategy] = useState(false);
   const [ownerAction, setOwnerAction] = useState<
       { type: "approve"; candidate: Candidate } | { type: "enable" } | null
@@ -318,7 +316,7 @@ function Dashboard({
     [notice, setNotice] = useState("");
   const watcher = useRef<ReturnType<typeof watch> | null>(null);
   const { width } = useWindowDimensions();
-  const compact = width < 900;
+  const compact = width < 1180;
   useEffect(() => {
     let alive = true;
     watcher.current = watch(
@@ -451,26 +449,6 @@ function Dashboard({
       candidate.symbol + " 주문 조건을 승인했습니다.",
     );
   }
-  async function ask() {
-    const q = question.trim();
-    if (!q || busy) return;
-    setBusy(true);
-    setAxError("");
-    setAnswer(null);
-    try {
-      setAnswer(
-        await request<Answer>(session.base, "/api/ax", session.token, {
-          question: q,
-        }),
-      );
-    } catch (e) {
-      if (e instanceof HttpError && e.status === 401) logout(e.message);
-      else setAxError(e instanceof Error ? e.message : "답변 조회 실패");
-    } finally {
-      setArchiveRevision((v) => v + 1);
-      setBusy(false);
-    }
-  }
   const selectedOrder = data?.orders.find((x) => x.id === selected);
   const selectedHolding = data?.holdings.find((x) => x.symbol === selected);
   const latestOrder = data?.orders[0];
@@ -494,7 +472,7 @@ function Dashboard({
                 (o.side.toLowerCase() === "buy" ? "매수" : "매도")
               }
               sub={
-                "주문 " +
+                (o.origin === "owner_chat" ? "AX 오너 주문 " : "주문 ") +
                 number(o.quantity) +
                 "주 · 체결 " +
                 number(o.filled) +
@@ -588,7 +566,7 @@ function Dashboard({
     <View style={s.frame}>
       <View style={[s.rail, compact && s.narrowRail]}>
         <Text style={s.brand}>운용 데스크</Text>
-        <View style={s.navList}>
+        <ScrollView style={s.navScroll} contentContainerStyle={s.navList}>
           {menus.filter((item) => item !== "전략 설정" || data?.canManageStrategy === true).map((item) => (
             <Pressable
               accessibilityRole="button"
@@ -602,7 +580,7 @@ function Dashboard({
               </Text>
             </Pressable>
           ))}
-        </View>
+        </ScrollView>
         <View style={s.railFooter}>
           <Button secondary onPress={() => change("운영·계좌")}>
             운영·계좌
@@ -630,7 +608,7 @@ function Dashboard({
           <Text style={s.stamp}>{time(data?.asOf)}</Text>
         </View>
         <ScrollView
-          contentContainerStyle={s.main}
+          contentContainerStyle={[s.main, compact && s.compactMain]}
           keyboardShouldPersistTaps="handled"
         >
           {page === "시장·후보" && data && <IndexTape quotes={data.quotes} />}
@@ -810,35 +788,11 @@ function Dashboard({
               )}
               {page === "AX·보고서" && (
                 <>
-                  <Box title="계좌에 질문">
-                    <TextInput
-                      accessibilityLabel="계좌 질문"
-                      style={[s.input, s.longInput]}
-                      placeholder="예: 지금 보유 비중과 미체결 주문을 알려줘"
-                      placeholderTextColor="#667b7e"
-                      multiline
-                      maxLength={1600}
-                      value={question}
-                      onChangeText={setQuestion}
-                    />
-                    <Button
-                      disabled={busy || !question.trim()}
-                      onPress={() => void ask()}
-                    >
-                      {busy ? "답변을 준비하는 중" : "질문 보내기"}
-                    </Button>
-                    {axError ? <Text style={s.error}>{axError}</Text> : null}
-                    {answer && (
-                      <View style={s.answer}>
-                        <ArchiveMarkdown blocks={answer.blocks} fallback={answer.answer} />
-                        {answer.sources.map((item, i) => (
-                          <Text selectable key={item.id + i} style={s.note}>
-                            근거 · {item.label} · {item.id}
-                          </Text>
-                        ))}
-                      </View>
-                    )}
-                  </Box>
+                  <View style={s.chips}>
+                    <Button secondary={axTab!=="chat"} selected={axTab==="chat"} onPress={()=>setAxTab("chat")}>대화</Button>
+                    <Button secondary={axTab!=="reports"} selected={axTab==="reports"} onPress={()=>setAxTab("reports")}>보고서</Button>
+                  </View>
+                  {axTab==="chat" ? <ChatView session={session} owner={data.canManageStrategy===true} /> : <>
                   {data.dailySchedule && (
                     <Box title="정기 발행 일정">
                       {data.dailySchedule.map((slot) => (
@@ -866,8 +820,9 @@ function Dashboard({
                       지금 평가서 생성
                     </Button>
                   </Box>
-                  <ArchiveView session={session} owner={data.canManageStrategy === true}
+                  <ArchiveView session={session}
                     refreshKey={`${archiveRevision}:${data.reports[0]?.id ?? ""}:${data.reports[0]?.analysisStatus ?? ""}`} />
+                  </>}
                 </>
               )}
               {page === "운영·계좌" && (
@@ -1116,7 +1071,8 @@ const s = StyleSheet.create({
     backgroundColor: "#0c1c27",
   },
   narrowRail: { width: 133, paddingHorizontal: 9 },
-  navList: { gap: 4, marginTop: 27 },
+  navScroll: { flex: 1, minHeight: 0 },
+  navList: { gap: 4, paddingTop: 20 },
   navButton: { paddingHorizontal: 12, paddingVertical: 12, borderRadius: 5 },
   activeNav: { backgroundColor: "#21473f" },
   navText: { color: muted, fontSize: 14 },
@@ -1140,6 +1096,7 @@ const s = StyleSheet.create({
   main: { paddingHorizontal: 22, paddingVertical: 16, gap: 14 },
   heading: { color: white, fontSize: 31, fontWeight: "700", marginBottom: 3 },
   duo: { flexDirection: "row", gap: 14 },
+  compactMain: { paddingHorizontal: 14 },
   stacked: { flexDirection: "column" },
   flex: { flex: 1, minWidth: 0 },
   feature: {

@@ -94,29 +94,15 @@ const archiveView = (() => {
     }
   }
   function controls() {
-    const questions = section === "questions";
-    byId("archiveReports").setAttribute("aria-pressed", String(!questions));
-    byId("archiveQuestions").setAttribute("aria-pressed", String(questions));
-    byId("archiveQuestions").hidden = !owner;
-    byId("archiveKindLabel").hidden = questions;
-    byId("archiveQuery").placeholder = questions ? "질문 또는 답변 검색" : "제목 또는 본문 검색";
-    byId("archiveTitle").textContent = questions ? "질문 보관함" : "평가서 보관함";
+    byId("archiveQuery").placeholder = "제목 또는 본문 검색";
   }
   function install() {
     const root = box();
     root.innerHTML = '<section class="panel"><div class="panel-head"><h2 id="archiveTitle">평가서 보관함</h2>' +
-      '<button type="button" id="archiveReload">새로고침</button></div><div class="archive-tabs">' +
-      '<button type="button" id="archiveReports">평가서</button><button type="button" id="archiveQuestions">질문과 답변</button></div>' +
+      '<button type="button" id="archiveReload">새로고침</button></div>' +
       '<form class="archive-filters" id="archiveSearch"><label id="archiveKindLabel">평가서 종류<select id="archiveKind"><option value="">모든 종류</option></select></label>' +
       '<label>검색어<input type="search" id="archiveQuery" maxlength="160"></label><button type="submit">검색</button></form>' +
       '<p role="status" id="archiveState" class="meta"></p><div id="archiveRows"></div><button type="button" id="archiveMore" hidden>이전 기록 더 보기</button></section>';
-    function choose(value) {
-      if (section === value) return;
-      section = value; query = ""; category = ""; byId("archiveQuery").value = ""; byId("archiveKind").value = "";
-      controls(); void load();
-    }
-    byId("archiveReports").onclick = () => choose("reports");
-    byId("archiveQuestions").onclick = () => choose("questions");
     byId("archiveSearch").onsubmit = event => { event.preventDefault(); query = byId("archiveQuery").value.trim(); void load(); };
     byId("archiveKind").onchange = () => { category = byId("archiveKind").value; query = byId("archiveQuery").value.trim(); void load(); };
     byId("archiveMore").onclick = () => void load(true);

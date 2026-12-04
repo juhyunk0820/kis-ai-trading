@@ -1,3 +1,4 @@
+import { theme } from "./theme";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {AppState,Image,Pressable,StyleSheet,Text,View} from "react-native";
 import {fromByteArray} from "base64-js";
@@ -141,19 +142,19 @@ export function StockChart({session,path,market,isOpen,onExpired}:{session:Sessi
   </View>;
 }
 const s=StyleSheet.create({
-  section:{gap:8,minWidth:0}, heading:{fontSize:16,color:"#1e3b34",fontWeight:"700",marginTop:10},
+  section:{gap:8,minWidth:0}, heading:{fontSize:16,color:theme.text,fontWeight:"700",marginTop:10},
   wrap:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:5},
-  interval:{minHeight:32,minWidth:45,alignItems:"center",justifyContent:"center",paddingHorizontal:8,borderRadius:4,backgroundColor:"#e8eeeb"},
-  active:{backgroundColor:"#215748"},intervalText:{fontSize:13,color:"#32544a"},activeText:{color:"#fff",fontWeight:"700"},
+  interval:{minHeight:32,minWidth:45,alignItems:"center",justifyContent:"center",paddingHorizontal:8,borderRadius:4,backgroundColor:theme.button},
+  active:{backgroundColor:theme.mint},intervalText:{fontSize:13,color:theme.buttonText},activeText:{color:theme.onMint,fontWeight:"700"},
   plotRow:{flexDirection:"row",gap:8},plot:{flex:1,minWidth:0,overflow:"hidden"},axis:{width:76},
   tickPrice:{position:"absolute",width:"100%",textAlign:"right"},
   hitBand:{position:"absolute",top:0,bottom:0},
   dates:{height:17,marginRight:84},tickDate:{position:"absolute"},
-  focusRing:{...StyleSheet.absoluteFillObject,borderColor:"#528c7c",borderWidth:1},
-  hairV:{position:"absolute",top:0,bottom:0,width:1,backgroundColor:"#69877e"},hairH:{position:"absolute",height:1,left:0,right:0,backgroundColor:"#69877e"},
-  dot:{position:"absolute",borderWidth:1,borderColor:"#fff",width:7,height:7,borderRadius:4,backgroundColor:"#236858"},
-  tooltip:{position:"absolute",backgroundColor:"#162e33",borderWidth:1,borderColor:"#647f79",borderRadius:6,paddingVertical:7,paddingHorizontal:10,gap:2},
-  tooltipDate:{fontSize:12,lineHeight:18,fontWeight:"700",color:"#f3f8f5",marginBottom:2},metric:{flexDirection:"row",justifyContent:"space-between",gap:4},
-  metricLabel:{fontSize:12,lineHeight:16,color:"#b7cbc2"},metricValue:{fontSize:12,lineHeight:16,color:"#fff",fontVariant:["tabular-nums"]},
-  small:{fontSize:12,color:"#51665f"},label:{fontSize:14,color:"#234039"},
+  focusRing:{...StyleSheet.absoluteFillObject,borderColor:theme.focus,borderWidth:1},
+  hairV:{position:"absolute",top:0,bottom:0,width:1,backgroundColor:theme.fieldBorder},hairH:{position:"absolute",height:1,left:0,right:0,backgroundColor:theme.fieldBorder},
+  dot:{position:"absolute",borderWidth:1,borderColor:theme.text,width:7,height:7,borderRadius:4,backgroundColor:theme.mint},
+  tooltip:{position:"absolute",backgroundColor:theme.nav,borderWidth:1,borderColor:theme.fieldBorder,borderRadius:6,paddingVertical:7,paddingHorizontal:10,gap:2},
+  tooltipDate:{fontSize:12,lineHeight:18,fontWeight:"700",color:theme.text,marginBottom:2},metric:{flexDirection:"row",justifyContent:"space-between",gap:4},
+  metricLabel:{fontSize:12,lineHeight:16,color:theme.muted},metricValue:{fontSize:12,lineHeight:16,color:theme.text,fontVariant:["tabular-nums"]},
+  small:{fontSize:12,color:theme.muted},label:{fontSize:14,color:theme.text},
 });

@@ -24,13 +24,9 @@ import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
 import { ArchiveView } from "./ArchiveView";
 import { StrategySettings } from "./StrategySettings";
+import { AssetAllocation } from "./AssetAllocation";
+import { theme } from "./theme";
 
-const ink = "#142d3a",
-  navy = "#10212d",
-  panel = "#182f3e",
-  mint = "#8de5c9",
-  white = "#f0f6f6",
-  muted = "#b8cbd0";
 const number = (n: number | null | undefined) =>
   typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("ko-KR") : "—";
 const money = (n: number | null | undefined) =>
@@ -67,8 +63,11 @@ const orderStates: Record<string, string> = {
 };
 const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
-const menus = ["운용 홈", "포트폴리오", "시장·후보", "전략 설정", "AX·보고서"] as const;
-type Page = (typeof menus)[number] | "거래 일지" | "운영·계좌";
+const menus = [
+  "운용 데스크", "포트폴리오", "보유 자산", "시장·후보",
+  "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
+] as const;
+type Page = (typeof menus)[number];
 function Row({
   left,
   right,
@@ -298,7 +297,7 @@ function Dashboard({
   session: Session;
   logout: (message?: string) => void;
 }) {
-  const [page, setPage] = useState<Page>("운용 홈"),
+  const [page, setPage] = useState<Page>("운용 데스크"),
     [data, setData] = useState<Snapshot | null>(null),
     [link, setLink] = useState<LinkState>("연결 중"),
     [error, setError] = useState("");
@@ -308,6 +307,9 @@ function Dashboard({
     [archiveRevision, setArchiveRevision] = useState(0);
   const [axTab,setAxTab] = useState<"chat"|"reports">("chat");
   const [openedStrategy, setOpenedStrategy] = useState(false);
+  const [focusedMenu, setFocusedMenu] = useState<Page | null>(null);
+  const pageScroll = useRef<ScrollView>(null);
+  useEffect(() => { pageScroll.current?.scrollTo({ y: 0, animated: false }); }, [page]);
   const [ownerAction, setOwnerAction] = useState<
       { type: "approve"; candidate: Candidate } | { type: "enable" } | null
     >(null),
@@ -540,22 +542,18 @@ function Dashboard({
       </View>
       <View style={[s.duo, compact && s.stacked]}>
         <View style={s.flex}>
-          <Box title="최근 매매 일지">
-            {tableOrders(4)}
-            <Button secondary onPress={() => change("거래 일지")}>
-              거래 일지 전체 보기
+          <Box title="보유 자산">
+            <AssetAllocation data={data} compact />
+            <Button secondary onPress={() => change("보유 자산")}>
+              전체 보기
             </Button>
           </Box>
         </View>
         <View style={s.flex}>
-          <Box title="계좌 구성">
-            <Row
-              left="보유 종목"
-              right={number(data.holdings.length) + "종목"}
-            />
-            <Row left="현금 · 원화 환산" right={money(data.cashKrw)} />
-            <Button secondary onPress={() => change("포트폴리오")}>
-              보유 자산 열기
+          <Box title="최근 매매 일지">
+            {tableOrders(4)}
+            <Button secondary onPress={() => change("거래 일지")}>
+              거래 일지 전체 보기
             </Button>
           </Box>
         </View>
@@ -570,10 +568,14 @@ function Dashboard({
           {menus.filter((item) => item !== "전략 설정" || data?.canManageStrategy === true).map((item) => (
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={item}
               accessibilityState={{ selected: page === item }}
               key={item}
+              onFocus={() => setFocusedMenu(item)}
+              onBlur={() => setFocusedMenu(current => current === item ? null : current)}
               onPress={() => change(item)}
-              style={[s.navButton, page === item && s.activeNav]}
+              onAccessibilityTap={() => change(item)}
+              style={[s.navButton, page === item && s.activeNav, focusedMenu === item && s.focusedNav]}
             >
               <Text style={[s.navText, page === item && s.activeNavText]}>
                 {item}
@@ -582,9 +584,6 @@ function Dashboard({
           ))}
         </ScrollView>
         <View style={s.railFooter}>
-          <Button secondary onPress={() => change("운영·계좌")}>
-            운영·계좌
-          </Button>
           <Text style={s.railStatus}>{link}</Text>
           <Button
             secondary
@@ -608,12 +607,13 @@ function Dashboard({
           <Text style={s.stamp}>{time(data?.asOf)}</Text>
         </View>
         <ScrollView
+          ref={pageScroll}
           contentContainerStyle={[s.main, compact && s.compactMain]}
           keyboardShouldPersistTaps="handled"
         >
           {page === "시장·후보" && data && <IndexTape quotes={data.quotes} />}
           <Text accessibilityRole="header" style={s.heading}>
-            {page === "운용 홈" ? "운용 데스크" : page}
+            {page}
           </Text>
           {notice ? (
             <Text accessibilityLiveRegion="polite" style={s.notice}>
@@ -632,7 +632,7 @@ function Dashboard({
           ) : null}
           {!data ? (
             <View style={s.loading}>
-              <ActivityIndicator color={mint} />
+              <ActivityIndicator color={theme.mint} />
               <Text style={s.noteLight}>계좌 상태를 확인하고 있습니다.</Text>
             </View>
           ) : (
@@ -642,7 +642,7 @@ function Dashboard({
                   계좌 연결 대기 · 운영·계좌에서 상태를 확인하세요.
                 </Text>
               ) : null}
-              {page === "운용 홈" && home}
+              {page === "운용 데스크" && home}
               {openedStrategy && data.canManageStrategy === true && (
                 <View style={page === "전략 설정" ? undefined : {display: "none"}}>
                   <StrategySettings session={session} onExpired={logout} active={page === "전략 설정"} fixture={data.mode === "fixture"} />
@@ -734,6 +734,12 @@ function Dashboard({
                     </Box>
                   )}
                 </>
+              )}
+              {page === "보유 자산" && (
+                <Box title="자산 구성">
+                  <AssetAllocation data={data} />
+                  <Button secondary onPress={() => change("포트폴리오")}>포트폴리오 열기</Button>
+                </Box>
               )}
               {page === "시장·후보" && (
                 <MarketView data={data} session={session} busy={busy} onApprove={openApproval} onExpired={logout} />
@@ -854,7 +860,7 @@ function Dashboard({
                       value={times ?? data.reportTimes?.join(", ") ?? ""}
                       onChangeText={setTimes}
                       style={s.input}
-                      placeholder="예: 16:10"
+                      placeholderTextColor={theme.muted} placeholder="예: 16:10"
                     />
                     <Button secondary disabled={busy} onPress={saveTimes}>
                       예약 시각 저장
@@ -974,7 +980,7 @@ function Dashboard({
                     secureTextEntry
                     value={verification}
                     onChangeText={setVerification}
-                    placeholder="오너 비밀번호 재확인"
+                    placeholderTextColor={theme.muted} placeholder="오너 비밀번호 재확인"
                     style={s.input}
                   />
                   <View style={s.chips}>
@@ -1021,7 +1027,7 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
-  loginBackground: { flex: 1, backgroundColor: navy },
+  loginBackground: { flex: 1, backgroundColor: theme.background },
   loginPage: {
     padding: 48,
     flexGrow: 1,
@@ -1029,98 +1035,101 @@ const s = StyleSheet.create({
     alignItems: "center",
   },
   loginText: { width: "100%", maxWidth: 540, marginBottom: 22 },
-  brand: { color: mint, fontWeight: "700", fontSize: 16 },
-  loginTitle: { fontSize: 39, fontWeight: "700", color: white, marginTop: 10 },
-  loginDescription: { fontSize: 15, color: muted, marginTop: 8 },
+  brand: { color: theme.mint, fontWeight: "700", fontSize: 16 },
+  loginTitle: { fontSize: 39, fontWeight: "700", color: theme.text, marginTop: 10 },
+  loginDescription: { fontSize: 15, color: theme.muted, marginTop: 8 },
   loginForm: {
     width: "100%",
     maxWidth: 540,
+    borderWidth: 1,
+    borderColor: theme.border,
     borderRadius: 10,
     padding: 24,
-    backgroundColor: "#f3f6f5",
+    backgroundColor: theme.panel,
     gap: 10,
   },
-  label: { fontSize: 13, color: ink, fontWeight: "600" },
+  label: { fontSize: 13, color: theme.text, fontWeight: "600" },
   input: {
     paddingHorizontal: 12,
     paddingVertical: 9,
-    backgroundColor: "#fff",
-    borderColor: "#9eb1ae",
+    backgroundColor: theme.field,
+    borderColor: theme.fieldBorder,
     borderWidth: 1,
     borderRadius: 5,
     minHeight: 40,
-    color: ink,
+    color: theme.text,
     fontSize: 15,
   },
   longInput: { minHeight: 80, textAlignVertical: "top" },
-  error: { color: "#8e3224", fontSize: 14 },
+  error: { color: theme.danger, fontSize: 14 },
   alert: {
-    backgroundColor: "#fff1df",
+    backgroundColor: theme.alert,
     padding: 14,
     borderRadius: 6,
     gap: 8,
     marginBottom: 12,
   },
-  frame: { flex: 1, flexDirection: "row", backgroundColor: navy },
+  frame: { flex: 1, flexDirection: "row", backgroundColor: theme.background },
   rail: {
     width: 175,
     paddingHorizontal: 14,
     paddingVertical: 24,
     borderRightWidth: 1,
-    borderColor: "#304451",
-    backgroundColor: "#0c1c27",
+    borderColor: theme.border,
+    backgroundColor: theme.nav,
   },
   narrowRail: { width: 133, paddingHorizontal: 9 },
   navScroll: { flex: 1, minHeight: 0 },
   navList: { gap: 4, paddingTop: 20 },
-  navButton: { paddingHorizontal: 12, paddingVertical: 12, borderRadius: 5 },
-  activeNav: { backgroundColor: "#21473f" },
-  navText: { color: muted, fontSize: 14 },
-  activeNavText: { color: mint, fontWeight: "700" },
+  navButton: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 5, borderWidth: 1, borderColor: "transparent" },
+  activeNav: { backgroundColor: theme.selected },
+  focusedNav: { borderColor: theme.focus },
+  navText: { color: theme.muted, fontSize: 14 },
+  activeNavText: { color: theme.mint, fontWeight: "700" },
   railFooter: { marginTop: "auto", paddingTop: 14, gap: 8 },
-  railStatus: { color: muted, fontSize: 12 },
+  railStatus: { color: theme.muted, fontSize: 12 },
   content: { flex: 1, minWidth: 0 },
   topbar: {
     paddingVertical: 10,
     paddingHorizontal: 22,
     borderBottomWidth: 1,
-    borderColor: "#314652",
+    borderColor: theme.border,
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     flexWrap: "wrap",
     gap: 6,
   },
-  mode: { fontSize: 13, color: mint, fontWeight: "700" },
-  stamp: { fontSize: 12, color: muted },
+  mode: { fontSize: 13, color: theme.mint, fontWeight: "700" },
+  stamp: { fontSize: 12, color: theme.muted },
   main: { paddingHorizontal: 22, paddingVertical: 16, gap: 14 },
-  heading: { color: white, fontSize: 31, fontWeight: "700", marginBottom: 3 },
+  heading: { color: theme.text, fontSize: 31, fontWeight: "700", marginBottom: 3 },
   duo: { flexDirection: "row", gap: 14 },
   compactMain: { paddingHorizontal: 14 },
   stacked: { flexDirection: "column" },
   flex: { flex: 1, minWidth: 0 },
   feature: {
-    backgroundColor: "#1a3741",
+    backgroundColor: theme.panel,
     padding: 20,
     borderRadius: 9,
     borderWidth: 1,
-    borderColor: "#35545a",
+    borderColor: theme.border,
   },
   emphasis: {
-    backgroundColor: panel,
+    backgroundColor: theme.panel,
     padding: 20,
     borderRadius: 9,
     borderWidth: 1,
-    borderColor: "#364b59",
+    borderColor: theme.border,
     alignItems: "flex-start",
     gap: 15,
   },
-  peek: { color: "#c1d7d3", fontSize: 14 },
-  big: { color: white, fontSize: 34, fontWeight: "700", marginTop: 3 },
-  gain: { color: mint, fontSize: 18, fontWeight: "700", marginVertical: 5 },
-  sectionKicker: { fontSize: 13, color: "#b8d4d8" },
-  featureTitle: { fontSize: 27, color: white, fontWeight: "700" },
-  lightBody: { fontSize: 15, color: muted },
+  peek: { color: theme.muted, fontSize: 14 },
+  big: { color: theme.text, fontSize: 34, fontWeight: "700", marginTop: 3 },
+  gain: { color: theme.mint, fontSize: 18, fontWeight: "700", marginVertical: 5 },
+  sectionKicker: { fontSize: 13, color: theme.muted },
+  featureTitle: { fontSize: 27, color: theme.text, fontWeight: "700" },
+  lightBody: { fontSize: 15, color: theme.muted },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -1128,52 +1137,52 @@ const s = StyleSheet.create({
     gap: 12,
     paddingVertical: 8,
     borderTopWidth: 1,
-    borderColor: "#d4ded9",
+    borderColor: theme.border,
   },
   rowLeft: { flex: 1, minWidth: 0 },
-  rowTitle: { color: ink, fontSize: 15, fontWeight: "600" },
-  rowSub: { color: "#51656a", fontSize: 12, marginTop: 3 },
+  rowTitle: { color: theme.text, fontSize: 15, fontWeight: "600" },
+  rowSub: { color: theme.muted, fontSize: 12, marginTop: 3 },
   rowValue: {
-    color: ink,
+    color: theme.text,
     fontSize: 14,
     fontWeight: "600",
     maxWidth: "55%",
     textAlign: "right",
   },
-  positive: { color: "#13634d" },
-  note: { color: "#52686b", fontSize: 13, lineHeight: 20 },
-  noteLight: { color: muted, fontSize: 12 },
+  positive: { color: theme.mint },
+  note: { color: theme.muted, fontSize: 13, lineHeight: 20 },
+  noteLight: { color: theme.muted, fontSize: 12 },
   warn: {
-    backgroundColor: "#f8eacc",
+    backgroundColor: theme.caution,
     padding: 10,
-    color: "#654709",
+    color: theme.focus,
     borderRadius: 4,
   },
   notice: {
     padding: 12,
-    color: "#124a37",
-    backgroundColor: "#c9eddf",
+    color: theme.mint,
+    backgroundColor: theme.selected,
     borderRadius: 4,
   },
   loading: { gap: 12, alignItems: "flex-start", padding: 20 },
   chips: { flexDirection: "row", gap: 8, flexWrap: "wrap", marginVertical: 5 },
-  answer: { padding: 12, backgroundColor: "#e6efe9", borderRadius: 4, gap: 8 },
-  answerText: { fontSize: 15, color: ink, lineHeight: 24 },
+  answer: { padding: 12, backgroundColor: theme.assistantMessage, borderRadius: 4, gap: 8 },
+  answerText: { fontSize: 15, color: theme.text, lineHeight: 24 },
   plot: { height: 76, marginTop: 7, overflow: "hidden" },
   gridLine: {
     position: "absolute",
     height: 1,
-    backgroundColor: "#3a555c",
+    backgroundColor: theme.border,
     left: 0,
     right: 0,
   },
-  plotLine: { position: "absolute", backgroundColor: mint, height: 2 },
+  plotLine: { position: "absolute", backgroundColor: theme.mint, height: 2 },
   spaceBetween: {
     flexDirection: "row",
     justifyContent: "space-between",
     gap: 8,
     flexWrap: "wrap",
-    backgroundColor: "#e5edeb",
+    backgroundColor: theme.button,
     paddingHorizontal: 5,
     borderRadius: 3,
   },

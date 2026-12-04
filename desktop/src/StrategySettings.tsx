@@ -1,3 +1,4 @@
+import { theme } from "./theme";
 import React, {useCallback, useEffect, useRef, useState} from "react";
 import {StyleSheet, Text, TextInput, View} from "react-native";
 import {HttpError, request, type Session} from "./connection";
@@ -68,7 +69,7 @@ function RuleEditor({index, rule, disabled, onChange, onDelete}: {
       <View style={s.options}>
         <Button secondary disabled={disabled} onPress={() => setMenu(menu === "field" ? null : "field")}>{ruleLabels[rule.field] + " ▾"}</Button>
         <TextInput accessibilityLabel={"조건 " + (index + 1) + " 비교값"} style={[s.input, s.ruleValue]}
-          placeholder="비교값" value={rule.value} editable={!disabled} onChangeText={value => onChange({...rule, value})} />
+          placeholderTextColor={theme.muted} placeholder="비교값" value={rule.value} editable={!disabled} onChangeText={value => onChange({...rule, value})} />
         <Button secondary disabled={disabled} onPress={() => setMenu(menu === "op" ? null : "op")}>{operatorLabels[rule.op] + " ▾"}</Button>
         <Button secondary disabled={disabled} onPress={onDelete}>삭제</Button>
       </View>
@@ -216,7 +217,7 @@ function MarketEditor({market, session, onExpired, active, fixture}: OwnerProps 
             <View key={key} style={s.field}>
               <Text style={s.label}>{label}</Text>
               <TextInput accessibilityLabel={label} value={form[key]} style={s.input}
-                placeholder={key === "limit" || key === "maxAgeDays" ? undefined : "제한 없음"}
+                placeholderTextColor={theme.muted} placeholder={key === "limit" || key === "maxAgeDays" ? undefined : "제한 없음"}
                 onChangeText={text => edit(key, text)} editable={!locked} />
             </View>
           ))}
@@ -245,7 +246,7 @@ function MarketEditor({market, session, onExpired, active, fixture}: OwnerProps 
         <Text style={s.note}>{form.prompt.length.toLocaleString("ko-KR")} / 4,000자</Text>
         <Text style={s.label}>개인 고려사항</Text>
         <TextInput accessibilityLabel="개인 고려사항" style={[s.input, s.considerations]} multiline
-          placeholder="GPT가 매매 판단에 함께 고려할 사항" editable={!locked} value={form.considerations}
+          placeholderTextColor={theme.muted} placeholder="GPT가 매매 판단에 함께 고려할 사항" editable={!locked} value={form.considerations}
           onChangeText={text => edit("considerations", text)} />
         <Text style={s.note}>프롬프트에 함께 전달 · {form.considerations.length.toLocaleString("ko-KR")} / 2,000자</Text>
       </Box>
@@ -314,15 +315,15 @@ const s = StyleSheet.create({
   fields: {flexDirection: "row", flexWrap: "wrap", gap: 14, marginTop: 8},
   field: {minWidth: 180, flexGrow: 1, flexBasis: "28%", gap: 5},
   options: {flexDirection: "row", flexWrap: "wrap", gap: 8, marginVertical: 3},
-  label: {color: "#142d3a", fontSize: 14, fontWeight: "600"},
-  input: {minHeight: 40, backgroundColor: "#fff", borderColor: "#9eb1ae", borderWidth: 1, borderRadius: 5,
-    color: "#142d3a", paddingHorizontal: 11, paddingVertical: 8, fontSize: 15},
+  label: {color: theme.text, fontSize: 14, fontWeight: "600"},
+  input: {minHeight: 40, backgroundColor: theme.field, borderColor: theme.fieldBorder, borderWidth: 1, borderRadius: 5,
+    color: theme.text, paddingHorizontal: 11, paddingVertical: 8, fontSize: 15},
   prompt: {minHeight: 145, textAlignVertical: "top"},
   considerations: {minHeight: 80, textAlignVertical: "top"},
-  rule: {borderTopWidth: 1, borderColor: "#d4ded9", paddingTop: 8, gap: 4},
+  rule: {borderTopWidth: 1, borderColor: theme.border, paddingTop: 8, gap: 4},
   ruleValue: {width: 105},
-  note: {color: "#52686b", fontSize: 13, lineHeight: 20},
-  text: {color: "#142d3a", fontSize: 14, lineHeight: 21},
-  error: {color: "#8e3224", fontSize: 14},
-  candidate: {paddingTop: 6, borderTopWidth: 1, borderColor: "#d4ded9"},
+  note: {color: theme.muted, fontSize: 13, lineHeight: 20},
+  text: {color: theme.text, fontSize: 14, lineHeight: 21},
+  error: {color: theme.danger, fontSize: 14},
+  candidate: {paddingTop: 6, borderTopWidth: 1, borderColor: theme.border},
 });

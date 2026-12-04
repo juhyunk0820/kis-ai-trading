@@ -1,8 +1,16 @@
+import { theme } from "./theme";
 import React,{useCallback,useEffect,useRef,useState} from "react";
-import {Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
+import {Image,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
+import {fromByteArray} from "base64-js";
 import {request,type Answer,type Session,HttpError} from "./connection";
 import {Button} from "./controls";
 import {ArchiveMarkdown} from "./ArchiveView";
+
+function planeIcon(stroke:string) {
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 9.6 21 3l-6.2 18-4.1-7.7L3 9.6ZM10.7 13.3 21 3"/></svg>`;
+  return {uri:"data:image/svg+xml;base64,"+fromByteArray(Uint8Array.from(svg,c=>c.charCodeAt(0))),width:22,height:22};
+}
+const enabledPlane=planeIcon("#103d34"),disabledPlane=planeIcon("#b2c2cf");
 
 type Thread={id:string;title:string};
 type Action={id:string;title:string;description:string;status:string;confirmLabel:string;expiresAt:string;result?:string};
@@ -144,10 +152,11 @@ export function ChatView({session,owner}:{session:Session;owner:boolean}) {
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       <View style={s.composer}>
         <TextInput accessibilityLabel="AX 메시지" editable={!busy} value={question} onChangeText={edit}
-          style={s.input} placeholder="계좌에 대해 물어보세요" placeholderTextColor="#586a6c" multiline maxLength={3000}/>
+          style={s.input} placeholder="계좌에 대해 물어보세요" placeholderTextColor={theme.muted} multiline maxLength={3000}/>
         <Pressable accessibilityRole="button" accessibilityLabel="메시지 보내기" accessibilityState={{disabled:!!sendDisabled,busy}}
-          disabled={!!sendDisabled} onPress={()=>void send()} style={({pressed})=>[s.send,sendDisabled && s.sendDisabled,pressed && s.sendPressed]}>
-          <Text accessible={false} style={[s.arrow,sendDisabled && s.arrowDisabled]}>↑</Text>
+          disabled={!!sendDisabled} onPress={()=>void send()} onAccessibilityTap={sendDisabled ? undefined : ()=>void send()}
+          style={({pressed})=>[s.send,sendDisabled && s.sendDisabled,pressed && s.sendPressed]}>
+          <Image accessible={false} source={sendDisabled?disabledPlane:enabledPlane} style={s.plane}/>
         </Pressable>
       </View>
     </View>
@@ -155,18 +164,17 @@ export function ChatView({session,owner}:{session:Session;owner:boolean}) {
 }
 const s=StyleSheet.create({
   layout:{flexDirection:"row",gap:12},stacked:{flexDirection:"column"},full:{width:"100%"},
-  sidebar:{width:188,backgroundColor:"#f4f7f5",padding:14,borderRadius:8,gap:8},
-  room:{flex:1,minWidth:0,backgroundColor:"#f4f7f5",padding:16,borderRadius:8,gap:9},
-  heading:{color:"#172f39",fontSize:18,fontWeight:"700"},item:{padding:8,borderRadius:5},active:{backgroundColor:"#cae7db"},
-  title:{color:"#173831",fontWeight:"600"},meta:{color:"#475e60",lineHeight:18},who:{fontSize:12,color:"#3a645b",fontWeight:"700"},
+  sidebar:{width:188,backgroundColor:theme.panel,borderWidth:1,borderColor:theme.border,padding:14,borderRadius:8,gap:8},
+  room:{flex:1,minWidth:0,backgroundColor:theme.panel,borderWidth:1,borderColor:theme.border,padding:16,borderRadius:8,gap:9},
+  heading:{color:theme.text,fontSize:18,fontWeight:"700"},item:{padding:8,borderRadius:5},active:{backgroundColor:theme.selected},
+  title:{color:theme.text,fontWeight:"600"},meta:{color:theme.muted,lineHeight:18},who:{fontSize:12,color:theme.mint,fontWeight:"700"},
   transcript:{minHeight:125,maxHeight:395},turn:{marginBottom:13,gap:7},
-  user:{alignSelf:"flex-end",maxWidth:"93%",padding:10,backgroundColor:"#cce7da",borderRadius:7},
-  reply:{alignSelf:"flex-start",maxWidth:"97%",padding:10,backgroundColor:"#e5ece9",borderRadius:7,gap:4},
-  body:{fontSize:14,lineHeight:21,color:"#1f353a"},error:{color:"#8b352c"},
-  composer:{flexDirection:"row",alignItems:"flex-end",backgroundColor:"white",borderWidth:1,borderColor:"#8da79b",borderRadius:14,padding:5,gap:6},
-  input:{flex:1,minWidth:0,minHeight:40,maxHeight:124,color:"#192e33",backgroundColor:"white",borderWidth:0,paddingHorizontal:9,paddingVertical:8},
-  send:{alignItems:"center",justifyContent:"center",width:40,height:40,borderRadius:20,backgroundColor:"#1e5749"},
-  sendDisabled:{backgroundColor:"#e2e9e5"},sendPressed:{backgroundColor:"#134336"},arrow:{fontSize:23,lineHeight:29,fontWeight:"600",color:"#fff"},
-  arrowDisabled:{color:"#63786d"},
-  card:{borderRadius:5,borderWidth:1,borderColor:"#89aa99",padding:10,gap:6},buttons:{flexDirection:"row",flexWrap:"wrap",gap:7},
+  user:{alignSelf:"flex-end",maxWidth:"93%",padding:10,backgroundColor:theme.userMessage,borderRadius:7},
+  reply:{alignSelf:"flex-start",maxWidth:"97%",padding:10,backgroundColor:theme.assistantMessage,borderRadius:7,gap:4},
+  body:{fontSize:14,lineHeight:21,color:theme.text},error:{color:theme.danger},
+  composer:{flexDirection:"row",alignItems:"flex-end",backgroundColor:theme.field,borderWidth:1,borderColor:theme.fieldBorder,borderRadius:14,padding:5,gap:6},
+  input:{flex:1,minWidth:0,minHeight:40,maxHeight:124,color:theme.text,backgroundColor:theme.field,borderWidth:0,paddingHorizontal:9,paddingVertical:8},
+  send:{alignItems:"center",justifyContent:"center",width:42,height:42,borderRadius:21,backgroundColor:"#77e5cc"},
+  sendDisabled:{backgroundColor:"#344355"},sendPressed:{backgroundColor:"#a0f2df"},plane:{width:22,height:22},
+  card:{borderRadius:5,borderWidth:1,borderColor:theme.border,padding:10,gap:6},buttons:{flexDirection:"row",flexWrap:"wrap",gap:7},
 });

@@ -321,6 +321,39 @@ small {
 .tablewrap {
   overflow: auto;
 }
+.home-assets-row {grid-template-columns:minmax(0,1.65fr) minmax(220px,1fr);align-items:start;}
+.allocation {container-type:inline-size;}
+.allocation-group + .allocation-group {border-top:1px solid var(--line);margin-top:18px;padding-top:18px;}
+.allocation-summary {display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:9px;}
+.allocation-summary h3 {font-size:15px;font-weight:650;margin:0;}
+.allocation-summary p,.allocation-total small {margin:2px 0 0;color:var(--muted);font-size:12px;}
+.allocation-total {text-align:right;}
+.allocation-total strong {display:block;font-size:19px;font-variant-numeric:tabular-nums;letter-spacing:-.025em;}
+.allocation-values.has-ring {display:grid;grid-template-columns:128px minmax(0,1fr);align-items:center;gap:20px;}
+.allocation-ring {position:relative;width:128px;height:128px;justify-self:center;}
+.allocation-ring svg {display:block;width:100%;height:100%;}
+.allocation-ring-label {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;pointer-events:none;}
+.allocation-ring-label small {font-size:11px;color:var(--muted);}
+.allocation-ring-label strong {font-size:19px;line-height:1.22;letter-spacing:-.025em;}
+.allocation .allocation-table {min-width:0;width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;}
+.allocation-table :is(th,td) {padding:7px 4px;border-bottom:1px solid var(--line);text-align:right;}
+.allocation-table th:first-child {text-align:left;padding-left:0;}
+.allocation-table tr:last-child td,.allocation-table tbody tr:last-child th {border-bottom:none;}
+.allocation-table th {font-size:11px;}
+.allocation-table tbody th {font-size:13px;font-weight:600;color:inherit;}
+.allocation-table td:last-child {color:var(--muted);white-space:nowrap;}
+.allocation-key {display:flex;align-items:baseline;gap:7px;}
+.allocation-key svg {flex:none;}
+.allocation-key span {min-width:0;overflow-wrap:anywhere;}
+.allocation-key small {display:block;font-size:11px;font-weight:400;color:var(--muted);}
+.allocation-status,.allocation-note {margin:8px 0;color:var(--muted);font-size:12px;}
+.allocation-currencies {display:flex;gap:4px;margin-bottom:10px;}
+.allocation-currencies button {font-size:12px;padding:4px 10px;}
+.allocation-currencies button[aria-pressed="true"] {background:var(--mint);color:#103d34;border-color:var(--mint);}
+@container (max-width:475px) {
+  .allocation-values.has-ring {grid-template-columns:minmax(0,1fr);gap:4px;}
+  .allocation-ring {width:108px;height:108px;}
+}
 table {
   border-collapse: collapse;
   width: 100%;

@@ -3,6 +3,7 @@ const byId = (id) => document.getElementById(id);
 const titles = {
   home: "운용 데스크",
   portfolio: "포트폴리오",
+  assets: "보유 자산",
   markets: "시장·후보",
   strategy: "전략 설정",
   journal: "거래 일지",
@@ -418,6 +419,32 @@ function indexTape(s) {
     "</div>"
   );
 }
+let assetCurrency="KRW";
+function allocationContent(s,compact) {
+  const allocation=s.assetAllocation;
+  if(!allocation) {
+    return note("자산 비중 자료를 기다리고 있습니다.")+
+      (s.holdings||[]).slice(0,compact?5:undefined).map(h=>row(h.name,h.symbol,fmt(h.quantity)+"주")).join("");
+  }
+  const groups=allocation.groups, switchCurrency=compact && groups.length>1;
+  const active=groups.find(g=>g.currency===assetCurrency) || groups[0];
+  const selector=switchCurrency?'<div class="allocation-currencies" role="group" aria-label="자산 표시 통화">'+groups.map(g=>
+    '<button type="button" data-asset-currency="'+esc(g.currency)+'" aria-pressed="'+(g===active)+'">'+esc(g.currency)+'</button>').join("")+'</div>':"";
+  const renderGroup=g=>{
+    const v=assetDisplay.groupView(g,compact),stocks=g.items.filter(i=>i.kind==="stock").length;
+    const ring=v.svg?'<div class="allocation-ring" role="img" aria-label="'+esc(g.label+'에서 예수금 비중 '+v.cashWeight)+'">'+
+      v.svg+'<div class="allocation-ring-label" aria-hidden="true"><small>예수금</small><strong>'+esc(v.cashWeight)+'</strong></div></div>':"";
+    const table=v.rows.length?'<table class="allocation-table"><thead><tr><th scope="col">자산 · 수량</th><th scope="col">평가액</th><th scope="col">비중</th></tr></thead><tbody>'+
+      v.rows.map(r=>'<tr><th scope="row"><div class="allocation-key"><svg width="9" height="9" aria-hidden="true" viewBox="0 0 9 9"><circle cx="4.5" cy="4.5" r="4" fill="'+r.color+'"/></svg><span>'+
+        esc(r.label)+(r.detail?'<small>'+esc(r.detail)+'</small>':'')+'</span></div></th><td>'+esc(r.value)+'</td><td>'+esc(r.weight)+'</td></tr>').join("")+'</tbody></table>':"";
+    return '<section class="allocation-group"><div class="allocation-summary"><div><h3>'+esc(g.label)+'</h3><p>'+
+      esc(compact && stocks>5 ? '평가액 상위 5종목 · 전체 '+stocks+'종목' : '보유 '+stocks+'종목')+'</p></div><div class="allocation-total"><small>합계</small><strong>'+
+      esc(v.total)+'</strong></div></div>'+(v.status?'<p class="allocation-status">'+esc(v.status)+'</p>':'')+
+      '<div class="allocation-values'+(ring?' has-ring':'')+'">'+ring+table+'</div></section>';
+  };
+  return '<div class="allocation">'+selector+(switchCurrency?[active]:groups).map(renderGroup).join("")+
+    (allocation.notice?'<p class="allocation-note">'+esc(allocation.notice)+'</p>':'')+'</div>';
+}
 function home(s) {
   const latest = s.orders[0];
   return (
@@ -449,16 +476,11 @@ function home(s) {
             detailButton("order", latest.id, "주문 추적")
         : note("접수된 주문이 없습니다."),
     ) +
-    '</div><div class="grid">' +
+    '</div><div class="grid home-assets-row">' +
     panel(
       "보유 자산",
-      s.holdings
-        .slice(0, 4)
-        .map((h) =>
-          row(h.name, h.symbol, percent(h.weightPct).replace("+", "")),
-        )
-        .join("") + row("현금", "원화 환산", krw(s.cashKrw)),
-      go("portfolio", "전체 보기"),
+      allocationContent(s,true),
+      go("assets", "전체 보기"),
     ) +
     panel(
       "운용 상태",
@@ -626,7 +648,7 @@ function drawData() {
     marketView.draw(byId("data"), s);
     return;
   }
-  const views = { home, portfolio, journal, ax: reports, account };
+  const views = { home, portfolio, assets:s=>panel("자산 구성",allocationContent(s,false),go("portfolio","포트폴리오")), journal, ax: reports, account };
   byId("data").innerHTML =
     (s.ready
       ? ""
@@ -1001,7 +1023,11 @@ document.addEventListener("submit", submitAction);
 document.addEventListener("click", (event) => {
   const el = event.target.closest("button");
   if (!el) return;
-  if (el.dataset.page) navigate(el.dataset.page);
+  if (el.dataset.assetCurrency) {
+    assetCurrency=el.dataset.assetCurrency;
+    drawData();
+    document.querySelector('button[data-asset-currency][aria-pressed="true"]')?.focus({preventScroll:true});
+  } else if (el.dataset.page) navigate(el.dataset.page);
   else if (el.dataset.detail) details(el.dataset.detail, el.dataset.key);
 });
 byId("auth").onsubmit = (e) => {

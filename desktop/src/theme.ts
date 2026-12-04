@@ -1,0 +1,23 @@
+// Matches the owner's web dashboard. Keep the same meanings for accents across both clients.
+export const theme = {
+  background: "#101b2b",
+  nav: "#0b1523",
+  panel: "#172638",
+  border: "#344355",
+  text: "#eef5fb",
+  muted: "#adbdcb",
+  mint: "#77e5cc",
+  focus: "#f3c977",
+  selected: "#193c3c",
+  field: "#0d1a28",
+  fieldBorder: "#526174",
+  button: "#203345",
+  buttonBorder: "#45586a",
+  buttonText: "#d5e5ea",
+  onMint: "#103d34",
+  danger: "#ffb8a5",
+  alert: "#452c30",
+  caution: "#3d3425",
+  userMessage: "#20493f",
+  assistantMessage: "#1c3441",
+} as const;

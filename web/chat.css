@@ -20,7 +20,8 @@
 #threadForm:focus-within {border-color:var(--mint);}
 #threadQuestion {flex:1;min-width:0;min-height:44px;max-height:220px;line-height:1.5;padding:6px 5px;border:0;background:transparent;resize:vertical;}
 #threadQuestion:focus-visible {outline:none;}
-#threadSend {flex:none;width:42px;height:42px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;font:600 25px/1 'Segoe UI',sans-serif;}
+#threadSend {flex:none;width:42px;height:42px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;}
+#threadSend svg {pointer-events:none;}
 #threadSend:disabled {background:#344355;color:#b2c2cf;opacity:1;}
 #threadSend:focus-visible {outline:3px solid var(--gold);outline-offset:2px;}
 @media(max-width:740px){.thread-layout{grid-template-columns:minmax(0,1fr)}#threadList{max-height:110px}.thread-sidebar h2{margin:6px 0}.thread-sidebar,.thread-room{padding:10px;}}

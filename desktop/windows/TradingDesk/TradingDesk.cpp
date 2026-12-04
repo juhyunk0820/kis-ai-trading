@@ -123,6 +123,16 @@ _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE, PSTR 
   auto appWindow{reactNativeWin32App.AppWindow()};
   appWindow.Title(L"Trading Desk");
   const HWND window = winrt::Microsoft::UI::GetWindowFromWindowId(appWindow.Id());
+  // Request both frame sizes from the embedded application icon for the title bar and task switcher.
+  const UINT dpi = GetDpiForWindow(window);
+  const auto loadWindowIcon = [instance, dpi](int metric) {
+    const int size = GetSystemMetricsForDpi(metric, dpi ? dpi : 96);
+    return static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_ICON1), IMAGE_ICON, size, size, 0));
+  };
+  const HICON smallIcon = loadWindowIcon(SM_CXSMICON);
+  const HICON largeIcon = loadWindowIcon(SM_CXICON);
+  if (smallIcon) SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(smallIcon));
+  if (largeIcon) SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(largeIcon));
   SetWindowSubclass(window, windowLimits, 1, 0);
   const RECT area = monitorWorkArea(window);
   const auto initial = fitToMonitor(window, 1440, 900, area);
@@ -136,6 +146,8 @@ _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE, PSTR 
 
   // Start the app
   reactNativeWin32App.Start();
+  if (smallIcon) DestroyIcon(smallIcon);
+  if (largeIcon) DestroyIcon(largeIcon);
   if (unpackaged) MddBootstrapShutdown();
   return 0;
 }

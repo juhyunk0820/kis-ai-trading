@@ -1,4 +1,5 @@
 export type Market = string;
+export type {AssetAllocation, AssetGroup, AssetItem} from "../../src/asset-allocation-types";
 export type Holding = {
   symbol: string;
   name: string;
@@ -46,6 +47,7 @@ export type Report = {
   scheduledFor?: string | null; analysisStatus?: "ready" | "pending";
 };
 export type Snapshot = {
+  assetAllocation?: import("../../src/asset-allocation-types").AssetAllocation;
   automation?: import("./AutomationStatus").AutomationView;
   mode: "fixture" | "paper" | "live";
   asOf: string;

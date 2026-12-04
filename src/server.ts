@@ -74,7 +74,7 @@ export class InputError extends Error {
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
-  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/chat.js', '/chat.css']);
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/chat.js', '/chat.css', '/allocation.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
   const method = req.method;

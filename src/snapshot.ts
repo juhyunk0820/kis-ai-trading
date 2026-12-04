@@ -4,6 +4,7 @@ import { portfolioHistory } from './performance.ts';
 import { dailySchedule } from './report-schedule.ts';
 import { reportFields } from './report-store.ts';
 import { readAutomationStatus } from './automation-status.ts';
+import { assetAllocation } from './asset-allocation.ts';
 export async function snapshot() {
   const s = await transaction(async (c) => {
     await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
@@ -55,6 +56,7 @@ export async function snapshot() {
       mode,
       news,
       accountDetails: v?.account_details ?? {},
+      assetAllocation: assetAllocation(v ? {holdings:v.holdings, account_details:v.account_details, fx:v.fx, cash_krw:v.cash_krw} : null),
       asOf: v?.as_of ?? null,
       navKrw: nav,
       cashKrw: cash,

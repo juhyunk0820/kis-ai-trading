@@ -1,3 +1,4 @@
+import { theme } from "./theme";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { request, type Session } from "./connection";
@@ -87,7 +88,7 @@ export function ArchiveView({ session, refreshKey }: { session: Session; refresh
       }}>{c.label}</Button>)}</View>}
     <View style={s.searchRow}>
       <TextInput accessibilityLabel="보관함 검색어" placeholder="제목 또는 본문 검색"
-        placeholderTextColor="#566d72" style={s.input} value={search} maxLength={160} onChangeText={setSearch} onSubmitEditing={find} />
+        placeholderTextColor={theme.muted} style={s.input} value={search} maxLength={160} onChangeText={setSearch} onSubmitEditing={find} />
       <Button secondary onPress={find}>검색</Button>
     </View>
     {error ? <Text style={s.error} accessibilityRole="alert">{error}</Text> : null}
@@ -112,13 +113,13 @@ export function ArchiveView({ session, refreshKey }: { session: Session; refresh
   </Box>;
 }
 const s = StyleSheet.create({
-  body: { color:"#142d3a", fontSize:15, lineHeight:24 }, heading:{ color:"#142d3a", fontSize:19, lineHeight:27, fontWeight:"700" },
+  body: { color:theme.text, fontSize:15, lineHeight:24 }, heading:{ color:theme.text, fontSize:19, lineHeight:27, fontWeight:"700" },
   smallHeading:{fontSize:16}, bold:{fontWeight:"700"}, italic:{fontStyle:"italic"}, strike:{textDecorationLine:"line-through"},
-  link:{color:"#09665c",textDecorationLine:"underline"}, code:{fontFamily:"Consolas",backgroundColor:"#e3ebe8"},
-  document:{gap:8,minWidth:0}, quote:{paddingLeft:10,borderLeftWidth:3,borderLeftColor:"#639e91"},
-  rule:{borderTopWidth:1,borderColor:"#9fb4af"}, tableRow:{flexDirection:"row"}, cell:{width:152,borderWidth:0.5,borderColor:"#91a8a1",padding:5},
+  link:{color:theme.mint,textDecorationLine:"underline"}, code:{fontFamily:"Consolas",backgroundColor:theme.field},
+  document:{gap:8,minWidth:0}, quote:{paddingLeft:10,borderLeftWidth:3,borderLeftColor:theme.buttonBorder},
+  rule:{borderTopWidth:1,borderColor:theme.border}, tableRow:{flexDirection:"row"}, cell:{width:152,borderWidth:0.5,borderColor:theme.border,padding:5},
   listRow:{flexDirection:"row",gap:6}, grow:{flex:1,minWidth:0}, buttons:{flexDirection:"row",gap:7,flexWrap:"wrap"},
-  searchRow:{flexDirection:"row",gap:7,alignItems:"center",marginTop:5},input:{backgroundColor:"white",borderColor:"#95aba6",borderRadius:4,borderWidth:1,padding:8,flex:1,minWidth:0,color:"#142d3a"},
-  reading:{gap:9,marginTop:8},row:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:10,borderTopWidth:1,borderTopColor:"#ccd9d5"},
-  meta:{color:"#486169",fontSize:13,lineHeight:19},title:{fontSize:15,fontWeight:"600",color:"#142d3a"},open:{color:"#075d52",fontWeight:"600"},error:{color:"#93322b"},
+  searchRow:{flexDirection:"row",gap:7,alignItems:"center",marginTop:5},input:{backgroundColor:theme.field,borderColor:theme.fieldBorder,borderRadius:4,borderWidth:1,padding:8,flex:1,minWidth:0,color:theme.text},
+  reading:{gap:9,marginTop:8},row:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:10,borderTopWidth:1,borderTopColor:theme.border},
+  meta:{color:theme.muted,fontSize:13,lineHeight:19},title:{fontSize:15,fontWeight:"600",color:theme.text},open:{color:theme.mint,fontWeight:"600"},error:{color:theme.danger},
 });

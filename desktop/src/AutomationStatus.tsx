@@ -1,3 +1,4 @@
+import { theme } from "./theme";
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Box } from "./controls";
@@ -39,10 +40,10 @@ export function AutomationStatus({status}:{status?: AutomationView}) {
 const s=StyleSheet.create({
   head:{flexDirection:"row",justifyContent:"space-between",alignItems:"baseline",flexWrap:"wrap",columnGap:12,rowGap:3},
   markets:{flexDirection:"row",flexWrap:"wrap",gap:9},
-  card:{flexGrow:1,flexBasis:260,minWidth:0,padding:11,gap:6,borderWidth:1,borderColor:"#bbcbc7",borderRadius:6},
-  heading:{color:"#142d3a",fontSize:16,fontWeight:"700"},
-  decision:{color:"#14624f",fontSize:15,fontWeight:"700"},
-  metric:{color:"#243e49",fontSize:14},
-  note:{color:"#45606b",fontSize:13},
-  schedule:{color:"#45606b",fontSize:12,marginTop:2},
+  card:{flexGrow:1,flexBasis:260,minWidth:0,padding:11,gap:6,borderWidth:1,borderColor:theme.border,borderRadius:6},
+  heading:{color:theme.text,fontSize:16,fontWeight:"700"},
+  decision:{color:theme.mint,fontSize:15,fontWeight:"700"},
+  metric:{color:theme.text,fontSize:14},
+  note:{color:theme.muted,fontSize:13},
+  schedule:{color:theme.muted,fontSize:12,marginTop:2},
 });

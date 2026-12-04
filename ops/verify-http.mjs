@@ -32,6 +32,13 @@ if (stage === 'production') {
   assert.equal(account.mode,'fixture');
   assert.ok(Number.isFinite(account.navKrw) && account.navKrw > 0);
   assert.ok(account.holdings.length && account.history.length);
+  assert.equal(account.assetAllocation.scope,'combined');
+  const [allocation]=account.assetAllocation.groups;
+  assert.equal(allocation.currency,'KRW');
+  assert.equal(allocation.items.filter(item=>item.kind==='stock').length,account.holdings.length);
+  assert.equal(allocation.items.find(item=>item.symbol==='005930').quantity,200);
+  assert.equal(allocation.items.find(item=>item.kind==='cash').weightPct,20);
+  assert.ok(Math.abs(allocation.items.reduce((sum,item)=>sum+item.weightPct,0)-100)<1e-8);
   assert.equal(account.dailySchedule.length, 3);
   assert.deepEqual(account.automation.markets.map(m => m.market), ['KR','US']);
   assert.equal((await endpoint('/api/archive/questions',{headers})).status, 403);

@@ -141,7 +141,8 @@ const chatView = (() => {
       '<section class="thread-room"><h2 id="threadTitle">새 대화</h2><button type="button" id="earlierTurns" hidden>이전 메시지 더 보기</button>'+
       '<div id="threadTurns" aria-label="메시지" tabindex="0"></div><p role="status" id="threadError"></p>'+
       '<form id="threadForm"><textarea aria-label="AX 메시지" id="threadQuestion" rows="2" maxlength="3000" placeholder="계좌에 대해 물어보세요"></textarea>'+
-      '<button type="submit" class="primary" id="threadSend" aria-label="메시지 보내기" title="메시지 보내기 (Enter)" disabled><span aria-hidden="true">↑</span></button></form></section></div>';
+      '<button type="submit" class="primary" id="threadSend" aria-label="메시지 보내기" title="메시지 보내기 (Enter)" disabled>'+
+      '<svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 9.6 21 3l-6.2 18-4.1-7.7L3 9.6ZM10.7 13.3 21 3"/></svg></button></form></section></div>';
     byId("threadNew").onclick=()=>select(freshKey(),false);
     byId("threadMore").onclick=()=>void list(true);
     byId("earlierTurns").onclick=()=>void read(true);

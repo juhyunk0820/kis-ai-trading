@@ -1,3 +1,4 @@
+import { theme } from "./theme";
 import React,{useEffect,useRef,useState} from "react";
 import {AppState,Linking,Pressable,StyleSheet,Text,TextInput,View} from "react-native";
 import {Box,Button} from "./controls";
@@ -114,7 +115,7 @@ export function MarketView({data,session,busy=false,onApprove,onExpired}:Props) 
     <View style={styles.tabs}>{["KR","US"].map(m=><Button key={m} selected={m===market} secondary={m!==market}
       onPress={()=>{clear();setMarket(m);setSymbol("");setCount(6);}}>{m==="KR"?"국내":"해외 · 미국"}</Button>)}</View>
     <View style={styles.tabs}><TextInput accessibilityLabel="종목명 또는 코드" placeholder="종목명 또는 코드" value={term} maxLength={80} onChangeText={setTerm}
-      onSubmitEditing={()=>void search()} style={styles.input} placeholderTextColor="#60736c"/>
+      onSubmitEditing={()=>void search()} style={styles.input} placeholderTextColor={theme.muted}/>
       <Button onPress={()=>void search()}>검색</Button><Button secondary onPress={clear}>검색 해제</Button></View>
     {message?<Text style={styles.light} accessibilityLiveRegion="polite">{message}</Text>:null}
     {symbol?<StockDetail key={market+"/"+symbol} data={data} session={session} market={market} symbol={symbol} onClose={()=>setSymbol("")} onExpired={onExpired}/>:null}
@@ -139,14 +140,14 @@ export function MarketView({data,session,busy=false,onApprove,onExpired}:Props) 
 const styles=StyleSheet.create({
   stack:{gap:13},tabs:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},flex:{flex:1},
   between:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"},
-  input:{paddingHorizontal:10,paddingVertical:7,minWidth:150,minHeight:36,flex:1,backgroundColor:"#f5faf8",borderRadius:5,color:"#19372f"},
-  tape:{flexDirection:"row",flexWrap:"wrap",gap:8,marginVertical:6},index:{minWidth:100,flexGrow:1,padding:10,borderRadius:5,backgroundColor:"#233f49"},
-  light:{color:"#d7e9e5",fontSize:13},indexPrice:{color:"#f4faf7",fontSize:19,fontWeight:"700"},
-  hint:{fontSize:13,color:"#4c615b"},text:{fontSize:14,color:"#18392e"},value:{fontSize:15,color:"#18392e",fontWeight:"600"},
-  sub:{fontSize:16,color:"#1e3b34",fontWeight:"700",marginTop:10},price:{color:"#173c31",fontSize:24,fontWeight:"700"},
-  stock:{paddingVertical:8,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:"#bacbc4",flexDirection:"row",alignItems:"center",gap:8},
-  link:{color:"#155641",fontWeight:"600",fontSize:14,textDecorationLine:"underline"},linkRow:{paddingVertical:5},
+  input:{paddingHorizontal:10,paddingVertical:7,minWidth:150,minHeight:36,flex:1,backgroundColor:theme.field,borderWidth:1,borderColor:theme.fieldBorder,borderRadius:5,color:theme.text},
+  tape:{flexDirection:"row",flexWrap:"wrap",gap:8,marginVertical:6},index:{minWidth:100,flexGrow:1,padding:10,borderRadius:5,backgroundColor:theme.button},
+  light:{color:theme.muted,fontSize:13},indexPrice:{color:theme.text,fontSize:19,fontWeight:"700"},
+  hint:{fontSize:13,color:theme.muted},text:{fontSize:14,color:theme.text},value:{fontSize:15,color:theme.text,fontWeight:"600"},
+  sub:{fontSize:16,color:theme.text,fontWeight:"700",marginTop:10},price:{color:theme.text,fontSize:24,fontWeight:"700"},
+  stock:{paddingVertical:8,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:theme.border,flexDirection:"row",alignItems:"center",gap:8},
+  link:{color:theme.mint,fontWeight:"600",fontSize:14,textDecorationLine:"underline"},linkRow:{paddingVertical:5},
   candidate:{gap:4,marginBottom:8},
-  header:{flexDirection:"row",backgroundColor:"#d7e7df",paddingVertical:5},row:{flexDirection:"row",paddingVertical:3},
-  cell:{flex:1,textAlign:"right",color:"#264039",fontSize:13},
+  header:{flexDirection:"row",backgroundColor:theme.button,paddingVertical:5},row:{flexDirection:"row",paddingVertical:3},
+  cell:{flex:1,textAlign:"right",color:theme.text,fontSize:13},
 });

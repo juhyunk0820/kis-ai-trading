@@ -2,7 +2,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ownerPassword, dataDir } from './config.ts';
-const sessions = new Map<string, number>();
+type SessionKind = 'owner' | 'demo';
+const sessions = new Map<string, { expiresAt: number; kind: SessionKind }>();
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 export async function validPassword(input: unknown) {
   const configured = await ownerPassword();
@@ -12,15 +13,17 @@ export async function validPassword(input: unknown) {
     timingSafeEqual(Buffer.from(hash(input), 'hex'), Buffer.from(hash(configured), 'hex'))
   );
 }
-export function createSession() {
+export function createSession(kind: SessionKind) {
   const now = Date.now();
-  for (const [key, exp] of sessions) if (exp <= now) sessions.delete(key);
+  for (const [key, session] of sessions) if (session.expiresAt <= now) sessions.delete(key);
   const token = randomBytes(32).toString('base64url');
-  sessions.set(hash(token), now + 12 * 3600_000);
+  sessions.set(hash(token), { expiresAt: now + 12 * 3600_000, kind });
   return token;
 }
-export function authorized(token: string) {
-  return token.length === 43 && (sessions.get(hash(token)) ?? 0) > Date.now();
+export function authorized(token: string, required?: SessionKind) {
+  if (token.length !== 43) return false;
+  const session = sessions.get(hash(token));
+  return !!session && session.expiresAt > Date.now() && (!required || required === session.kind);
 }
 export function revoke(token: string) {
   sessions.delete(hash(token));

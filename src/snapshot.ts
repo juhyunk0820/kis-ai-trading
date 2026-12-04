@@ -26,7 +26,7 @@ export async function snapshot() {
       'SELECT symbol,name,market,price::float8,currency,quality,as_of AS "asOf",source_time AS "sourceTime" FROM latest_quotes ORDER BY market,symbol',
     );
     const candidates = await q(
-      'SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,trading_date::text AS "tradingDate" FROM candidates ORDER BY created_at DESC LIMIT 100',
+      'SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,strategy_version AS "strategyVersion",trading_date::text AS "tradingDate" FROM candidates ORDER BY created_at DESC LIMIT 100',
     );
     const reports = await q(
       `SELECT ${reportFields} FROM reports ORDER BY as_of DESC,id LIMIT 100`,

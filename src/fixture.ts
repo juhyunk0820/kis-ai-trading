@@ -5,6 +5,23 @@ export async function seedFixture() {
   if (mode !== 'fixture') throw Error('샘플 데이터는 fixture 환경 전용입니다.');
   await transaction(async (c) => {
     await c.query('SELECT pg_advisory_xact_lock(4172502)');
+    // Upgrade previously seeded fixture databases as well as fresh ones.
+    const strategySeed = await c.query("INSERT INTO worker_state(key,value) VALUES('strategy-fixture-seeded','true') ON CONFLICT DO NOTHING RETURNING key");
+    if (strategySeed.rowCount) {
+      for (const [market,symbol,exchange,name,previous,close,volume] of [
+        ['KR','005930','KOSPI','삼성전자',78000,78600,1800000],
+        ['KR','000660','KOSPI','SK하이닉스',135000,131000,820000],
+        ['KR','035420','KOSPI','NAVER',200000,215000,950000],
+        ['US','AAPL','NASD','Apple',196,200,1200000],
+        ['US','MSFT','NASD','Microsoft',420,400,680000],
+        ['US','NVDA','NASD','NVIDIA',128,144,2600000],
+      ]) {
+        await c.query('INSERT INTO instruments(market,symbol,exchange,name,scanned_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',
+          [market,symbol,exchange,name,fixtureAt]);
+        await c.query(`INSERT INTO daily_prices(market,symbol,day,close,volume)
+          VALUES($1,$2,'2026-12-01',$3,$5),($1,$2,'2026-12-02',$4,$5) ON CONFLICT DO NOTHING`,[market,symbol,previous,close,volume]);
+      }
+    }
     if ((await c.query("SELECT 1 FROM worker_state WHERE key='fixture-seeded'")).rowCount) return;
     const holdings = [
       {

@@ -75,6 +75,18 @@ test("sign-in errors identify the affected login method and never try a second a
   assert.deepEqual(calls,[defaultServerAddress + "/api/session",defaultServerAddress + "/api/demo-session"]);
 });
 
+test("strategy tests submit one confirmed request and preserve the server's data or credit explanation", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({url, payload: JSON.parse(init.body), method: init.method});
+    return Response.json({error: "모델 API 크레딧을 확인하세요."}, {status: 429});
+  });
+  const payload = {confirmed: true, settings: {prompt: "테스트 지시문"}};
+  await assert.rejects(request("https://home.example", "/api/strategy/KR/test", "owner", payload),
+    e => e instanceof HttpError && e.status === 429 && e.message === "모델 API 크레딧을 확인하세요.");
+  assert.deepEqual(calls, [{url: "https://home.example/api/strategy/KR/test", payload, method: "POST"}]);
+});
+
 test("authenticates websocket in first message and coalesces snapshot reloads", async (t) => {
   let socket;
   const sent = [],

@@ -422,6 +422,129 @@ dialog::backdrop {
   font-size: 13px;
   color: var(--muted);
 }
+#strategy,
+#strategyFields,
+.strategy-prompt {
+  display: grid;
+  gap: 16px;
+}
+#strategyFields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.strategy-bar,
+.strategy-submit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.strategy-markets button[aria-pressed="true"] {
+  border-color: var(--mint);
+  color: var(--mint);
+  background: #193c3c;
+}
+.strategy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.strategy-grid .wide {
+  grid-column: 1 / -1;
+}
+.strategy-grid label,
+.strategy-grid input {
+  min-width: 0;
+}
+.strategy-grid select,
+.strategy-rules select {
+  background: #0d1a28;
+  border: 1px solid #526174;
+  color: inherit;
+  border-radius: 5px;
+  padding: 10px 12px;
+}
+.strategy-grid select:focus-visible,
+.strategy-rules select:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+.strategy-rules {
+  border-top: 1px solid var(--line);
+  margin-top: 15px;
+  padding-top: 15px;
+  display: grid;
+  gap: 10px;
+}
+#strategyAddRule {
+  justify-self: start;
+}
+#strategyRules {
+  display: grid;
+  gap: 8px;
+}
+.strategy-rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.strategy-rule input {
+  flex: 1 1 70px;
+  min-width: 60px;
+  width: 70px;
+}
+.strategy-rule select {
+  max-width: 100%;
+}
+.strategy-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.strategy-prompt {
+  align-content: start;
+}
+.strategy-prompt .panel-head {
+  margin-bottom: 0;
+}
+.strategy-prompt label {
+  grid-template-rows: auto 1fr;
+}
+#strategyMessage:empty,
+#strategyPreview:empty,
+#strategyTestResult:empty {
+  display: none;
+}
+#strategyMessage[data-error="true"] {
+  color: var(--gold);
+}
+#strategyReload {
+  justify-self: start;
+}
+#strategyPreview .tablewrap {
+  max-height: 24rem;
+  margin: 10px 0;
+}
+#strategyPreview details {
+  margin-top: 16px;
+}
+#strategyPreview summary {
+  color: var(--mint);
+  cursor: pointer;
+}
+#strategyPreview pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 26rem;
+  overflow: auto;
+  background: var(--nav);
+  padding: 12px;
+  border-radius: 5px;
+}
 @media (max-width: 820px) {
   #desk {
     grid-template-columns: 116px minmax(0, 1fr);

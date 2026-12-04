@@ -10,7 +10,7 @@
     "windows": "npx @react-native-community/cli run-windows",
     "typecheck": "tsc --noEmit",
     "bundle": "node scripts/bundle.cjs",
-    "test": "node --test test/connection.test.mjs",
+    "test": "node --test test/*.test.mjs",
     "build:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1"
   },
   "dependencies": {

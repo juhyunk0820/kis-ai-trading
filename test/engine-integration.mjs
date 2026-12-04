@@ -20,7 +20,8 @@ const {recordQuote,recordBalance,saveUniverse,saveHistory,scanItems}=await impor
 const {runAction}=await import('/app/src/service.ts');
 const {snapshot}=await import('/app/src/snapshot.ts');
 const {seedFixture}=await import('/app/src/fixture.ts');
-const {planSession}=await import('/app/src/strategy.ts');
+const {planSession,previewStrategy,testStrategyDecision}=await import('/app/src/strategy.ts');
+const {getStrategy,saveStrategy,StrategyError}=await import('/app/src/strategy-settings.ts');
 const date='2026-12-03',now=()=>new Date('2026-12-03T01:10:00Z');
 const instrument={market:'KR',symbol:'005930',exchange:'KOSPI',name:'삼성전자'};
 let posts=0,filled=2,drop=false,amountAvailable=true;
@@ -40,11 +41,24 @@ try {
   await recordQuote(await gateway.quote());await recordBalance(await gateway.balances());
   await saveHistory(instrument,[{tradingDate:'20261201',close:69000,volume:450}],now());
   await recordBalance({...await gateway.balances(),receivedAt:new Date().toISOString(),cash:{KRW:700000,USD:0}});
+  const kr1=await getStrategy('KR'), us1=await getStrategy('US');
+  assert.equal(kr1.version,1); assert.equal(us1.version,1);
+  assert.deepEqual(await saveStrategy('KR',1,kr1.settings),kr1);
+  const kr2=await saveStrategy('KR',1,{...kr1.settings,prompt:'선정한 후보의 근거를 설명해라.',considerations:'현금 범위만 고려'});
+  await assert.rejects(saveStrategy('KR',1,kr1.settings),e=>e instanceof StrategyError && e.status===409);
+  const syntheticKey={apiKey:'fixture-only',model:'synthetic'};
+  // Save a new revision during the first request, then fail that request. Retrying must use the pinned revision.
+  await assert.rejects(planSession(syntheticKey,'KR',date,async()=>{
+    await saveStrategy('KR',2,{...kr2.settings,minVolume:1000000000});
+    await planSession(syntheticKey,'KR',date,async()=>{throw Error('Duplicate model call');});
+    throw Error('Simulated transient provider failure');
+  }),/Simulated transient provider failure/);
   let modelCalls=0;
   const model=async(url,init)=>{
     modelCalls++;
     assert.equal(url,'https://api.openai.com/v1/responses');
     const request=JSON.parse(init.body), input=JSON.parse(request.input);
+    assert.equal(request.instructions,kr2.settings.prompt+'\n\n오너가 지정한 추가 고려사항\n현금 범위만 고려');
     assert.equal(request.text.format.strict,true);assert.equal(input.inputs.length,1);
     assert.equal(input.inputs[0].symbol,'005930');assert.equal(input.inputs[0].estimatedCashShares,10);
     const picks=[{ref:input.inputs[0].ref,side:'buy',quantity:4,limitPct:0,reason:'합성 일봉 두 개 확인'}];
@@ -54,6 +68,10 @@ try {
   const picks=await db.query("SELECT quantity,price::float8 AS price,evidence FROM candidates WHERE market='KR' AND trading_date=$1",[date]);
   assert.equal(modelCalls,1);assert.equal(picks.rowCount,1);assert.equal(picks.rows[0].quantity,4);
   assert.equal(picks.rows[0].price,70000);assert.deepEqual(picks.rows[0].evidence,['daily:KR:005930:2026-12-02']);
+  assert.equal((await db.query('SELECT strategy_version FROM candidates LIMIT 1')).rows[0].strategy_version,2);
+  assert.equal((await db.query("SELECT value FROM worker_state WHERE key='plan-KR-2026-12-03'")).rows[0].value.strategyVersion,2);
+  await initDb();
+  assert.equal((await getStrategy('KR')).version,3); assert.deepEqual(await getStrategy('US'),us1);
   await db.query("UPDATE settings SET running=true");
   for(const id of ['C1','C2','C3','C4'])await db.query("INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason) VALUES($1,'KR','005930','삼성전자','KOSPI',$2,'buy',5,70000,'integration')",[id,date]);
   await db.query("UPDATE candidates SET price=69900 WHERE id='C4'");
@@ -100,6 +118,22 @@ try {
   assert.equal(await linkReceipt(different,unresolved,'0020'),false);
   const outcome=await runAction('/api/live-enable',{password:'fixture',confirm:true},()=>{});assert.equal(outcome.status,409);
   await seedFixture();
+  const usSettings={...us1.settings,preferHeld:false,ranking:'gainers',maxAgeDays:1};
+  const usPreview=await previewStrategy('US',usSettings);
+  assert.equal(usPreview.fixture,true); assert.equal(usPreview.eligibleForModel,true);
+  assert.equal(usPreview.day,date); assert.deepEqual(usPreview.input.inputs.map(p=>p.symbol),['NVDA','AAPL','MSFT']);
+  const filters=[{field:'volume',op:'gt',value:2000000},{field:'heldQty',op:'gte',value:1}];
+  const any=await previewStrategy('US',{...usSettings,rules:filters,ruleMatch:'any'});
+  const all=await previewStrategy('US',{...usSettings,rules:filters,ruleMatch:'all'});
+  assert.equal(any.input.inputs.length,3); assert.equal(all.input.inputs.length,0); assert.equal(all.eligibleForModel,false);
+  assert.equal((await previewStrategy('US',{...usSettings,maxChangePct:0})).input.inputs[0].symbol,'MSFT');
+  assert.equal((await previewStrategy('US',{...usSettings,limit:1,ranking:'volume',preferHeld:true})).input.inputs[0].symbol,'AAPL');
+  const rowsBefore=async()=> (await db.query(`SELECT (SELECT count(*) FROM candidates) c,
+    (SELECT count(*) FROM orders) o,(SELECT count(*) FROM strategy_sessions) s,(SELECT count(*) FROM strategy_revisions) r`)).rows[0];
+  const before=await rowsBefore();
+  const dry=await testStrategyDecision('US',{...usSettings,prompt:'미리보기 전용'},null,globalThis.fetch);
+  assert.equal(dry.simulated,true); assert.equal(dry.picks[0].symbol,'NVDA'); assert.equal(dry.picks[0].price,144);
+  assert.deepEqual(await rowsBefore(),before); assert.deepEqual(await getStrategy('US'),us1);
   const chat=await runAction('/api/ax',{question:'체결 현황'},()=>{});assert.equal(chat.status,200);assert.ok(chat.body.sources.length);
   const report=await runAction('/api/report',{},()=>{});assert.equal(report.status,201);
   assert.ok((await snapshot()).reports.some(r=>r.id===report.body.id));

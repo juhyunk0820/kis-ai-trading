@@ -3,11 +3,14 @@ import { readFile } from 'node:fs/promises';
 import { WebSocketServer, WebSocket } from 'ws';
 import { authorized, authorizedReportReader, createSession, revoke, validPassword } from './auth.ts';
 import { db, initDb } from './db.ts';
-import { demoEnabled, mode, port } from './config.ts';
+import { credentials, demoEnabled, mode, port } from './config.ts';
 import { snapshot } from './snapshot.ts';
 import { runAction, startWorker } from './service.ts';
 import { publishedLabReports } from './report-store.ts';
 import { startReportWorker } from './report-worker.ts';
+import { getStrategy, saveStrategy, StrategyError } from './strategy-settings.ts';
+import { previewStrategy, testStrategyDecision } from './strategy.ts';
+import { ModelRequestError } from './model.ts';
 
 const peers = new Map<WebSocket, string>();
 let notification: NodeJS.Timeout | undefined;
@@ -37,14 +40,14 @@ function sameOrigin(req: IncomingMessage) {
     return false;
   }
 }
-async function body(req: IncomingMessage) {
+async function body(req: IncomingMessage, maxBytes = 8192) {
   if (!req.headers['content-type']?.startsWith('application/json'))
     throw new InputError('JSON 요청이 필요합니다.', 415);
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 8192) throw new InputError('요청이 너무 큽니다.', 413);
+    if (size > maxBytes) throw new InputError('요청이 너무 큽니다.', 413);
     chunks.push(Buffer.from(chunk));
   }
   try {
@@ -63,6 +66,7 @@ export class InputError extends Error {
   }
 }
 const attempts = new Map<string, { count: number; until: number }>();
+const activeModelTests = new Set<string>();
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
   const method = req.method;
@@ -71,7 +75,7 @@ const server = http.createServer(async (req, res) => {
       await db.query('SELECT 1');
       return reply(res, 200, { ok: true, mode });
     }
-    if (method === 'GET' && (path === '/' || path === '/app.js' || path === '/style.css')) {
+    if (method === 'GET' && (path === '/' || path === '/app.js' || path === '/strategy.js' || path === '/style.css')) {
       const name = path === '/' ? 'index.html' : path.slice(1);
       const data = await readFile(new URL('../web/' + name, import.meta.url));
       res.writeHead(200, {
@@ -111,7 +115,7 @@ const server = http.createServer(async (req, res) => {
         }
         attempts.delete(addr);
       }
-      return reply(res, 200, { token: createSession() });
+      return reply(res, 200, { token: createSession(path === '/api/session' ? 'owner' : 'demo') });
     }
     const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
     if (!authorized(token)) return reply(res, 401, { error: '오너 로그인이 필요합니다.' });
@@ -120,16 +124,46 @@ const server = http.createServer(async (req, res) => {
       changed();
       return reply(res, 200, { ok: true });
     }
-    if (path === '/api/snapshot' && method === 'GET') return reply(res, 200, await snapshot());
+    if (path === '/api/snapshot' && method === 'GET')
+      return reply(res, 200, { ...(await snapshot()), canManageStrategy: authorized(token, 'owner') });
+    const strategyRoute = /^\/api\/strategy\/(KR|US)(?:\/(preview|test))?$/.exec(path ?? '');
+    if (strategyRoute) {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 설정은 오너 로그인이 필요합니다.'});
+      const market = strategyRoute[1] as 'KR' | 'US';
+      const action = strategyRoute[2];
+      if (method === 'GET' && !action) return reply(res, 200, await getStrategy(market));
+      if (method !== 'POST') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      const input = await body(req, 48 * 1024);
+      const settings = input.settings;
+      if (action === 'preview') return reply(res, 200, await previewStrategy(market, settings));
+      if (action === 'test') {
+        if (input.confirmed !== true) throw new InputError('GPT 판단 테스트 실행을 확인하세요.', 400);
+        if (activeModelTests.has(market)) throw new InputError('이 시장의 판단 테스트가 진행 중입니다.', 409);
+        activeModelTests.add(market);
+        try {
+          const result = await testStrategyDecision(market, settings, (await credentials()).openai ?? null);
+          return reply(res, 200, result);
+        } catch (e) {
+          if (e instanceof ModelRequestError)
+            return reply(res, e.upstreamStatus === 429 ? 429 : 502, {error: e.message});
+          throw e;
+        } finally {
+          activeModelTests.delete(market);
+        }
+      }
+      const saved = await saveStrategy(market, input.expectedVersion, settings);
+      changed();
+      return reply(res, 200, saved);
+    }
     if (method === 'POST' && path?.startsWith('/api/')) {
       const output = await runAction(path, await body(req), changed);
       return reply(res, output.status, output.body);
     }
     return reply(res, 404, { error: '경로를 찾을 수 없습니다.' });
   } catch (e) {
-    return reply(res, e instanceof InputError ? e.status : 503, {
+    return reply(res, e instanceof InputError || e instanceof StrategyError ? e.status : 503, {
       error:
-        e instanceof InputError ? e.message : '처리할 수 없습니다. 서비스와 데이터 연결 상태를 확인하세요.',
+        e instanceof InputError || e instanceof StrategyError ? e.message : '처리할 수 없습니다. 서비스와 데이터 연결 상태를 확인하세요.',
     });
   }
 });

@@ -19,6 +19,9 @@ import type {
 } from "./connection";
 import { defaultServerAddress, HttpError, request, serverAddress, signIn, watch } from "./connection";
 
+import { Button, Box } from "./controls";
+import { StrategySettings } from "./StrategySettings";
+
 const ink = "#142d3a",
   navy = "#10212d",
   panel = "#182f3e",
@@ -71,54 +74,8 @@ const orderStates: Record<string, string> = {
 };
 const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
-const menus = ["운용 홈", "포트폴리오", "시장·후보", "AX·보고서"] as const;
+const menus = ["운용 홈", "포트폴리오", "시장·후보", "전략 설정", "AX·보고서"] as const;
 type Page = (typeof menus)[number] | "거래 일지" | "운영·계좌";
-function Button({
-  children,
-  onPress,
-  secondary = false,
-  disabled = false,
-}: {
-  children: string;
-  onPress: () => void;
-  secondary?: boolean;
-  disabled?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [
-        s.btn,
-        secondary && s.btnSecondary,
-        disabled && s.disabled,
-        pressed && s.pressed,
-      ]}
-    >
-      <Text style={[s.btnText, secondary && s.btnSecondaryText]}>
-        {children}
-      </Text>
-    </Pressable>
-  );
-}
-function Box({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <View style={s.box}>
-      <Text accessibilityRole="header" style={s.h3}>
-        {title}
-      </Text>
-      {children}
-    </View>
-  );
-}
 function Row({
   left,
   right,
@@ -360,6 +317,7 @@ function Dashboard({
     [confirm, setConfirm] = useState(""),
     [reportId, setReportId] = useState("");
   const [axError, setAxError] = useState("");
+  const [openedStrategy, setOpenedStrategy] = useState(false);
   const [ownerAction, setOwnerAction] = useState<
       { type: "approve"; candidate: Candidate } | { type: "enable" } | null
     >(null),
@@ -400,6 +358,7 @@ function Dashboard({
     };
   }, [session, logout]);
   function change(to: Page) {
+    if (to === "전략 설정") setOpenedStrategy(true);
     setPage(to);
     setSelected("");
     setConfirm("");
@@ -635,7 +594,7 @@ function Dashboard({
       <View style={[s.rail, compact && s.narrowRail]}>
         <Text style={s.brand}>운용 데스크</Text>
         <View style={s.navList}>
-          {menus.map((item) => (
+          {menus.filter((item) => item !== "전략 설정" || data?.canManageStrategy === true).map((item) => (
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ selected: page === item }}
@@ -710,6 +669,11 @@ function Dashboard({
                 </Text>
               ) : null}
               {page === "운용 홈" && home}
+              {openedStrategy && data.canManageStrategy === true && (
+                <View style={page === "전략 설정" ? undefined : {display: "none"}}>
+                  <StrategySettings session={session} onExpired={logout} active={page === "전략 설정"} fixture={data.mode === "fixture"} />
+                </View>
+              )}
               {page === "포트폴리오" && (
                 <>
                   <View style={s.feature}>
@@ -845,7 +809,7 @@ function Dashboard({
                           <View key={c.id || c.market + c.symbol}>
                             <Row
                               left={c.name || c.symbol}
-                              sub={c.reason}
+                              sub={c.reason + (c.strategyVersion != null ? " · 적용 전략 v" + c.strategyVersion : "")}
                               right={market(c.market)}
                             />
                             {data.mode === "live" &&
@@ -1228,22 +1192,6 @@ const s = StyleSheet.create({
     fontSize: 15,
   },
   longInput: { minHeight: 80, textAlignVertical: "top" },
-  btn: {
-    alignSelf: "flex-start",
-    backgroundColor: "#91ddc2",
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    minHeight: 36,
-    borderWidth: 1,
-    borderColor: "#72bca6",
-    borderRadius: 5,
-    justifyContent: "center",
-  },
-  btnSecondary: { backgroundColor: "#f0f6f3", borderColor: "#9cb8b0" },
-  btnText: { fontSize: 14, color: "#123e36", fontWeight: "700" },
-  btnSecondaryText: { color: "#1e5046" },
-  pressed: { opacity: 0.72 },
-  disabled: { opacity: 0.5 },
   error: { color: "#8e3224", fontSize: 14 },
   alert: {
     backgroundColor: "#fff1df",
@@ -1310,8 +1258,6 @@ const s = StyleSheet.create({
   sectionKicker: { fontSize: 13, color: "#b8d4d8" },
   featureTitle: { fontSize: 27, color: white, fontWeight: "700" },
   lightBody: { fontSize: 15, color: muted },
-  box: { padding: 17, backgroundColor: "#f4f7f5", borderRadius: 7, gap: 7 },
-  h3: { color: ink, fontSize: 18, fontWeight: "700", marginBottom: 5 },
   row: {
     flexDirection: "row",
     alignItems: "center",

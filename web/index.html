@@ -48,6 +48,71 @@
         </div>
         <section id="data"></section>
         <section id="actions"></section>
+        <section id="strategy" hidden aria-label="시장별 전략 편집">
+          <div class="strategy-bar">
+            <div class="controls strategy-markets" role="group" aria-label="전략 시장">
+              <button type="button" data-strategy-market="KR" aria-pressed="true">국내</button>
+              <button type="button" data-strategy-market="US" aria-pressed="false">미국</button>
+            </div>
+            <span id="strategyVersion" class="meta"></span>
+          </div>
+          <p id="strategyMessage" role="status" aria-live="polite"></p>
+          <button id="strategyReload" type="button" hidden>저장본 다시 불러오기</button>
+          <form id="strategyForm" hidden>
+            <fieldset id="strategyFields">
+              <div class="grid">
+                <section class="panel">
+                  <div class="panel-head"><h2>1차 후보 선정</h2></div>
+                  <div class="strategy-grid">
+                    <label class="wide">정렬 기준
+                      <select name="ranking">
+                        <option value="abs_change">등락 폭이 큰 순</option>
+                        <option value="gainers">등락률 높은 순</option>
+                        <option value="losers">등락률 낮은 순</option>
+                        <option value="volume">거래량 많은 순</option>
+                      </select>
+                    </label>
+                    <label>최대 후보 수 (종목)<input type="number" name="limit" min="1" max="200" step="1" required></label>
+                    <label>최근 종가 허용 기간 (일)<input type="number" name="maxAgeDays" min="1" max="30" step="1" required></label>
+                    <label>최소 등락률 (%)<input type="number" name="minChangePct" min="-100" step="any" placeholder="제한 없음"></label>
+                    <label>최대 등락률 (%)<input type="number" name="maxChangePct" min="-100" step="any" placeholder="제한 없음"></label>
+                    <label class="wide">최소 거래량 (주)<input type="number" name="minVolume" min="0" max="9007199254740991" step="1" placeholder="제한 없음"></label>
+                    <label class="strategy-check wide"><input type="checkbox" name="preferHeld">보유 종목 우선 정렬</label>
+                  </div>
+                  <div class="strategy-rules">
+                    <h3>추가 선정 조건</h3>
+                    <label>조건 결합 방식
+                      <select name="ruleMatch">
+                        <option value="all">추가 조건을 모두 충족</option>
+                        <option value="any">추가 조건을 하나 이상 충족</option>
+                      </select>
+                    </label>
+                    <p class="meta">기본 기준을 통과한 종목에 적용합니다. 가격과 추정 거래대금은 해당 시장의 통화 기준입니다.</p>
+                    <div id="strategyRules"></div>
+                    <button type="button" id="strategyAddRule">조건 추가</button>
+                  </div>
+                </section>
+                <section class="panel strategy-prompt">
+                  <div class="panel-head"><h2>GPT 매매 판단</h2></div>
+                  <label>판단 프롬프트<textarea name="prompt" required maxlength="4000" rows="10" aria-describedby="strategyPromptHelp"></textarea></label>
+                  <p id="strategyPromptHelp" class="meta">GPT가 1차 후보 중에서 거래할 종목, 방향, 수량과 지정가 기준을 결정할 때 적용합니다.</p>
+                  <label>추가 고려사항 (선택)<textarea name="considerations" maxlength="2000" rows="4" placeholder="예: 보유 종목 추가 매수 시 그 근거를 설명해 주세요."></textarea></label>
+                </section>
+              </div>
+              <div class="strategy-submit">
+                <p class="meta">저장한 전략은 이 시장의 다음 장전 판단부터 적용됩니다.</p>
+                <div class="controls">
+                  <button type="submit" value="preview">후보 미리보기</button>
+                  <button type="submit" value="test" aria-describedby="strategyTestHelp">GPT 판단 테스트</button>
+                  <button type="submit" value="save" class="primary">전략 저장</button>
+                </div>
+              </div>
+              <p id="strategyTestHelp" class="meta"></p>
+            </fieldset>
+          </form>
+          <div id="strategyPreview"></div>
+          <div id="strategyTestResult"></div>
+        </section>
       </main>
     </div>
     <p id="feedback" role="status" aria-live="polite" hidden></p>
@@ -59,6 +124,7 @@
       <div id="dialogBody"></div>
       <p id="dialogError" role="alert"></p>
     </dialog>
+    <script src="/strategy.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

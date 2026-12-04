@@ -4,6 +4,7 @@ const titles = {
   home: "운용 데스크",
   portfolio: "포트폴리오",
   markets: "시장·후보",
+  strategy: "전략 설정",
   journal: "거래 일지",
   ax: "AX·보고서",
   account: "운영·계좌",
@@ -169,7 +170,7 @@ function feedback(message, error = false) {
 }
 async function request(path, body, credential = session) {
   const ac = new AbortController(),
-    timeout = setTimeout(() => ac.abort(), path === "/api/ax" ? 90000 : 20000);
+    timeout = setTimeout(() => ac.abort(), path === "/api/ax" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 20000);
   try {
     const headers = { Accept: "application/json" };
     if (credential) headers.Authorization = "Bearer " + credential;
@@ -196,6 +197,7 @@ function signOut() {
   epoch++;
   session = "";
   snapshot = null;
+  strategyEditor.reset();
   chat = [];
   page = "home";
   dirty = false;
@@ -302,6 +304,8 @@ async function refresh() {
       if (id !== epoch) return;
       const prev = snapshot;
       snapshot = value;
+      if (page === "strategy" && value.canManageStrategy !== true) navigate("home");
+      if (prev?.canManageStrategy !== value.canManageStrategy) drawMenu();
       drawData();
       if (
         !prev ||
@@ -320,11 +324,9 @@ async function refresh() {
     if (id === epoch) loading = false;
   }
 }
-function navigate(to) {
-  if (!Object.hasOwn(titles, to)) return;
-  page = to;
-  byId("heading").textContent = titles[page];
+function drawMenu() {
   byId("menu").innerHTML = Object.entries(titles)
+    .filter(([key]) => key !== "strategy" || snapshot?.canManageStrategy === true)
     .map(
       ([key, label]) =>
         '<button type="button" data-page="' +
@@ -336,6 +338,16 @@ function navigate(to) {
         "</button>",
     )
     .join("");
+}
+function navigate(to) {
+  if (!Object.hasOwn(titles, to) || (to === "strategy" && snapshot?.canManageStrategy !== true)) return;
+  page = to;
+  byId("heading").textContent = titles[page];
+  drawMenu();
+  byId("strategy").hidden = page !== "strategy";
+  byId("data").hidden = page === "strategy";
+  byId("actions").hidden = page === "strategy";
+  if (page === "strategy") strategyEditor.open();
   drawData();
   drawActions();
 }
@@ -690,6 +702,7 @@ function drawData() {
   const s = snapshot;
   byId("status").textContent = modes[s.mode];
   byId("stamp").textContent = "평가 기준 " + clock(s.asOf);
+  if (page === "strategy") return;
   const views = { home, portfolio, markets, journal, ax: reports, account };
   byId("data").innerHTML =
     (s.ready
@@ -922,6 +935,7 @@ function details(kind, id) {
         marketName(rec.market) + " · " + rec.symbol,
       ) +
       row("거래일", marketName(rec.side), rec.tradingDate) +
+      (rec.strategyVersion == null ? "" : row("적용 전략", marketName(rec.market), "v" + rec.strategyVersion)) +
       row("수량", "", fmt(rec.quantity) + "주") +
       row(
         "지정가",

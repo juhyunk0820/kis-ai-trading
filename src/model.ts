@@ -9,12 +9,14 @@ export const objectSchema = (properties: Schema) => ({
 export const textField = { type: 'string' };
 export class ModelRequestError extends Error {
   readonly retrySeconds: number;
+  readonly upstreamStatus: number;
   constructor(status: number, code: unknown) {
     const quota = code === 'credit_balance_exhausted' || code === 'insufficient_quota';
     const message = quota ? 'OpenAI API 크레딧 대기'
       : status === 401 || status === 403 ? 'OpenAI 키 또는 권한 확인 필요'
       : status === 404 ? 'OpenAI 모델 접근 확인 필요' : 'OpenAI 응답 오류 (' + status + ')';
     super(message);
+    this.upstreamStatus = status;
     this.retrySeconds = quota || [401, 403, 404].includes(status) ? 900 : 60;
   }
 }

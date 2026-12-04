@@ -13,7 +13,7 @@ const assetDisplay = (() => {
   const share = n => !Number.isFinite(n) ? "—" : n>0 && n<0.1 ? "0.1% 미만" : percent.format(n)+"%";
 
   // SVG arcs work in both HTML and the Windows composition renderer. Amounts never enter the markup as strings.
-  function donut(rows,total) {
+  function donut(rows,total,backgroundColor) {
     if(!(total>0) || rows.some(row=>!Number.isFinite(row.amount) || row.amount<0))return null;
     const sectors=rows.filter(row=>row.amount>0);
     if(!sectors.length)return null;
@@ -29,10 +29,14 @@ const assetDisplay = (() => {
       angle=index===sectors.length-1?1:Math.min(1,start+row.amount/total);
       return '<path stroke="'+row.color+'" d="M '+point(start)+' A 49 49 0 '+(angle-start>0.5?1:0)+' 1 '+point(angle)+'"/>';
     }).join("");
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 128 128" aria-hidden="true"><g fill="none" stroke-width="17">'+arcs+'</g></svg>';
+    // A solid fill initializes the entire native image surface, including the hole and corners.
+    const background = /^#[0-9a-f]{6}$/i.test(backgroundColor ?? "")
+      ? '<rect width="128" height="128" fill="'+backgroundColor+'"/>'
+      : "";
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 128 128" aria-hidden="true">'+background+'<g fill="none" stroke-width="17">'+arcs+'</g></svg>';
   }
 
-  function groupView(group,compact=false) {
+  function groupView(group,compact=false,backgroundColor) {
     const cash=group.items.filter(item=>item.kind==="cash");
     const stocks=group.items.filter(item=>item.kind==="stock").sort((a,b)=>
       (b.amount??-Infinity)-(a.amount??-Infinity) || a.label.localeCompare(b.label,"ko"));
@@ -49,7 +53,7 @@ const assetDisplay = (() => {
       rows.push({id:"remainder",label:"기타 "+rest.length+"종목",detail:"",amount,value:money(amount,group.currency),
         weight:share(group.total>0 && amount!==null ? amount/group.total*100 : null),color:otherColor});
     }
-    const svg=donut(rows,group.total);
+    const svg=donut(rows,group.total,backgroundColor);
     const deposits=cash.reduce((sum,item)=>sum+(item.amount??0),0);
     return {rows,svg,total:money(group.total,group.currency),cashWeight:svg && cash.length ? share(deposits/group.total*100) : "—",
       status:group.total===0?"평가 자산 없음":svg?null:"비중 산정 대기"};

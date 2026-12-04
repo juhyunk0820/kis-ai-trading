@@ -20,7 +20,7 @@ function Donut({svg,cashWeight,size}:{svg:string;cashWeight:string;size:number})
 
 function CurrencyGroup({group,compact}:{group:AssetGroup;compact:boolean}) {
   const [wide,setWide]=useState(false);
-  const view=groupView(group,compact);
+  const view=groupView(group,compact,theme.panel);
   const stocks=group.items.filter(item=>item.kind==="stock").length;
   return <View style={styles.group} onLayout={e=>setWide(e.nativeEvent.layout.width>=475)}>
     <View style={styles.summary}>

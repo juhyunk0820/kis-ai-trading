@@ -33,3 +33,14 @@ test("one known asset and unknown cash do not yield a full-circle stock allocati
   assert.ok(complete.svg.includes("<circle "));assert.equal(complete.cashWeight,"0%");
   assert.equal(groupView({...g,total:0,items:[]}).status,"평가 자산 없음");
 });
+
+test("Windows fills the full donut surface before drawing its sectors",()=>{
+  const group={currency:"KRW",total:100,items:[
+    {id:"cash",kind:"cash",label:"원화 예수금",amount:94,weightPct:94},
+    {id:"stock",kind:"stock",label:"보유 종목",amount:6,weightPct:6},
+  ]};
+  const native=groupView(group,false,"#172638");
+  assert.match(native.svg,/<rect width="128" height="128" fill="#172638"\/><g fill="none"/);
+  assert.equal(native.cashWeight,"94%");
+  assert.doesNotMatch(groupView(group).svg,/<rect /);
+});

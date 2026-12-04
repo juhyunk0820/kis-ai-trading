@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { automationSession, presentMarketAutomation } from '../src/automation-status.ts';
+
+const now = new Date('2026-12-04T04:40:00Z');
+const session = automationSession('KR', now);
+const trades = {
+  market:'KR' as const, candidates:0, accepted:0, openOrders:0, unresolved:0,
+  rejected:0, notSent:0, buyShares:0, sellShares:0, external:0, unclassified:0, strategyVersion:null,
+};
+
+test('an enabled market with no completed decision is distinct from an explicit hold', () => {
+  const none = presentMarketAutomation(trades,session,[],now);
+  assert.equal(none.decision,'장전 판단 완료 기록 없음');
+  const held = presentMarketAutomation(trades,session,[{key:'plan-KR-2026-12-04',value:{picks:0}}],now);
+  assert.match(held.decision,/전부 보류/);
+  assert.equal(held.accepted,0);
+  assert.equal(held.buyShares,0);
+});
+
+test('only confirmed app receipts and recorded app fills count toward automatic activity', () => {
+  const view = presentMarketAutomation({...trades,candidates:3,accepted:1,openOrders:1,unresolved:1,buyShares:5,external:2,unclassified:1},session,[],now);
+  assert.equal(view.accepted,1);
+  assert.equal(view.buyShares,5);
+  assert.equal(view.sellShares,0);
+  assert.match(view.details.join(' '),/전송 결과 확인 중 1건/);
+  assert.match(view.details.join(' '),/외부 주문 2건/);
+  assert.match(view.details.join(' '),/출처 확인 중 1건/);
+});
+
+test('last market errors are dated and scoped, fresh executions supersede old diagnostics', () => {
+  const stale = {key:'trading-KR',value:{day:'2026-12-03',ok:false,message:'old'},updatedAt:now};
+  assert.deepEqual(presentMarketAutomation(trades,session,[stale],now).details,[]);
+  const current = {...stale,value:{...stale.value,day:session.day}};
+  assert.match(presentMarketAutomation(trades,session,[current],now).details[0],/이전 점검 기록/);
+  const execution = {key:'execution-KR',value:{day:session.day,ok:true,holds:{power:2}}};
+  const decision = {key:'decision-KR',value:{day:session.day,ok:false,message:'잔고 수집 대기'}};
+  const view = presentMarketAutomation(trades,session,[current,execution,decision],now);
+  assert.equal(view.decision,'잔고 수집 대기');
+  assert.deepEqual(view.details,['매매 가능 수량 확인 2건']);
+});
+
+test('next premarket times use both exchange calendars, including weekends and US summer time', () => {
+  assert.equal(session.phase,'정규장');
+  assert.equal(session.nextOpen,'2026-12-07T00:00:00.000Z');
+  const us = automationSession('US',now);
+  assert.equal(us.day,'2026-12-04');
+  assert.equal(us.phase,'개장 전');
+  assert.equal(us.nextOpen,'2026-12-04T14:30:00.000Z');
+  const summer = automationSession('US',new Date('2026-06-10T02:00Z'));
+  assert.equal(summer.nextOpen,'2026-06-10T13:30:00.000Z');
+  assert.match(presentMarketAutomation({...trades,market:'US'},us,[],now).schedule,/23:00 KST.*23:30 KST/);
+});

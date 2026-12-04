@@ -3,6 +3,7 @@ import { mode, credentials } from './config.ts';
 import { portfolioHistory } from './performance.ts';
 import { dailySchedule } from './report-schedule.ts';
 import { reportFields } from './report-store.ts';
+import { readAutomationStatus } from './automation-status.ts';
 export async function snapshot() {
   const s = await transaction(async (c) => {
     await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
@@ -35,6 +36,7 @@ export async function snapshot() {
       'SELECT id::text,order_id AS "orderId",occurred_at AS "asOf",event,detail FROM journal ORDER BY occurred_at DESC,id DESC LIMIT 100',
     );
     const state = await q('SELECT key,value,updated_at AS "updatedAt" FROM worker_state ORDER BY key');
+    const automation = await readAutomationStatus(c, {running:settings.running, liveEnabled:settings.live_enabled, mode}, state);
     const reportDelays = await q(`SELECT j.kind,j.period_date::text AS day,j.last_error AS message
       FROM daily_report_jobs j LEFT JOIN reports r ON r.id=j.id
       WHERE j.last_error IS NOT NULL AND (r.id IS NULL OR r.analysis_status='pending')
@@ -42,7 +44,8 @@ export async function snapshot() {
     const cash = v?.cash_krw == null ? null : Number(v.cash_krw);
     const nav = v?.nav == null ? null : Number(v.nav);
     const news = await q(
-      'SELECT id,market,title,summary,source_url AS url,as_of AS "asOf" FROM research ORDER BY as_of DESC LIMIT 60',
+      `SELECT id,market,title,summary,source_url AS url,as_of AS "asOf" FROM research
+         WHERE id NOT LIKE 'SBH-%' ORDER BY as_of DESC LIMIT 60`,
     );
     return {
       mode,
@@ -61,6 +64,7 @@ export async function snapshot() {
       history,
       journal: events,
       state,
+      automation,
       running: settings.running,
       liveEnabled: settings.live_enabled,
       reportTimes: settings.report_times,

@@ -13,6 +13,8 @@ assert.equal(health.status, 200);
 assert.equal((await health.json()).mode, 'fixture');
 assert.equal((await endpoint('/api/snapshot')).status, 401);
 assert.equal((await endpoint('/api/lab/reports')).status, 401);
+for (const path of ['/api/archive/reports','/api/archive/questions','/api/market/KR/005930','/api/market/US/AAPL/sources'])
+  assert.equal((await endpoint(path)).status, 401, path);
 assert.equal((await post('/api/session',{password:'not-an-owner-password'})).status, 401);
 const info = await (await endpoint('/api/session-info')).json();
 assert.equal(info.demo, stage === 'development');
@@ -31,6 +33,23 @@ if (stage === 'production') {
   assert.ok(Number.isFinite(account.navKrw) && account.navKrw > 0);
   assert.ok(account.holdings.length && account.history.length);
   assert.equal(account.dailySchedule.length, 3);
+  assert.deepEqual(account.automation.markets.map(m => m.market), ['KR','US']);
+  assert.equal((await endpoint('/api/archive/questions',{headers})).status, 403);
+  const archive = await (await endpoint('/api/archive/reports',{headers})).json();
+  assert.ok(archive.categories.length && Array.isArray(archive.items));
+  for (const [market, symbol] of [['KR','005930'], ['US','AAPL']]) {
+    const path = '/api/market/' + market;
+    const search = await (await endpoint(path + '?q=' + symbol,{headers})).json();
+    assert.ok(search.items.some(stock => stock.symbol === symbol && stock.market === market));
+    const instrument = path + '/' + symbol;
+    const detail = await (await endpoint(instrument,{headers})).json();
+    assert.equal(detail.symbol,symbol);
+    assert.ok(detail.history.length >= 2);
+    const book = await (await endpoint(instrument + '/book',{headers})).json();
+    assert.ok(book.notice && !book.asks.length && !book.bids.length);
+    const sources = await (await endpoint(instrument + '/sources',{headers})).json();
+    assert.ok(sources.links.length && Array.isArray(sources.news));
+  }
   assert.equal((await endpoint('/api/lab/reports',{headers})).status, 401);
   assert.equal((await endpoint('/api/logout',{method:'POST',headers})).status,200);
   assert.equal((await endpoint('/api/snapshot',{headers})).status,401);

@@ -1,0 +1,125 @@
+import type pg from 'pg';
+import type { Mode } from './config.ts';
+import { fixtureAt } from './fixture.ts';
+import { marketClock, type Session } from './market-calendar.ts';
+import type { Market } from './kis/types.ts';
+
+type Controls = { running: boolean; liveEnabled: boolean; mode: Mode };
+type StateRow = pg.QueryResultRow;
+type Facts = {
+  market: Market; candidates: number; accepted: number; openOrders: number; unresolved: number;
+  rejected: number; notSent: number; buyShares: number; sellShares: number; external: number;
+  unclassified: number; strategyVersion: number | null;
+};
+const markets: Market[] = ['KR', 'US'];
+const koDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' });
+const koTime = new Intl.DateTimeFormat('ko-KR', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hourCycle:'h23', timeZone:'Asia/Seoul' });
+const timestamp = (date: Date | string) => koTime.format(new Date(date)) + ' KST';
+const phases = { pre: '장전', open: '정규장', post: '장 마감', closed: '휴장', unknown: '거래 일정 미확인' };
+
+export function automationSession(market: Market, now: Date) {
+  const current = marketClock(market, now);
+  let nextOpen: Session | null = null;
+  for (let days = 0; days <= 31; days++) {
+    const session = marketClock(market, new Date(+now + days * 86_400_000));
+    if (session.phase === 'unknown') break;
+    if (session.open && Date.parse(session.open) > +now) {
+      nextOpen = session;
+      break;
+    }
+  }
+  // After the prior US close, the next US session may already be today's event in Korea.
+  const upcomingToday = current.phase === 'post' && nextOpen?.open &&
+    koDate.format(new Date(nextOpen.open)) === koDate.format(now);
+  const useNext = nextOpen && ((!current.open && current.phase === 'closed') || upcomingToday);
+  const session = useNext ? nextOpen! : current;
+  const beforeOpen = session.open !== null && +now < Date.parse(session.open);
+  const phase = beforeOpen ? '개장 전' : phases[session.phase];
+  return { day:session.date, phase, beforeOpen, nextOpen:nextOpen?.open ?? null, open:session.open };
+}
+
+const holdsDescription: Record<string,string> = {
+  power: '매매 가능 수량 확인', quote: '최신 시세 확인', blocked: '주문 조건 재확인',
+  closed: '정규장 종료', invalid: '수량·지정가 검증',
+};
+
+export function presentMarketAutomation(
+  facts: Facts, session: ReturnType<typeof automationSession>, state: StateRow[], now: Date,
+) {
+  const {market} = facts;
+  const dated = (key: string) => state.find(s => s.key === key && s.value?.day === session.day);
+  const marker = state.find(s => s.key === 'plan-' + market + '-' + session.day);
+  const decisionNote = dated('decision-' + market);
+  const execution = dated('execution-' + market);
+  const legacy = dated('trading-' + market);
+  const pickCount = marker?.value?.picks;
+  const windowStart = session.open ? Date.parse(session.open) - 30 * 60_000 : null;
+  let decision: string;
+  if (pickCount === 0) decision = '판단 완료 · 전부 보류';
+  else if (typeof pickCount === 'number') decision = '판단 완료 · ' + pickCount + '종목 선정';
+  else if (facts.candidates) decision = '후보 ' + facts.candidates + '종목 기록';
+  else if (decisionNote?.value?.message) decision = decisionNote.value.message;
+  else if (facts.strategyVersion !== null) decision = '전략 v' + facts.strategyVersion + ' 적용 · 판단 완료 기록 대기';
+  else if (session.beforeOpen && windowStart !== null && +now < windowStart) decision = '장전 판단 시간 대기';
+  else decision = '장전 판단 완료 기록 없음';
+
+  const orderNotes: string[] = [];
+  if (facts.openOrders) orderNotes.push('미체결·부분체결 ' + facts.openOrders + '건');
+  if (facts.unresolved) orderNotes.push('전송 결과 확인 중 ' + facts.unresolved + '건');
+  if (facts.rejected) orderNotes.push('거절 ' + facts.rejected + '건');
+  if (facts.notSent) orderNotes.push('미전송 ' + facts.notSent + '건');
+  for (const [code, count] of Object.entries(execution?.value?.holds ?? {})) {
+    if (code in holdsDescription && typeof count === 'number' && count > 0)
+      orderNotes.push(holdsDescription[code] + ' ' + count + '건');
+  }
+  if (execution?.value?.ok === false && execution.value.message) orderNotes.push(execution.value.message);
+  const details: string[] = [];
+  if (orderNotes.length) details.push(orderNotes.join(' · '));
+  if (!execution && !decisionNote && legacy?.value?.ok === false && legacy.updatedAt)
+    details.push('이전 점검 기록 (' + timestamp(legacy.updatedAt) + ') ' + legacy.value.message);
+  if (facts.external || facts.unclassified)
+    details.push('증권사 별도 관측 · 외부 주문 ' + facts.external + '건 · 출처 확인 중 ' + facts.unclassified + '건');
+  const schedule = session.nextOpen && '장전 판단 ' + timestamp(new Date(Date.parse(session.nextOpen) - 30 * 60_000)) +
+    '부터 · 개장 ' + timestamp(session.nextOpen);
+  return {
+    market, day:session.day, phase:session.phase, decision,
+    candidates:facts.candidates, accepted:facts.accepted, buyShares:facts.buyShares, sellShares:facts.sellShares,
+    schedule:schedule ?? '다음 거래 일정 확인 대기', details,
+  };
+}
+
+export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, state:StateRow[], reference?:Date) {
+  const now = reference ?? (controls.mode === 'fixture' ? new Date(fixtureAt) : new Date());
+  const sessions = {KR:automationSession('KR',now), US:automationSession('US',now)};
+  const facts = await c.query<Facts>(`
+    SELECT s.market,c.candidates,o.*,e.external,e.unclassified,r.strategy_version AS "strategyVersion"
+    FROM (VALUES ('KR',$1::date),('US',$2::date)) AS s(market,day)
+    LEFT JOIN strategy_sessions r ON r.market=s.market AND r.trading_date=s.day
+    CROSS JOIN LATERAL (SELECT count(*)::int AS candidates FROM candidates x
+      WHERE x.market=s.market AND x.trading_date=s.day) c
+    CROSS JOIN LATERAL (
+      SELECT count(*) FILTER (WHERE broker_id IS NOT NULL)::int AS accepted,
+        count(*) FILTER (WHERE status IN ('open','partial'))::int AS "openOrders",
+        count(*) FILTER (WHERE status IN ('sending','uncertain','unknown'))::int AS unresolved,
+        count(*) FILTER (WHERE status='rejected')::int AS rejected,
+        count(*) FILTER (WHERE status='not_sent')::int AS "notSent",
+        coalesce(sum(filled) FILTER (WHERE side='buy'),0)::float8 AS "buyShares",
+        coalesce(sum(filled) FILTER (WHERE side='sell'),0)::float8 AS "sellShares"
+      FROM orders x WHERE x.market=s.market AND x.trading_date=s.day
+    ) o CROSS JOIN LATERAL (
+      SELECT count(*) FILTER (WHERE classification='external')::int AS external,
+        count(*) FILTER (WHERE classification='unresolved')::int AS unclassified
+      FROM external_order_observations x WHERE x.market=s.market AND x.trading_date=s.day
+      AND NOT EXISTS (SELECT 1 FROM orders a WHERE a.market=x.market AND a.trading_date=x.trading_date
+        AND a.broker_id=x.broker_id AND a.symbol=x.symbol AND a.side=x.side AND a.quantity=x.quantity
+        AND (a.branch=x.branch OR a.branch IS NULL OR x.branch IS NULL))
+    ) e ORDER BY s.market`, [sessions.KR.day,sessions.US.day]);
+  const worker = state.find(s => s.key === 'worker');
+  let permission = controls.running ? '신규 주문 허용' : '신규 주문 일시중지';
+  if (controls.mode === 'live' && !controls.liveEnabled) permission = '실전 주문 비활성';
+  if (controls.mode === 'fixture') permission = '합성 계좌 재생';
+  const heartbeat = controls.mode === 'fixture' ? '합성 기록 기준 ' + timestamp(now) :
+    worker?.updatedAt ? '서버 작업 마지막 확인 ' + timestamp(worker.updatedAt) : '서버 작업 기록 대기';
+  return {permission,heartbeat,markets:markets.map(m =>
+    presentMarketAutomation(facts.rows.find(r=>r.market===m)!,sessions[m],state,now))};
+}

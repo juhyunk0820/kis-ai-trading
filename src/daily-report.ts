@@ -13,6 +13,7 @@ import {
 import type { Market } from './kis/types.ts';
 import { askModel, objectSchema, textField, type ModelKey } from './model.ts';
 import { dailySchedule, type DailyReportKind as ReportKind } from './report-schedule.ts';
+import { companyNews, articleNotes } from './company-news.ts';
 
 const markets = ['KR', 'US'] as const;
 const marketName = { KR: '국내', US: '미국' };
@@ -196,6 +197,7 @@ async function tradeReport(c: PoolClient, d: Draft, cutoff: Date, days: ReportDa
     '',
     '체결대금은 증권사가 제공한 누적 체결액입니다. 수수료·세금 반영 전이며 계좌 외부 거래는 관측한 범위만 표시합니다.',
   );
+  return decisions;
 }
 
 async function portfolioReport(c: PoolClient, d: Draft, cutoff: Date, fixture: boolean) {
@@ -204,7 +206,7 @@ async function portfolioReport(c: PoolClient, d: Draft, cutoff: Date, fixture: b
   if (!a) {
     d.lines.push('기준 시각까지 저장된 계좌 평가가 없습니다. 보유·현금·수익률은 미확인입니다.');
     record(d, 'valuation-coverage/' + cutoff.toISOString(), { snapshotAvailable: false });
-    return;
+    return [];
   }
   d.lines.push(
     `잔고 수신 ${kst(a.at)} KST${kst(a.at).slice(0, 10) !== kst(cutoff).slice(0, 10) ? ' · 이전 날짜의 평가' : ''}`,
@@ -271,6 +273,7 @@ async function portfolioReport(c: PoolClient, d: Draft, cutoff: Date, fixture: b
     regions,
     holdings,
   });
+  return a.holdings;
 }
 
 export async function collectDailyReport(c: PoolClient, kind: ReportKind, date: string, cutoff: Date, mode: Mode) {
@@ -286,9 +289,13 @@ export async function collectDailyReport(c: PoolClient, kind: ReportKind, date: 
     d.lines.push(marketName[m] + ' 최근 완료 거래일 · ' + (day ?? '거래 일정 미확인'));
     record(d, 'calendar/' + m + '/' + date, { market: m, completedSession: day });
   }
+  let companies: {name:string; symbol:string}[] = [];
   if (kind === 'market_brief') await marketReport(c, d, cutoff, days);
-  else if (kind === 'trade_review') await tradeReport(c, d, cutoff, days);
-  else await portfolioReport(c, d, cutoff, mode === 'fixture');
+  else if (kind === 'trade_review') companies = await tradeReport(c, d, cutoff, days);
+  else companies = await portfolioReport(c, d, cutoff, mode === 'fixture');
+  const articles = await companyNews(c, cutoff, companies, true);
+  for (const article of articles) record(d, article.id, article);
+  if (articles.length) d.lines.push(articleNotes(articles));
   return d;
 }
 

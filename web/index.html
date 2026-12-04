@@ -6,6 +6,9 @@
     <meta name="color-scheme" content="dark" />
     <title>운용 데스크 · KIS AI Trading</title>
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/market.css" />
+    <link rel="stylesheet" href="/archive.css" />
+    <link rel="stylesheet" href="/automation.css" />
   </head>
   <body>
     <header>
@@ -42,11 +45,13 @@
         </div>
       </aside>
       <main class="workspace">
+        <div id="marketIndices" hidden></div>
         <div class="title-row">
           <h1 id="heading"></h1>
           <span id="stamp"></span>
         </div>
         <section id="data"></section>
+        <section id="archive" hidden aria-label="보관함"></section>
         <section id="actions"></section>
         <section id="strategy" hidden aria-label="시장별 전략 편집">
           <div class="strategy-bar">
@@ -125,6 +130,9 @@
       <p id="dialogError" role="alert"></p>
     </dialog>
     <script src="/strategy.js"></script>
+    <script src="/automation.js"></script>
+    <script src="/archive.js"></script>
+    <script src="/market.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

@@ -22,6 +22,8 @@ try {
   assert.equal((await request('/api/lab/reports', 'GET', randomBytes(32).toString('hex'))).status, 401);
   assert.equal((await request('/api/snapshot')).status, 401);
   assert.equal((await request('/api/strategy/KR')).status, 401);
+  assert.equal((await request('/api/archive/questions')).status, 401);
+  assert.equal((await request('/api/market/US/AAPL')).status, 401);
   assert.equal((await request('/api/control', 'POST')).status, 401);
 } finally {
   await unlink(tokenFile);

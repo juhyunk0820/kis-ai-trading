@@ -2,7 +2,7 @@ import { db, transaction } from './db.ts';
 import { credentials, mode } from './config.ts';
 import { validPassword } from './auth.ts';
 import { audit } from './snapshot.ts';
-import { chat, makeReport } from './ax.ts';
+import { AxError, chat, makeReport } from './ax.ts';
 import { currentBroker } from './worker.ts';
 import { linkReceipt } from './execution.ts';
 import { marketClock } from './market-calendar.ts';
@@ -13,15 +13,17 @@ export async function runAction(
   path: string,
   input: Record<string, unknown>,
   changed: () => void,
+  owner = true,
 ): Promise<ActionResult> {
   if (path === '/api/ax') {
     if (typeof input.question !== 'string' || !input.question.trim() || input.question.length > 3000)
       return error(400, '질문을 1~3,000자로 입력하세요.');
-    if (mode !== 'fixture' && !(await credentials()).openai)
-      return error(409, '홈 서버에 OpenAI 키를 등록한 후 사용할 수 있습니다.');
-    const result = await chat(input.question.trim());
-    changed();
-    return { status: 200, body: result };
+    try {
+      return { status: 200, body: await chat(input.question.trim(), owner) };
+    } catch (e) {
+      if (e instanceof AxError) return error(e.status, e.message);
+      throw e;
+    } finally { changed(); }
   }
   if (path === '/api/report-times') {
     const t = input.times;

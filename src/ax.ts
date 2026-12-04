@@ -2,11 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { db } from './db.ts';
 import { credentials, mode } from './config.ts';
 import { snapshot } from './snapshot.ts';
-import { askModel, objectSchema, textField } from './model.ts';
+import { articleNotes, companyNews } from './company-news.ts';
+import { askModel, ModelRequestError, objectSchema, textField } from './model.ts';
+import { archiveMarkdown } from './archive-markdown.ts';
 
 type Source = { id: string; label: string; data: unknown };
 async function context() {
   const s = await snapshot();
+  const articles = await companyNews(db, new Date(), [...s.holdings, ...s.candidates], true);
   const sources: Source[] = [
     {
       id: 'portfolio',
@@ -57,14 +60,15 @@ async function context() {
     ...s.news
       .slice(0, 20)
       .map((n) => ({ id: n.id, label: n.title, data: { title: n.title, asOf: n.asOf, url: n.url } })),
+    ...articles.map(a => ({id:a.id, label:'SBHNews · ' + a.title, data:a})),
     ...s.reports
       .slice(0, 5)
       .map((r) => ({ id: r.id, label: r.title, data: { title: r.title, asOf: r.asOf, sources: r.sources } })),
   ];
-  return { s, sources };
+  return { s, sources, articles };
 }
-async function answer(question: string, report = false) {
-  const { s, sources } = await context();
+async function answer(question: string, report = false, owner = true) {
+  const { s, sources, articles } = await context();
   if (mode === 'fixture') {
     const o = s.orders[0];
     const h = s.holdings[0];
@@ -100,10 +104,10 @@ async function answer(question: string, report = false) {
     };
   }
   const key = (await credentials()).openai;
-  if (!key) throw Error('OpenAI 등록 대기');
-  const prior = report
+  if (!key) throw new AxError(409, '홈 서버에 OpenAI 키를 등록한 후 사용할 수 있습니다.');
+  const prior = report || !owner
     ? []
-    : (await db.query('SELECT question,answer FROM chat_messages ORDER BY id DESC LIMIT 5')).rows.reverse();
+    : (await db.query("SELECT question,answer FROM chat_messages WHERE status='answered' ORDER BY id DESC LIMIT 5")).rows.reverse();
   const schema = objectSchema({ answer: textField, evidence: { type: 'array', items: textField } });
   const out = await askModel(
     key,
@@ -120,18 +124,33 @@ async function answer(question: string, report = false) {
   )
     throw Error('답변 근거 검증 실패');
   return {
-    answer: out.answer,
+    answer: out.answer + articleNotes(articles.filter(a => out.evidence.includes(a.id))),
     sources: sources.filter((s) => out.evidence.includes(s.id)).map(({ id, label }) => ({ id, label })),
   };
 }
-export async function chat(question: string) {
-  const r = await answer(question);
-  await db.query('INSERT INTO chat_messages(question,answer,sources) VALUES($1,$2,$3)', [
-    question,
-    r.answer,
-    JSON.stringify(r.sources),
-  ]);
-  return r;
+export class AxError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+export async function chat(question: string, owner = true) {
+  const id = owner
+    ? (await db.query("INSERT INTO chat_messages(question,answer,sources,status) VALUES($1,'','[]','pending') RETURNING id::text", [question])).rows[0].id
+    : null;
+  try {
+    const r = await answer(question, false, owner);
+    if (id) await db.query("UPDATE chat_messages SET status='answered',answer=$2,sources=$3 WHERE id=$1",
+      [id, r.answer, JSON.stringify(r.sources)]);
+    return { ...r, id, blocks: archiveMarkdown(r.answer) };
+  } catch (err) {
+    const issue = err instanceof AxError ? err
+      : err instanceof ModelRequestError ? new AxError(err.upstreamStatus === 429 ? 429 : 502, err.message)
+      : new AxError(503, '답변을 완료하지 못했습니다. 잠시 후 다시 질문하세요.');
+    if (id) await db.query("UPDATE chat_messages SET status='failed',answer=$2 WHERE id=$1", [id, issue.message]);
+    throw issue;
+  }
 }
 export async function makeReport(id = 'R-' + randomUUID(), title = '포트폴리오 평가서') {
   if ((await db.query('SELECT 1 FROM reports WHERE id=$1', [id])).rowCount) return id;

@@ -73,6 +73,7 @@ test(
         'market-schema.sql',
         'daily-report-schema.sql',
         'daily-report-schema.sql',
+        'sbh-news-schema.sql',
       ])
         await c.query(await readFile(new URL('../src/' + name, import.meta.url), 'utf8'));
       await c.query(`INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of,source_day,daily_change_pct)
@@ -86,7 +87,13 @@ test(
       ('fed','WORLD','검증용 발표','자료','2026-12-02T10:00Z','2026-12-02T10:02Z',true),
       ('private','WORLD','로컬 전용 제목','자료','2026-12-02T10:00Z','2026-12-02T10:02Z',false),
       ('late','WORLD','뒤늦게 받은 발표','자료','2026-12-02T11:00Z','2026-12-03T00:01Z',true)`);
+      await c.query(`INSERT INTO research(id,market,title,summary,source_url,as_of,received_at,model_allowed) VALUES
+        ('SBH-report','WORLD','미국 증시 개장','경제 보도','https://www.sbhnews.com/news/test','2026-12-02T11:00Z','2026-12-02T11:01Z',true),
+        ('SBH-late','WORLD','미국 증시 정정','나중에 받은 판','https://www.sbhnews.com/news/test','2026-12-02T11:00Z','2026-12-03T00:01Z',true)`);
       const morning = await collectDailyReport(c, 'market_brief', date, am, 'paper');
+      assert.ok(morning.facts.some(f => f.ref === 'SBH-report'));
+      assert.ok(!morning.facts.some(f => f.ref === 'SBH-late'));
+      assert.match(morning.lines.join('\n'), /CC BY 4\.0/);
       const m = await finishDailyReport(morning, 'paper', null);
       assert.match(m.body, /코스피 · 1,010pt · 2026-12-01 마감 후 관측 대비 \+1.00%/);
       assert.match(m.body, /코스닥 .*장중 관측/);

@@ -11,6 +11,9 @@ import { startReportWorker } from './report-worker.ts';
 import { getStrategy, saveStrategy, StrategyError } from './strategy-settings.ts';
 import { previewStrategy, testStrategyDecision } from './strategy.ts';
 import { ModelRequestError } from './model.ts';
+import { readArchive } from './archive.ts';
+import { marketDetail, marketSources, orderBook, searchInstruments } from './market-detail.ts';
+import { newsForInstrument } from './company-news.ts';
 
 const peers = new Map<WebSocket, string>();
 let notification: NodeJS.Timeout | undefined;
@@ -67,6 +70,8 @@ export class InputError extends Error {
 }
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
+const webAssets = new Set(['/', '/app.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
   const method = req.method;
@@ -75,7 +80,7 @@ const server = http.createServer(async (req, res) => {
       await db.query('SELECT 1');
       return reply(res, 200, { ok: true, mode });
     }
-    if (method === 'GET' && (path === '/' || path === '/app.js' || path === '/strategy.js' || path === '/style.css')) {
+    if (method === 'GET' && path && webAssets.has(path)) {
       const name = path === '/' ? 'index.html' : path.slice(1);
       const data = await readFile(new URL('../web/' + name, import.meta.url));
       res.writeHead(200, {
@@ -126,6 +131,32 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/api/snapshot' && method === 'GET')
       return reply(res, 200, { ...(await snapshot()), canManageStrategy: authorized(token, 'owner') });
+    if (path?.startsWith('/api/archive/')) {
+      if (method !== 'GET') return reply(res, 405, {error:'보관함 조회 전용입니다.'});
+      const entry = await readArchive(path, new URL(req.url!, 'http://localhost').searchParams, authorized(token, 'owner'));
+      return reply(res, entry.status, entry.body);
+    }
+    if (method === 'GET' && path && /^\/api\/news\/SBH-[a-f0-9]{12,64}$/.test(path)) {
+      const article = await db.query('SELECT id,title,summary,source_url AS url,as_of AS "asOf" FROM research WHERE id=$1', [path.slice('/api/news/'.length)]);
+      return reply(res, article.rowCount ? 200 : 404, article.rows[0] ?? {error:'보관된 기사를 찾을 수 없습니다.'});
+    }
+    const marketRoute = /^\/api\/market\/(KR|US)(?:\/([A-Za-z0-9.\-]{1,24})(?:\/(book|sources))?)?$/.exec(path ?? '');
+    if (marketRoute) {
+      if (method !== 'GET') return reply(res, 405, {error:'종목 조회 전용입니다.'});
+      const market = marketRoute[1] as 'KR' | 'US';
+      const symbol = marketRoute[2]?.toUpperCase();
+      if (!symbol) {
+        const query = new URL(req.url!, 'http://localhost').searchParams.get('q') ?? '';
+        if (query.length > 100) return reply(res, 400, {error:'검색어는 100자 이내로 입력하세요.'});
+        return reply(res, 200, await searchInstruments(market, query));
+      }
+      if (marketRoute[3] === 'sources') {
+        const [sources, news] = await Promise.all([marketSources(market, symbol), newsForInstrument(db, market, symbol)]);
+        return reply(res, sources ? 200 : 404, sources ? {...sources, news} : {error:'종목을 찾을 수 없습니다.'});
+      }
+      const detail = await (marketRoute[3] === 'book' ? orderBook : marketDetail)(market, symbol);
+      return reply(res, detail ? 200 : 404, detail ?? {error:'해당 시장에서 종목을 찾을 수 없습니다.'});
+    }
     const strategyRoute = /^\/api\/strategy\/(KR|US)(?:\/(preview|test))?$/.exec(path ?? '');
     if (strategyRoute) {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 설정은 오너 로그인이 필요합니다.'});
@@ -156,7 +187,7 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, saved);
     }
     if (method === 'POST' && path?.startsWith('/api/')) {
-      const output = await runAction(path, await body(req), changed);
+      const output = await runAction(path, await body(req), changed, authorized(token, 'owner'));
       return reply(res, output.status, output.body);
     }
     return reply(res, 404, { error: '경로를 찾을 수 없습니다.' });

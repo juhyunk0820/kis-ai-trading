@@ -31,6 +31,7 @@ services:
       APP_MODE: ${APP_MODE:-fixture}
       DEPLOY_ENV: ${DEPLOY_ENV:-development}
       DATA_DIR: /var/lib/trading
+      SEC_USER_AGENT: ${SEC_USER_AGENT:-}
       DB_HOST: db
       DB_PORT: "5432"
       DB_NAME: trading

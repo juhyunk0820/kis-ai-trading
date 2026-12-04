@@ -158,8 +158,7 @@ let session = "",
   dirty = false,
   chat = [],
   dialogContext = null,
-  busy = false,
-  marketFilter = "전체";
+  busy = false;
 function feedback(message, error = false) {
   clearTimeout(toastTimer);
   const f = byId("feedback");
@@ -170,7 +169,7 @@ function feedback(message, error = false) {
 }
 async function request(path, body, credential = session) {
   const ac = new AbortController(),
-    timeout = setTimeout(() => ac.abort(), path === "/api/ax" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 20000);
+    timeout = setTimeout(() => ac.abort(), path === "/api/ax" || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
   try {
     const headers = { Accept: "application/json" };
     if (credential) headers.Authorization = "Bearer " + credential;
@@ -198,6 +197,9 @@ function signOut() {
   session = "";
   snapshot = null;
   strategyEditor.reset();
+  marketView.reset();
+  archiveView.reset();
+  byId("archive").hidden = true;
   chat = [];
   page = "home";
   dirty = false;
@@ -341,7 +343,11 @@ function drawMenu() {
 }
 function navigate(to) {
   if (!Object.hasOwn(titles, to) || (to === "strategy" && snapshot?.canManageStrategy !== true)) return;
+  if (page === "markets" && to !== page) marketView.leave();
   page = to;
+  byId("marketIndices").hidden = page !== "markets";
+  byId("archive").hidden = page !== "ax";
+  if (page === "ax" && snapshot) archiveView.open(snapshot);
   byId("heading").textContent = titles[page];
   drawMenu();
   byId("strategy").hidden = page !== "strategy";
@@ -388,13 +394,13 @@ function chart(points, key, format) {
     "</span></div>"
   );
 }
-function home(s) {
+function indexTape(s) {
   const idx = s.quotes.filter(
     (q) =>
       q.currency === "POINT" ||
       ["KOSPI", "KOSDAQ", "COMP", "DJI", "SPX"].includes(q.symbol),
   );
-  const tape =
+  return (
     '<div class="tickers">' +
     (idx.length
       ? idx
@@ -410,10 +416,13 @@ function home(s) {
           )
           .join("")
       : note("주요 지수 수신 대기")) +
-    "</div>";
+    "</div>"
+  );
+}
+function home(s) {
   const latest = s.orders[0];
   return (
-    tape +
+    indexTape(s) + automationPanel(s.automation) +
     '<div class="grid">' +
     panel(
       "원화 환산 평가액",
@@ -528,76 +537,6 @@ function portfolio(s) {
     note(s.valuationNote || "")
   );
 }
-function markets(s) {
-  const items = s.candidates.filter(
-    (c) => marketFilter === "전체" || marketFilter === c.market,
-  );
-  return (
-    panel(
-      "시장 시세",
-      s.quotes.length
-        ? dataRows(
-            ["종목·지수", "시장", "가격", "수신 방식", "기준 시각"],
-            s.quotes.map((q) => [
-              esc(q.name),
-              esc(marketName(q.market)),
-              esc(fmt(q.price) + " " + marketName(q.currency)),
-              esc(q.quality),
-              esc(clock(q.sourceTime || q.asOf)),
-            ]),
-          )
-        : note("시세 수신 대기"),
-    ) +
-    panel(
-      "장전 판단",
-      '<div class="controls">' +
-        ["전체", "KR", "US"]
-          .map(
-            (v) =>
-              '<button data-filter="' +
-              v +
-              '" aria-pressed="' +
-              (v === marketFilter) +
-              '">' +
-              esc(marketName(v)) +
-              "</button>",
-          )
-          .join("") +
-        "</div>" +
-        (items.length
-          ? items
-              .map(
-                (c) =>
-                  '<div class="row"><div><strong>' +
-                  esc(c.name) +
-                  "</strong><small>" +
-                  esc(c.reason) +
-                  "</small></div>" +
-                  detailButton("candidate", c.id, "판단 근거") +
-                  "</div>",
-              )
-              .join("")
-          : note("선택한 시장의 후보가 없습니다.")),
-    ) +
-    panel(
-      "시장 자료",
-      s.news?.length
-        ? s.news
-            .map(
-              (n) =>
-                '<div class="row"><div><strong>' +
-                esc(n.title) +
-                "</strong><small>" +
-                esc(clock(n.asOf)) +
-                "</small></div>" +
-                detailButton("news", n.id, "자료 열기") +
-                "</div>",
-            )
-            .join("")
-        : note("수집된 시장 자료가 없습니다."),
-    )
-  );
-}
 function journal(s) {
   return (
     panel(
@@ -623,10 +562,6 @@ function journal(s) {
     )
   );
 }
-function reportStamp(r) {
-  const label = r.analysisStatus === "pending" ? " · AI 해설 대기" : "";
-  return clock(r.scheduledFor || r.asOf) + label;
-}
 function reports(s) {
   const schedule = (s.dailySchedule || []).map((slot) =>
     row(slot.title, "한국 거래일 · KST", slot.time),
@@ -634,23 +569,7 @@ function reports(s) {
   const delays = (s.reportDelays || []).map((d) =>
     row((s.dailySchedule || []).find((slot) => slot.kind === d.kind)?.title || "보고서", d.day, d.message),
   ).join("");
-  return (schedule ? panel("정기 발행 일정", schedule + delays) : "") + panel(
-    "평가서 보관함",
-    s.reports.length
-      ? s.reports
-          .map(
-            (r) =>
-              '<div class="row"><div><strong>' +
-              esc(r.title) +
-              "</strong><small>" +
-              esc(reportStamp(r)) +
-              "</small></div>" +
-              detailButton("report", r.id, "평가서 열기") +
-              "</div>",
-          )
-          .join("")
-      : note("저장된 평가서가 없습니다."),
-  );
+  return schedule ? panel("정기 발행 일정", schedule + delays) : "";
 }
 function account(s) {
   const status = (id, label) => {
@@ -703,12 +622,18 @@ function drawData() {
   byId("status").textContent = modes[s.mode];
   byId("stamp").textContent = "평가 기준 " + clock(s.asOf);
   if (page === "strategy") return;
-  const views = { home, portfolio, markets, journal, ax: reports, account };
+  if (page === "markets") {
+    byId("marketIndices").innerHTML = indexTape(s);
+    marketView.draw(byId("data"), s);
+    return;
+  }
+  const views = { home, portfolio, journal, ax: reports, account };
   byId("data").innerHTML =
     (s.ready
       ? ""
       : '<p class="status-note">계좌 연결 대기 · 홈 서버의 자격 등록을 확인하세요.</p>') +
     views[page](s);
+  if (page === "ax") archiveView.sync(s);
 }
 function drawChat() {
   const box = byId("chatLog");
@@ -718,9 +643,8 @@ function drawChat() {
         (a) =>
           '<div class="entry"><h3>' +
           esc(a.question) +
-          "</h3><p>" +
-          esc(a.answer) +
-          "</p>" +
+          "</h3>" +
+          archiveView.markdown(a.blocks, a.answer) +
           refList(a.sources) +
           "</div>",
       )
@@ -808,6 +732,7 @@ function dialog(title, markup, ctx) {
 function details(kind, id) {
   const s = snapshot;
   if (!s) return;
+  if (kind === "report") return archiveView.detail("reports", id);
   const all = {
     holding: s.holdings,
     order: s.orders,
@@ -817,6 +742,18 @@ function details(kind, id) {
     event: s.journal || [],
   };
   if (kind === "source") {
+    if (/^SBH-[a-f0-9]{12,64}$/.test(id)) {
+      const ctx = {kind, id};
+      dialog("SBHNews 기사", note("기사 원문을 조회하고 있습니다."), ctx);
+      void request("/api/news/" + encodeURIComponent(id)).then(a => {
+        if (dialogContext !== ctx) return;
+        dialog(a.title, note("SBHNews · " + clock(a.asOf)) + "<p>" + esc(a.summary) + "</p>" +
+          '<a target="_blank" rel="noopener noreferrer" href="' + esc(a.url) + '">기사 원문</a> · ' +
+          '<a target="_blank" rel="noopener noreferrer" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>' +
+          note("수집 당시 RSS 제목 및 요약 발췌"), ctx);
+      }).catch(e => { if (dialogContext === ctx) byId("dialogError").textContent = e.message; });
+      return;
+    }
     if (id === "portfolio") {
       dialog(
         "포트폴리오 평가",
@@ -839,6 +776,7 @@ function details(kind, id) {
           type === "holding" ? obj.market + "/" + obj.symbol : obj.id,
         );
     }
+    if (String(id).startsWith("R-")) return archiveView.detail("reports", id);
     dialog(
       "근거 식별자",
       row("자료 ID", "현재 조회 범위 밖에 있는 원본 기록", id),
@@ -957,16 +895,6 @@ function details(kind, id) {
       html += form("approve", password(), "표시된 실전 주문 승인");
     dialog(rec.name + " 장전 판단", html, { kind, id, candidate: { ...rec } });
   }
-  if (kind === "report")
-    dialog(
-      rec.title,
-      note(reportStamp(rec)) +
-        '<p class="reportbody">' +
-        esc(rec.body) +
-        "</p>" +
-        refList(rec.sources),
-      { kind, id },
-    );
   if (kind === "news") {
     let url;
     try {
@@ -1089,6 +1017,7 @@ async function submitAction(event) {
     await request("/api/" + path, body);
     if (id !== epoch) return;
     if (byId("detail").open) byId("detail").close();
+    if (type === "report") archiveView.refresh("reports");
     feedback("요청을 처리했습니다.");
     await refresh();
   } catch (e) {
@@ -1098,6 +1027,7 @@ async function submitAction(event) {
   } finally {
     if (id === epoch) {
       busy = false;
+      if (type === "ax") archiveView.refresh("questions");
       button.disabled = false;
       const pw = f.querySelector("input[type=password]");
       if (pw) pw.value = "";
@@ -1110,10 +1040,6 @@ document.addEventListener("click", (event) => {
   if (!el) return;
   if (el.dataset.page) navigate(el.dataset.page);
   else if (el.dataset.detail) details(el.dataset.detail, el.dataset.key);
-  else if (el.dataset.filter) {
-    marketFilter = el.dataset.filter;
-    drawData();
-  }
 });
 byId("auth").onsubmit = (e) => {
   e.preventDefault();

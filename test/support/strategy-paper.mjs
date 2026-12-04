@@ -22,10 +22,16 @@ try {
   );
   await db.query(`INSERT INTO daily_prices(market,symbol,day,close,volume)
     VALUES ('US','TEST','2026-12-01',90,330),('US','TEST','2026-12-02',100,1000)`);
+  await db.query(`INSERT INTO research(id,market,title,summary,source_url,as_of,received_at,model_allowed)
+    VALUES ('SBH-older','WORLD','합성 테스트 회사 공시','최초 보도','https://www.sbhnews.com/news/test',
+            '2026-12-03T10:00Z','2026-12-03T10:01Z',true),
+           ('SBH-later','WORLD','합성 테스트 회사 공시 정정','다음날 수신','https://www.sbhnews.com/news/test',
+            '2026-12-03T10:00Z','2026-12-04T10:01Z',true)`);
   const initial = await getStrategy('US');
   const draft = { ...initial.settings, prompt: '조건을 설명해 주세요.', considerations: '현금 범위만 고려' };
   const preview = await previewStrategy('US', draft);
   assert.equal(preview.eligibleForModel, true);
+  assert.deepEqual(preview.input.articles.map(a => [a.id,a.source,a.symbols]), [['SBH-older','SBHNews',['TEST']]]);
   const key = { model: 'local-model', apiKey: 'local-synthetic' };
   const expectedPick = { ref: 'S1', side: 'buy', quantity: 1, limitPct: 0, reason: '합성 판정' };
   function reply(picks) {

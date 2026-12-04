@@ -19,6 +19,8 @@ export type Order = {
   price: number | null;
 };
 export type Quote = {
+  market: Market;
+  sourceTime?: string | null;
   symbol: string;
   name: string;
   price: number | null;
@@ -43,6 +45,7 @@ export type Report = {
   scheduledFor?: string | null; analysisStatus?: "ready" | "pending";
 };
 export type Snapshot = {
+  automation?: import("./AutomationStatus").AutomationView;
   mode: "fixture" | "paper" | "live";
   asOf: string;
   navKrw: number | null;
@@ -77,6 +80,7 @@ export type Snapshot = {
 };
 export type Session = { base: string; token: string };
 export type Answer = {
+  blocks?: import("./archive-types").ArchiveBlock[];
   answer: string;
   sources: { id: string; label: string }[];
 };
@@ -118,7 +122,7 @@ export async function request<T>(
   const abort = new AbortController();
   const timeout = setTimeout(
     () => abort.abort(),
-    path === "/api/ax" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 15000,
+    path === "/api/ax" || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : path.endsWith("/sources") ? 25000 : 15000,
   );
   try {
     const headers: Record<string, string> = { Accept: "application/json" };

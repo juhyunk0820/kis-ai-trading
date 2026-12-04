@@ -128,7 +128,13 @@ export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',ma
   const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate"
     FROM candidates c LEFT JOIN orders o ON o.candidate_id=c.id LEFT JOIN live_approvals a ON a.candidate_id=c.id
     WHERE c.market=$1 AND c.trading_date=$2 AND (o.id IS NULL OR o.status='not_sent') AND ($3='paper' OR a.expires_at>now()) ORDER BY c.created_at,c.id`,[market,day,account]);
-  for(const row of r.rows){const status=await sendIntent(gw,account,row as Intent);if(status==='uncertain'||status==='closed')break;}
+  const holds: Record<string,number> = {};
+  for (const row of r.rows) {
+    const status = await sendIntent(gw,account,row as Intent);
+    if (['invalid','power','quote','blocked','closed'].includes(status)) holds[status] = (holds[status] ?? 0) + 1;
+    if (status === 'uncertain' || status === 'closed') break;
+  }
+  return holds;
 }
 export async function linkReceipt(gw:ExecutionGateway,id:string,brokerId:string){
   const {rows:[o]}=await db.query("SELECT *,trading_date::text AS day FROM orders WHERE id=$1 AND status IN ('sending','uncertain')",[id]);

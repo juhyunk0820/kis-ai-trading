@@ -20,6 +20,9 @@ import type {
 import { defaultServerAddress, HttpError, request, serverAddress, signIn, watch } from "./connection";
 
 import { Button, Box } from "./controls";
+import { MarketView, IndexTape } from "./MarketView";
+import { AutomationStatus } from "./AutomationStatus";
+import { ArchiveView, ArchiveMarkdown } from "./ArchiveView";
 import { StrategySettings } from "./StrategySettings";
 
 const ink = "#142d3a",
@@ -46,16 +49,6 @@ const modes = {
   fixture: "검증용 합성 계좌",
   paper: "KIS 모의계좌",
   live: "KIS 실전계좌",
-};
-const quality: Record<string, string> = {
-  realtime: "실시간 구독",
-  stream: "실시간 구독",
-  snapshot: "최근 조회",
-  poll: "최근 조회",
-  delayed: "지연 시세",
-  close: "종가",
-  fixture: "합성값",
-  synthetic: "합성값",
 };
 const orderStates: Record<string, string> = {
   intent: "의도 기록",
@@ -309,13 +302,12 @@ function Dashboard({
     [data, setData] = useState<Snapshot | null>(null),
     [link, setLink] = useState<LinkState>("연결 중"),
     [error, setError] = useState("");
-  const [marketFilter, setMarketFilter] = useState("전체"),
-    [selected, setSelected] = useState(""),
+  const [selected, setSelected] = useState(""),
     [question, setQuestion] = useState(""),
     [answer, setAnswer] = useState<Answer | null>(null),
     [busy, setBusy] = useState(false),
     [confirm, setConfirm] = useState(""),
-    [reportId, setReportId] = useState("");
+    [archiveRevision, setArchiveRevision] = useState(0);
   const [axError, setAxError] = useState("");
   const [openedStrategy, setOpenedStrategy] = useState(false);
   const [ownerAction, setOwnerAction] = useState<
@@ -393,6 +385,7 @@ function Dashboard({
     setNotice("");
     try {
       await request(session.base, path, session.token, payload);
+      if (path === "/api/report") setArchiveRevision((v) => v + 1);
       setNotice(message);
       watcher.current?.refresh();
     } catch (e) {
@@ -474,11 +467,11 @@ function Dashboard({
       if (e instanceof HttpError && e.status === 401) logout(e.message);
       else setAxError(e instanceof Error ? e.message : "답변 조회 실패");
     } finally {
+      setArchiveRevision((v) => v + 1);
       setBusy(false);
     }
   }
-  const selectedOrder = data?.orders.find((x) => x.id === selected),
-    selectedReport = data?.reports.find((x) => x.id === reportId);
+  const selectedOrder = data?.orders.find((x) => x.id === selected);
   const selectedHolding = data?.holdings.find((x) => x.symbol === selected);
   const latestOrder = data?.orders[0];
   const tableOrders = (limit = 1000) => (
@@ -531,6 +524,8 @@ function Dashboard({
     performance.filter((point) => point.valueKrw != null).length >= 2;
   const home = data && (
     <>
+      <IndexTape quotes={data.quotes} />
+      <AutomationStatus status={data.automation} />
       <View style={[s.duo, compact && s.stacked]}>
         <View style={[s.feature, s.flex]}>
           <Text style={s.peek}>원화 환산 평가액</Text>
@@ -638,6 +633,7 @@ function Dashboard({
           contentContainerStyle={s.main}
           keyboardShouldPersistTaps="handled"
         >
+          {page === "시장·후보" && data && <IndexTape quotes={data.quotes} />}
           <Text accessibilityRole="header" style={s.heading}>
             {page === "운용 홈" ? "운용 데스크" : page}
           </Text>
@@ -762,79 +758,7 @@ function Dashboard({
                 </>
               )}
               {page === "시장·후보" && (
-                <>
-                  <Box title="시장 시세">
-                    {data.quotes.length ? (
-                      data.quotes.map((q) => (
-                        <Row
-                          key={q.symbol}
-                          left={q.name || q.symbol}
-                          sub={
-                            (quality[q.quality] || q.quality) +
-                            " · " +
-                            time(q.asOf)
-                          }
-                          right={number(q.price) + " " + q.currency}
-                        />
-                      ))
-                    ) : (
-                      <Text style={s.note}>
-                        시장별 시세 수신을 기다리고 있습니다.
-                      </Text>
-                    )}
-                  </Box>
-                  <Box title="장전 후보">
-                    <View style={s.chips}>
-                      {["전체", "KR", "US"].map((x) => (
-                        <Button
-                          secondary={x !== marketFilter}
-                          key={x}
-                          onPress={() => setMarketFilter(x)}
-                        >
-                          {market(x)}
-                        </Button>
-                      ))}
-                    </View>
-                    {data.candidates.filter(
-                      (c) =>
-                        marketFilter === "전체" || c.market === marketFilter,
-                    ).length ? (
-                      data.candidates
-                        .filter(
-                          (c) =>
-                            marketFilter === "전체" ||
-                            c.market === marketFilter,
-                        )
-                        .map((c) => (
-                          <View key={c.id || c.market + c.symbol}>
-                            <Row
-                              left={c.name || c.symbol}
-                              sub={c.reason + (c.strategyVersion != null ? " · 적용 전략 v" + c.strategyVersion : "")}
-                              right={market(c.market)}
-                            />
-                            {data.mode === "live" &&
-                              data.liveEnabled &&
-                              c.id &&
-                              ["buy", "sell"].includes(c.side) &&
-                              c.price != null &&
-                              c.price > 0 &&
-                              Number.isInteger(c.quantity) &&
-                              c.quantity > 0 && (
-                                <Button
-                                  secondary
-                                  disabled={busy}
-                                  onPress={() => openApproval(c)}
-                                >
-                                  실전 주문 조건 검토
-                                </Button>
-                              )}
-                          </View>
-                        ))
-                    ) : (
-                      <Text style={s.note}>선택한 시장의 후보가 없습니다.</Text>
-                    )}
-                  </Box>
-                </>
+                <MarketView data={data} session={session} busy={busy} onApprove={openApproval} onExpired={logout} />
               )}
               {page === "거래 일지" && (
                 <>
@@ -906,9 +830,7 @@ function Dashboard({
                     {axError ? <Text style={s.error}>{axError}</Text> : null}
                     {answer && (
                       <View style={s.answer}>
-                        <Text selectable style={s.answerText}>
-                          {answer.answer}
-                        </Text>
+                        <ArchiveMarkdown blocks={answer.blocks} fallback={answer.answer} />
                         {answer.sources.map((item, i) => (
                           <Text selectable key={item.id + i} style={s.note}>
                             근거 · {item.label} · {item.id}
@@ -943,25 +865,9 @@ function Dashboard({
                     >
                       지금 평가서 생성
                     </Button>
-                    {data.reports.length ? (
-                      data.reports.map((r) => (
-                        <Pressable
-                          key={r.id}
-                          accessibilityRole="button"
-                          onPress={() => setReportId(r.id)}
-                        >
-                          <Row left={r.title} sub={time(r.scheduledFor ?? r.asOf) + (r.analysisStatus === "pending" ? " · AI 해설 대기" : "")} right="열기" />
-                        </Pressable>
-                      ))
-                    ) : (
-                      <Text style={s.note}>아직 저장된 평가서가 없습니다.</Text>
-                    )}
-                    {selectedReport && (
-                      <Text style={s.answerText} selectable>
-                        {selectedReport.body}
-                      </Text>
-                    )}
                   </Box>
+                  <ArchiveView session={session} owner={data.canManageStrategy === true}
+                    refreshKey={`${archiveRevision}:${data.reports[0]?.id ?? ""}:${data.reports[0]?.analysisStatus ?? ""}`} />
                 </>
               )}
               {page === "운영·계좌" && (

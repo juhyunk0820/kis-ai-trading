@@ -4,6 +4,7 @@ import { credentials, mode } from './config.ts';
 import { seedFixture } from './fixture.ts';
 import { ModelRequestError } from './model.ts';
 import { collectHeadlines } from './headlines.ts';
+import { createSbhPoller } from './sbh-news.ts';
 import { MarketFeed } from './feed.ts';
 import { KisClient } from './kis/client.ts';
 import { setState } from './market-data.ts';
@@ -17,10 +18,23 @@ export function currentBroker() {
 }
 export async function startWorker(changed: () => void) {
   if (mode === 'fixture') await seedFixture();
+  const sbh = createSbhPoller();
   let leader: pg.PoolClient | null = null;
   let feed: MarketFeed | null = null;
   let closed = false, loaded = '';
   const planRetry = new Map<string, number>();
+  const observations = new Map<string, string>();
+  async function observe(key: string, value: Record<string, unknown>) {
+    const fingerprint = JSON.stringify(value);
+    if (observations.get(key) === fingerprint) return;
+    try {
+      await setState(key, value);
+      observations.set(key, fingerprint);
+    } catch {
+      // An unavailable status display must not interrupt an order or change its retry policy.
+      console.error('자동매매 상태 기록 대기');
+    }
+  }
   let timer: NodeJS.Timeout | undefined, working: Promise<void> | undefined;
   function lost() {
     leader = null;
@@ -28,6 +42,7 @@ export async function startWorker(changed: () => void) {
     current = null;
     feed = null;
     loaded = '';
+    observations.clear();
   }
   async function tick() {
     if (!leader) {
@@ -46,6 +61,7 @@ export async function startWorker(changed: () => void) {
     const owner = leader;
     const now = new Date();
     if (mode === 'fixture') return;
+    sbh.tick();
     const secrets = await credentials();
     if (!secrets.kis) {
       await setState('worker', { ok: true, message: 'KIS 자격 등록 대기' });
@@ -64,20 +80,33 @@ export async function startWorker(changed: () => void) {
     for (const market of ['KR', 'US'] as const) {
       if (closed || leader !== owner) return;
       const session = marketClock(market, now);
+      let stage: 'decision' | 'reconcile' | 'execution' = 'reconcile';
       try {
         if (session.phase === 'open' && controls.running) {
           await reconcile(gateway, market, session.date);
-          if (!closed && leader === owner) await tradeSession(gateway, mode, market, session.date);
+          if (!closed && leader === owner) {
+            stage = 'execution';
+            const holds = await tradeSession(gateway, mode, market, session.date);
+            await observe('execution-' + market, { day: session.date, ok: true, holds });
+          }
         } else if (
           session.phase === 'pre' &&
           session.open &&
           Date.parse(session.open) - now.getTime() <= 30 * 60_000 &&
           controls.running &&
-          secrets.openai &&
           (planRetry.get(market) ?? 0) <= Date.now()
         ) {
-          const plan = await planSession(secrets.openai, market, session.date);
-          if (plan) await setState('trading-'+market, {ok:true, message:'장전 판단 완료 · 선정 '+plan.picks+'건', day:session.date});
+          stage = 'decision';
+          if (secrets.openai) {
+            const plan = await planSession(secrets.openai, market, session.date);
+            if (plan && 'waiting' in plan) {
+              await observe('decision-' + market, {day: session.date, ok:false, message:plan.waiting});
+            } else if (plan) {
+              await setState('trading-'+market, {ok:true, message:'장전 판단 완료 · 선정 '+plan.picks+'건', day:session.date});
+            }
+          } else {
+            await observe('decision-' + market, {day:session.date, ok:false, message:'OpenAI 모델과 키 등록 대기'});
+          }
         }
         if (!controls.running || session.phase !== 'open') {
           await data.task('reconcile-' + market, 120_000, async () => {
@@ -95,7 +124,12 @@ export async function startWorker(changed: () => void) {
         }
       } catch (error) {
         if (error instanceof ModelRequestError) planRetry.set(market, Date.now()+error.retrySeconds*1000);
-        await setState('trading-' + market, { ok: false, day:session.date, message: error instanceof ModelRequestError ? error.message : '시세·판단·주문 대사 자료 확인 대기' });
+        const message = error instanceof ModelRequestError ? error.message : {
+          decision: '장전 판단 결과 확인 대기', reconcile: 'KIS 주문·체결 대사 자료 확인 대기', execution: '주문 전 검사·전송 결과 확인 대기',
+        }[stage];
+        const state = { ok:false, day:session.date, stage, message };
+        await observe((stage === 'decision' ? 'decision-' : 'execution-') + market, state);
+        await setState('trading-' + market, state);
       }
     }
     if (closed || leader !== owner) return;
@@ -119,6 +153,7 @@ export async function startWorker(changed: () => void) {
     closed = true;
     if (timer) clearTimeout(timer);
     await working;
+    await sbh.settle();
     await feed?.stop();
     current = null;
     if (leader) {

@@ -107,7 +107,7 @@ export async function marketInputs(c: Client, cutoff: Date, days: ReportDays) {
   const headlines = (
     await c.query<Headline>(
       `SELECT id,title,source_url AS url,as_of AS at,model_allowed AS allowed
-    FROM research WHERE as_of BETWEEN ($1::timestamptz - interval '7 days') AND $1 AND received_at<=$1
+    FROM research WHERE id NOT LIKE 'SBH-%' AND as_of BETWEEN ($1::timestamptz - interval '7 days') AND $1 AND received_at<=$1
     ORDER BY as_of DESC,id LIMIT 12`,
       [cutoff],
     )

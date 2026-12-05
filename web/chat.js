@@ -2,7 +2,7 @@
 const chatView = (() => {
   let installed = false, owner = false, tab = "chat", generation = 0, listVersion = 0, readVersion = 0;
   let threads = [], nextList = null, current = "", turns = [], older = null;
-  let sending = false, loading = false, actionBusy = "", initialized = false, nextPoll = 0;
+  let sending = false, loading = false, actionBusy = "", initialized = false, pollTimer;
   const drafts = new Map(), tickets = new Map(), selections = new Map();
   const freshKey = () => typeof crypto.randomUUID === "function" ? crypto.randomUUID() :
     Array.from(crypto.getRandomValues(new Uint8Array(16)), x=>x.toString(16).padStart(2,"0")).join("");
@@ -156,7 +156,11 @@ const chatView = (() => {
     if(tab==="reports")archiveView.sync(snapshot);
   }
   function install(s) {
-    owner=s.canManageStrategy===true;installed=true;nextPoll=Date.now()+10000;
+    owner=s.canManageStrategy===true;installed=true;
+    pollTimer=setInterval(()=>{
+      if(active() && owner && !document.hidden && !loading && !sending && !actionBusy &&
+          turns.some(t=>t.status==="pending" || watches(t.action)))void read(false,true);
+    },3500);
     const root=byId("chatPage");
     root.innerHTML='<div class="controls thread-nav"><button type="button" id="axChatTab">대화</button><button type="button" id="axReportsTab">보고서</button></div>'+
       '<div id="turnWorkspace" class="thread-layout"><section class="thread-sidebar"><button type="button" id="threadNew">새 대화</button>'+
@@ -195,12 +199,10 @@ const chatView = (() => {
   function sync(s) {
     if(!installed)install(s);
     show();
-    if(active() && owner && !document.hidden && Date.now()>=nextPoll && !loading && !sending && !actionBusy){
-      nextPoll=Date.now()+10000;
-      if(turns.some(t=>t.status==="pending" || watches(t.action)))void read(false,true);
-    }
+
   }
   function reset() {
+    clearInterval(pollTimer);pollTimer=undefined;
     installed=false;owner=false;generation++;listVersion++;tab="chat";threads=[];turns=[];current="";
     nextList=null;older=null;initialized=false;sending=false;actionBusy="";loading=false;drafts.clear();tickets.clear();selections.clear();
     byId("chatPage").hidden=true;byId("chatPage").replaceChildren();

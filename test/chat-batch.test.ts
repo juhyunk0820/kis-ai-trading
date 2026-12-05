@@ -109,6 +109,19 @@ test('AX paper replay preserves order conditions, de-duplicates approval and arc
       const standalone=await readArchive('/api/archive/reports/R-AX-'+reportOnly.id+'-4',new URLSearchParams(),true);
       assert.match((standalone.body as {body:string}).body,/미전송/);
       assert.equal(calls.length,3);
+
+      const uncertain=await ask('AAPL 346.00 USD에 5주 매수하고, NVDA 5주 매수하고, 해외 시장 관련 평가서를 제출해봐.');
+      await changeChatAction(uncertain.id!,true,undefined,[1,2,3]);
+      gateway.order=async order=>{calls.push(order.symbol);throw new TypeError('mock response lost');};
+      assert.equal(await processNextChatBatch(work),true);
+      const outcome=(await getChatActions([uncertain.id!])).get(uncertain.id!)!.items!;
+      assert.equal(outcome[0].orderStatus,'uncertain');
+      assert.equal(outcome[1].state,'skipped');
+      assert.match(outcome[1].result!,/접수 확인/);
+      assert.ok(outcome[2].reportId);
+      await changeChatAction(uncertain.id!,true,undefined,[1,2,3]);
+      assert.equal(await processNextChatBatch(work),false);
+      assert.deepEqual(calls,['NVDA','AAPL','AMD','AAPL']);
     } finally {await db.end();}
   } finally {
     await c.query('DROP SCHEMA IF EXISTS '+namespace+' CASCADE');c.release();await pool.end();

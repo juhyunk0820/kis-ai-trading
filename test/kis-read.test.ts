@@ -4,6 +4,7 @@ import {zipSync,strToU8} from 'fflate';
 import {KisClient} from '../src/kis/client.ts';
 import {parseTrades} from '../src/kis/stream.ts';
 import {loadUniverse} from '../src/kis/universe.ts';
+import {assetAllocation} from '../src/asset-allocation.ts';
 
 const fixture = {appKey:'fixture',appSecret:'fixture',account:'00000000',product:'01'};
 function replay(handler:(url: URL, init: RequestInit) => Response) {
@@ -56,6 +57,27 @@ test('모의 잔고 다음 페이지 및 미국 거래소 세 곳, 미제공 외
   assert.deepEqual(exchanges,['NASD','NYSE','AMEX']); assert.deepEqual(b.cash,{KRW:2200,USD:null});
   assert.deepEqual(b.holdings.map(x => x.symbol),['005930','IBM']);
   assert.equal(b.totalNavKrw,null); assert.equal(b.overseasSecuritiesKrw,35000);
+});
+test('원화로 결제하는 모의 해외주식의 보유수량과 원화 환산 비중',async()=>{
+  const client=new KisClient('paper',fixture,{intervalMs:0,fetch:replay((url,init)=>{
+    switch(new Headers(init.headers).get('tr_id')){
+      case 'VTTC8434R':return ok({output1:[],output2:[{dnca_tot_amt:'10000000'}]});
+      case 'VTTS3012R':return ok({output1:url.searchParams.get('OVRS_EXCG_CD')==='NASD'?
+        [{ovrs_pdno:'AAPL',ovrs_cblc_qty:'5',ovrs_stck_evlu_amt:'1734.25',ovrs_excg_cd:'NASD',tr_crcy_cd:'USD'},
+         {ovrs_pdno:'NVDA',ovrs_cblc_qty:'5',ovrs_stck_evlu_amt:'695.50',ovrs_excg_cd:'NASD',tr_crcy_cd:'USD'}]:[]});
+      case 'VTRP6504R':return ok({output2:[{crcy_cd:'USD',frcr_dncl_amt_2:'0',frst_bltn_exrt:'1400'}],
+        output3:{evlu_amt_smtl:'3401650',tot_asst_amt:'99999999'}});
+      default:throw Error('unexpected path');
+    }
+  })});
+  const b=await client.balances();
+  assert.equal(b.totalNavKrw,null);
+  const a=assetAllocation({holdings:b.holdings,fx:b.exchangeRateUsdKrw,account_details:{cash:b.cash,overseasSecuritiesKrw:b.overseasSecuritiesKrw}});
+  assert.equal(a.scope,'combined');
+  assert.equal(a.groups[0].total,13401650);
+  const shares=a.groups[0].items.filter(i=>i.kind==='stock');
+  assert.deepEqual(shares.map(i=>[i.symbol,i.quantity,i.amount]),[['AAPL',5,2427950],['NVDA',5,973700]]);
+  assert.ok(Math.abs(a.groups[0].items.reduce((sum,i)=>sum+i.weightPct!,0)-100)<1e-7);
 });
 test('계좌 모드와 다른 호스트에는 인증 전에 요청을 차단', async () => {
   let calls = 0;

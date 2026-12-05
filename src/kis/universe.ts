@@ -18,7 +18,8 @@ export function parseMaster(exchange: Exchange, data: Uint8Array): Instrument[] 
     } else {
       const [country,,,, symbol,, korean,english,kind,currency] = line.split('\t');
       if (country === 'US' && kind === '2' && currency === 'USD' && /^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(symbol)) {
-        result.push({market:'US',exchange,symbol,name:korean?.trim() || english?.trim() || symbol});
+        result.push({market:'US',exchange,symbol,name:korean?.trim() || english?.trim() || symbol,
+          ...(english?.trim() ? {englishName:english.trim()} : {})});
       }
     }
   }

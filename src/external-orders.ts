@@ -10,15 +10,17 @@ export async function recordExternal(c: pg.PoolClient, row: BrokerOrder, date: s
     throw new Error('증권사 주문 관측 식별 또는 수량 오류');
   }
   const key = [row.market,date,row.brokerOrderId], branch = row.branch || null;
-  await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify(key)]);
+  const canonical=(id:string)=>/^\d+$/u.test(id)?id.replace(/^0+(?=\d)/u,''):id;
+  await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([row.market,date,canonical(row.brokerOrderId)])]);
   const local = await c.query(`SELECT broker_id,branch,symbol,side,quantity FROM orders
-    WHERE market=$1 AND trading_date=$2 AND ((broker_id=$3 AND ($4::text IS NULL OR branch IS NULL OR branch=$4))
+    WHERE market=$1 AND trading_date=$2 AND ((kis_broker_key(broker_id)=kis_broker_key($3) AND ($4::text IS NULL OR branch IS NULL OR kis_broker_key(branch)=kis_broker_key($4)))
     OR (status IN ('sending','uncertain') AND symbol=$5 AND side=$6 AND quantity=$7)) FOR SHARE`,
     [...key,branch,row.symbol,row.side,row.orderedQuantity]);
-  if (local.rows.some(r=>r.broker_id === row.brokerOrderId && r.symbol === row.symbol && r.side === row.side &&
-      Number(r.quantity) === row.orderedQuantity && branch !== null && r.branch === branch)) return;
+  if (local.rows.some(r=>r.broker_id && canonical(r.broker_id)===canonical(row.brokerOrderId) && r.symbol === row.symbol && r.side === row.side &&
+      Number(r.quantity) === row.orderedQuantity && branch !== null && r.branch && canonical(r.branch)===canonical(branch))) return;
   const observed = (await c.query(`SELECT * FROM external_order_observations WHERE market=$1 AND trading_date=$2
-    AND broker_id=$3 AND (branch=$4 OR branch IS NULL OR $4::text IS NULL) FOR UPDATE`,[...key,branch])).rows;
+    AND kis_broker_key(broker_id)=kis_broker_key($3)
+      AND (kis_broker_key(branch)=kis_broker_key($4) OR branch IS NULL OR $4::text IS NULL) FOR UPDATE`,[...key,branch])).rows;
   const matching = observed.filter(r => r.symbol === row.symbol && r.side === row.side && Number(r.quantity) === row.orderedQuantity);
   const prior = matching.find(r => r.branch === branch) ?? (matching.length === 1 ? matching[0] : null);
   const id = prior?.id ?? createHash('sha256').update(JSON.stringify([...key,branch,row.symbol,row.side,row.orderedQuantity])).digest('hex');

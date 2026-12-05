@@ -112,8 +112,9 @@ export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, 
         count(*) FILTER (WHERE classification='unresolved')::int AS unclassified
       FROM external_order_observations x WHERE x.market=s.market AND x.trading_date=s.day
       AND NOT EXISTS (SELECT 1 FROM orders a WHERE a.market=x.market AND a.trading_date=x.trading_date
-        AND a.broker_id=x.broker_id AND a.symbol=x.symbol AND a.side=x.side AND a.quantity=x.quantity
-        AND (a.branch=x.branch OR a.branch IS NULL OR x.branch IS NULL))
+        AND kis_broker_key(a.broker_id)=kis_broker_key(x.broker_id) AND a.symbol=x.symbol AND a.side=x.side AND a.quantity=x.quantity
+        AND (x.limit_price IS NULL OR a.price=x.limit_price)
+        AND (kis_broker_key(a.branch)=kis_broker_key(x.branch) OR a.branch IS NULL OR x.branch IS NULL))
     ) e ORDER BY s.market`, [sessions.KR.day,sessions.US.day]);
   const worker = state.find(s => s.key === 'worker');
   let permission = controls.running ? '신규 주문 허용' : '신규 주문 일시중지';

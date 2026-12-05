@@ -32,9 +32,11 @@ export async function saveUniverse(instruments:Instrument[]){
   if(instruments.some(i=>i.market!==market))throw Error('종목 목록의 시장이 다릅니다.');
   await transaction(async c=>{
     await c.query('UPDATE instruments SET active=false WHERE market=$1',[market]);
-    await c.query(`INSERT INTO instruments(market,exchange,symbol,name,active)
-       SELECT DISTINCT ON (market,symbol) market,exchange,symbol,name,true FROM jsonb_to_recordset($1) AS t(market text, exchange text,symbol text,name text)
-       ORDER BY market,symbol,exchange ON CONFLICT(market,symbol) DO UPDATE SET exchange=excluded.exchange,name=excluded.name,active=true`,[JSON.stringify(instruments)]);
+    await c.query(`INSERT INTO instruments(market,exchange,symbol,name,english_name,active)
+       SELECT DISTINCT ON (market,symbol) market,exchange,symbol,name,"englishName",true
+       FROM jsonb_to_recordset($1) AS t(market text,exchange text,symbol text,name text,"englishName" text)
+       ORDER BY market,symbol,exchange ON CONFLICT(market,symbol) DO UPDATE SET
+         exchange=excluded.exchange,name=excluded.name,english_name=excluded.english_name,active=true`,[JSON.stringify(instruments)]);
   });
 }
 export async function saveHistory(item:Instrument,prices:DailyPrice[],asOf:Date){

@@ -22,6 +22,13 @@ export async function seedFixture() {
           VALUES($1,$2,'2026-12-01',$3,$5),($1,$2,'2026-12-02',$4,$5) ON CONFLICT DO NOTHING`,[market,symbol,previous,close,volume]);
       }
     }
+    const batchSeed = await c.query("INSERT INTO worker_state(key,value) VALUES('ax-batch-fixture','true') ON CONFLICT DO NOTHING RETURNING key");
+    if (batchSeed.rowCount) {
+      await c.query("INSERT INTO instruments(market,symbol,exchange,name,english_name) VALUES('US','AMD','NASD','AMD','Advanced Micro Devices') ON CONFLICT DO NOTHING");
+      await c.query(`INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of)
+        VALUES ('US','NVDA','NVIDIA',144,'USD','최근 조회 예시','2026-12-03T15:58:00Z'),
+               ('US','AMD','AMD',215,'USD','최근 조회 예시','2026-12-03T15:58:00Z') ON CONFLICT DO NOTHING`);
+    }
     if ((await c.query("SELECT 1 FROM worker_state WHERE key='fixture-seeded'")).rowCount) return;
     const holdings = [
       {

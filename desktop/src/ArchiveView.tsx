@@ -38,12 +38,12 @@ type Detail = Item & { blocks: ArchiveBlock[]; body: string; sources: (string | 
 type Category = {id: string; label: string};
 type Page = {items: Item[]; next: string | null; categories: Category[]};
 const time = (value: string) => new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", hour12: false }) + " KST";
-export function ArchiveView({ session, refreshKey }: { session: Session; refreshKey: string | number }) {
+export function ArchiveView({ session, refreshKey, initialId="" }: { session: Session; refreshKey: string | number; initialId?:string }) {
   const [kind, setKind] = useState(""), [search, setSearch] = useState("");
   const [query, setQuery] = useState(""), [filterOpen, setFilterOpen] = useState(false), [categories, setCategories] = useState<Category[]>([]);
   const [rows, setRows] = useState<Item[]>([]), [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(false), [error, setError] = useState(""), [detail, setDetail] = useState<Detail | null>(null);
-  const [selectedId, setSelectedId] = useState(""), [detailError, setDetailError] = useState("");
+  const [selectedId, setSelectedId] = useState(initialId), [detailError, setDetailError] = useState("");
   const pageVersion = useRef(0), detailVersion = useRef(0);
   const load = useCallback(async (cursor: string | null) => {
     const seq = ++pageVersion.current;

@@ -113,7 +113,7 @@ const archiveView = (() => {
     };
     ready = true;
   }
-  const signature = s => (s?.reports || []).map(r => r.id + "/" + r.analysisStatus).join("|");
+  const signature = s => (s?.reports || []).map(r => r.id + "/" + r.analysisStatus + "/" + r.asOf).join("|");
   function open(s = snapshot) {
     const root = box();
     if (!root || !s) return;

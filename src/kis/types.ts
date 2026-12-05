@@ -96,6 +96,7 @@ export interface DailyPrice {
 }
 
 export interface Instrument {
+  englishName?: string;
   market: Market;
   exchange: string;
   symbol: string;

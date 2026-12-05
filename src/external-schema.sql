@@ -1,3 +1,7 @@
+CREATE OR REPLACE FUNCTION kis_broker_key(text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE WHEN $1 ~ '^[0-9]+$' THEN coalesce(nullif(ltrim($1,'0'),''),'0') ELSE $1 END
+$$;
 CREATE TABLE IF NOT EXISTS external_order_observations (
   id text PRIMARY KEY,
   market text NOT NULL CHECK (market IN ('KR','US')),

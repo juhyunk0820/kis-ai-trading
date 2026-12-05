@@ -17,6 +17,6 @@ process.env.TEST_EXTERNAL_DATABASE_URL = url.href;
 const preload = 'data:text/javascript;base64,' + Buffer.from(bootstrap).toString('base64');
 const child = spawnSync('docker', ['compose','-p',project,'run','--rm','--no-deps','--pull','never','-T',
   '--volume',testDir + ':/app/test:ro','app','node','--import',preload,'--test',
-  'test/kis-external.test.ts','test/kis-projection.test.ts','test/daily-report.test.ts','test/strategy-settings.test.ts','test/archive.test.ts','test/chat-threads.test.ts','test/chart.test.ts'], {stdio:'inherit',timeout:60_000});
+  'test/kis-external.test.ts','test/kis-projection.test.ts','test/daily-report.test.ts','test/strategy-settings.test.ts','test/archive.test.ts','test/chat-threads.test.ts','test/chat-batch.test.ts','test/chart.test.ts'], {stdio:'inherit',timeout:60_000});
 if (child.error) throw child.error;
 process.exitCode = child.status ?? 1;

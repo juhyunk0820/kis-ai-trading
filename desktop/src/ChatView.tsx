@@ -13,10 +13,17 @@ function planeIcon(stroke:string) {
 const enabledPlane=planeIcon("#103d34"),disabledPlane=planeIcon("#b2c2cf");
 
 type Thread={id:string;title:string};
-type Action={id:string;title:string;description:string;status:string;confirmLabel:string;expiresAt:string;result?:string};
+type ActionItem={id:number;title:string;description:string;state:string;result?:string;orderStatus?:string;reportId?:string;
+  currency?:"KRW"|"USD";amount?:number};
+type Action={id:string;title:string;description:string;status:string;confirmLabel:string;expiresAt:string;result?:string;
+  items?:ActionItem[];orderStatus?:string;reportId?:string};
 type Turn=Answer & {id:string; requestId:string; question:string; status:string; action?:Action};
 type Detail=Thread & {items:Turn[];next:string|null};
-const statusText:Record<string,string>={pending:"확인 대기",processing:"처리 중",done:"처리 완료",cancelled:"거부",failed:"실패",expired:"만료"};
+const statusText:Record<string,string>={pending:"확인 대기",processing:"처리 중",done:"처리 완료",cancelled:"거부",
+  failed:"실패",expired:"만료",invalid:"조건 확인 필요",approved:"승인",skipped:"제외"};
+const openStatuses=["open","partial","unknown","sending","uncertain"];
+const watches=(a?:Action)=>a && (["processing","pending"].includes(a.status) ||
+  openStatuses.includes(a.orderStatus||"") || a.items?.some(i=>openStatuses.includes(i.orderStatus||"")));
 function newKey() {
   // Correlates retries from this client; server authentication is independent.
   return "turn-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"-"+Math.random().toString(36).slice(2);
@@ -25,7 +32,8 @@ const hint="보유 종목을 물어보거나 “SK하이닉스 1주만 매수해
 const message=(e:unknown)=>e instanceof Error?e.message:"대화를 확인할 수 없습니다.";
 const stamp=(v:string)=>new Date(v).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false})+" KST";
 
-export function ChatView({session,owner}:{session:Session;owner:boolean}) {
+export function ChatView({session,owner,onOpenReport}:{session:Session;owner:boolean;onOpenReport:(id:string)=>void}) {
+  const [selected,setSelected]=useState<Record<string,number[]>>({});
   const [threads,setThreads]=useState<Thread[]>([]),[listNext,setListNext]=useState<string|null>(null);
   const [current,setCurrent]=useState(newKey),[turns,setTurns]=useState<Turn[]>([]),[next,setNext]=useState<string|null>(null);
   const [question,setQuestion]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
@@ -70,7 +78,7 @@ export function ChatView({session,owner}:{session:Session;owner:boolean}) {
     mounted.current=true;void list();
     return ()=>{mounted.current=false;navigation.current++;listVersion.current++;};
   },[list]);
-  const pending=turns.some(t=>t.status==="pending"),watch=pending || turns.some(t=>["processing","pending"].includes(t.action?.status || ""));
+  const pending=turns.some(t=>t.status==="pending"),watch=pending || turns.some(t=>watches(t.action));
   useEffect(()=>{
     if(!watch || !owner || busy || loading)return;
     const timer=setInterval(()=>void read(current,navigation.current,undefined,true),7000);
@@ -107,8 +115,11 @@ export function ChatView({session,owner}:{session:Session;owner:boolean}) {
     lock.current=true;setBusy(true);setError("");
     const ver=navigation.current;
     try {
-      const out=await request<{action:Action}>(session.base,"/api/chat-actions/"+id+"/"+operation,session.token,{});
-      if(mounted.current && navigation.current===ver)setTurns(old=>old.map(t=>t.id===id?{...t,action:out.action}:t));
+      const out=await request<{action:Action}>(session.base,"/api/chat-actions/"+id+"/"+operation,session.token,{selected:selected[id]??[]});
+      if(mounted.current && navigation.current===ver){
+        setTurns(old=>old.map(t=>t.id===id?{...t,action:out.action}:t));
+        setSelected(old=>{const next={...old};delete next[id];return next;});
+      }
     } catch(e){if(mounted.current && navigation.current===ver)setError(message(e));}
     finally {if(mounted.current && navigation.current===ver){await read(current,ver,undefined,true);lock.current=false;setBusy(false);}}
   }
@@ -139,13 +150,15 @@ export function ChatView({session,owner}:{session:Session;owner:boolean}) {
               <ArchiveMarkdown blocks={t.blocks} fallback={t.answer}/>}
             {t.status==="failed" && <Text style={s.error}>답변 실패</Text>}
             {t.sources?.map(source=><Text key={source.id} selectable style={s.meta}>근거 · {source.label} · {source.id}</Text>)}
-            {t.action && <View style={s.card}><Text style={s.title}>{t.action.title}</Text><Text selectable style={s.body}>{t.action.description}</Text>
-              <Text style={s.meta}>{statusText[t.action.status] || t.action.status}{t.action.status==="pending"?" · "+stamp(t.action.expiresAt)+"까지":""}</Text>
-              {t.action.result && <Text selectable style={s.body}>{t.action.result}</Text>}
-              {t.action.status==="pending" && owner && <View style={s.buttons}>
-                <Button disabled={busy} onPress={()=>void act(t.action!.id,"confirm")}>{t.action.confirmLabel || "승인"}</Button>
-                <Button secondary disabled={busy} onPress={()=>void act(t.action!.id,"cancel")}>거부</Button></View>}
-            </View>}
+            {t.action && <ActionCard action={t.action} owner={owner} busy={busy} selected={selected[t.action.id]??[]}
+              onToggle={item=>{
+                const id=t.action!.id;
+                setSelected(previous=>{
+                  const ids=previous[id]??[];
+                  return {...previous,[id]:ids.includes(item)?ids.filter(value=>value!==item):[...ids,item]};
+                });
+              }}
+              onAction={operation=>void act(t.action!.id,operation)} onOpenReport={onOpenReport} />}
           </View>
         </View>)}
       </ScrollView>
@@ -162,6 +175,37 @@ export function ChatView({session,owner}:{session:Session;owner:boolean}) {
     </View>
   </View>;
 }
+function ActionCard({action,owner,busy,selected,onToggle,onAction,onOpenReport}:{
+  action:Action;owner:boolean;busy:boolean;selected:number[];onToggle:(item:number)=>void;
+  onAction:(operation:"confirm"|"cancel")=>void;onOpenReport:(id:string)=>void;
+}) {
+  const pending=action.status==="pending";
+  const totals=new Map<string,number>();
+  for (const item of action.items??[]) if (selected.includes(item.id) && item.currency && item.amount!=null)
+    totals.set(item.currency,(totals.get(item.currency)??0)+item.amount);
+  return <View style={s.card}>
+    <Text style={s.title}>{action.title}</Text><Text selectable style={s.body}>{action.description}</Text>
+    {!action.orderStatus && <Text style={s.meta}>{statusText[action.status]??action.status}{pending?" · "+stamp(action.expiresAt)+"까지":""}</Text>}
+    {action.result && <Text selectable style={s.body}>{action.result}</Text>}
+    {action.reportId && <Button secondary onPress={()=>onOpenReport(action.reportId!)}>평가서 열기</Button>}
+    {action.items?.map(item=><View style={s.card} key={item.id}>
+      {pending && owner && item.state==="pending" ?
+        <Pressable accessibilityRole="checkbox" accessibilityState={{checked:selected.includes(item.id),disabled:busy}}
+          disabled={busy} onPress={()=>onToggle(item.id)}><Text style={s.title}>{selected.includes(item.id)?"☑ ":"☐ "}{item.title}</Text></Pressable> :
+        <Text style={s.title}>{item.title}</Text>}
+      <Text selectable style={s.body}>{item.description}</Text>
+      <Text style={s.meta}>{item.result??statusText[action.status==="expired"&&item.state==="pending"?"expired":item.state]}</Text>
+      {item.reportId && <Button secondary onPress={()=>onOpenReport(item.reportId!)}>평가서 열기</Button>}
+    </View>)}
+    {pending && totals.size>0 && <Text style={s.meta}>선택 주문 예상 금액 · {[...totals].map(([unit,total])=>
+      new Intl.NumberFormat("ko-KR",{maximumFractionDigits:8}).format(total)+" "+unit).join(" · ")}</Text>}
+    {pending && owner && <View style={s.buttons}>
+      <Button disabled={busy||!!action.items&&!selected.length} onPress={()=>onAction("confirm")}>{action.confirmLabel||"승인"}</Button>
+      <Button secondary disabled={busy} onPress={()=>onAction("cancel")}>거부</Button>
+    </View>}
+  </View>;
+}
+
 const s=StyleSheet.create({
   layout:{flexDirection:"row",gap:12},stacked:{flexDirection:"column"},full:{width:"100%"},
   sidebar:{width:188,backgroundColor:theme.panel,borderWidth:1,borderColor:theme.border,padding:14,borderRadius:8,gap:8},

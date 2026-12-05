@@ -170,6 +170,16 @@ export async function tradeInputs(c: Client, cutoff: Date, days: ReportDays) {
       UNION ALL
       SELECT 'broker',e.id,e.market,e.symbol,e.side,e.quantity,NULL
       FROM external_order_observations e JOIN ${sessions} ON e.market=sess.market AND e.trading_date=sess.day WHERE e.first_seen<=$3
+        AND NOT EXISTS (
+          SELECT 1 FROM orders a JOIN LATERAL (
+            SELECT filled FROM report_order_states WHERE origin='app' AND order_id=a.id AND observed_at<=$3
+            ORDER BY observed_at DESC,sequence DESC LIMIT 1
+          ) state ON true
+          WHERE a.market=e.market AND a.trading_date=e.trading_date AND a.created_at<=$3
+            AND kis_broker_key(a.broker_id)=kis_broker_key(e.broker_id) AND a.symbol=e.symbol AND a.side=e.side AND a.quantity=e.quantity
+            AND (a.branch IS NULL OR e.branch IS NULL OR kis_broker_key(a.branch)=kis_broker_key(e.branch))
+            AND (e.limit_price IS NULL OR a.price=e.limit_price) AND state.filled>=e.filled
+        )
     )
     SELECT x.origin,x.id,x.market,x.symbol,x.side,x.quantity::float8,x.decision,
       (SELECT origin FROM candidates c WHERE c.id=x.decision) AS "orderOrigin",

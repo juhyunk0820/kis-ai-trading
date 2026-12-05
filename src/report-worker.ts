@@ -1,6 +1,9 @@
 import { db, transaction } from './db.ts';
 import { credentials, mode } from './config.ts';
 import { makeReport, scheduledReports } from './ax.ts';
+import {workChatOrders} from './chat-actions.ts';
+import {orderLabels} from './chat-batch.ts';
+import {refreshChatReports,enrichChatReport} from './chat-report.ts';
 import { buildDailyReport } from './daily-report.ts';
 import { marketClock } from './market-calendar.ts';
 import { setState } from './market-data.ts';
@@ -95,6 +98,10 @@ function periodic(interval: number, work: () => Promise<void>) {
 export function startReportWorker(changed: () => void) {
   let modelRetry = 0, legacyRetry = 0;
   const stopPublish = periodic(10_000, () => withLock(4172520, () => publishDueReports(new Date(),changed)));
+  const stopChat = periodic(3_000, async ()=>{
+    if (await workChatOrders()) changed();
+    await withLock(4172527,async()=>{if (await refreshChatReports(orderLabels)) changed();});
+  });
   const stopAnalysis = periodic(15_000, async () => {
     if (Date.now()<modelRetry) return;
     await withLock(4172521, async () => {
@@ -103,6 +110,7 @@ export function startReportWorker(changed: () => void) {
       if (mode!=='fixture'&&!key) return;
       try {
         if (key) await enrichNextReport(key,changed);
+        if (await enrichChatReport(orderLabels,now)) changed();
         if (now.getTime() < legacyRetry) return;
         legacyRetry = now.getTime()+60_000;
         await scheduledReports(now);
@@ -122,5 +130,5 @@ export function startReportWorker(changed: () => void) {
       }
     });
   });
-  return async () => { await Promise.all([stopPublish(),stopAnalysis()]); };
+  return async () => { await Promise.all([stopPublish(),stopAnalysis(),stopChat()]); };
 }

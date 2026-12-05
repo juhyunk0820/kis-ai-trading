@@ -143,8 +143,8 @@ const server = http.createServer(async (req, res) => {
     if (command) {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'오너 로그인이 필요합니다.'});
       if (method !== 'POST') return reply(res, 405, {error:'POST 요청이 필요합니다.'});
-      await body(req);
-      const result = await changeChatAction(command[1], command[2] === 'confirm');
+      const input=await body(req);
+      const result = await changeChatAction(command[1], command[2] === 'confirm',undefined,input.selected);
       changed();
       return reply(res, result.status, result.body);
     }

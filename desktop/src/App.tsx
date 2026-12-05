@@ -306,6 +306,7 @@ function Dashboard({
     [confirm, setConfirm] = useState(""),
     [archiveRevision, setArchiveRevision] = useState(0);
   const [axTab,setAxTab] = useState<"chat"|"reports">("chat");
+  const [openedChatReport,setOpenedChatReport] = useState("");
   const [openedStrategy, setOpenedStrategy] = useState(false);
   const [focusedMenu, setFocusedMenu] = useState<Page | null>(null);
   const pageScroll = useRef<ScrollView>(null);
@@ -796,9 +797,9 @@ function Dashboard({
                 <>
                   <View style={s.chips}>
                     <Button secondary={axTab!=="chat"} selected={axTab==="chat"} onPress={()=>setAxTab("chat")}>대화</Button>
-                    <Button secondary={axTab!=="reports"} selected={axTab==="reports"} onPress={()=>setAxTab("reports")}>보고서</Button>
+                    <Button secondary={axTab!=="reports"} selected={axTab==="reports"} onPress={()=>{setOpenedChatReport("");setAxTab("reports");}}>보고서</Button>
                   </View>
-                  {axTab==="chat" ? <ChatView session={session} owner={data.canManageStrategy===true} /> : <>
+                  {axTab==="chat" ? <ChatView session={session} owner={data.canManageStrategy===true} onOpenReport={id=>{setOpenedChatReport(id);setAxTab("reports");}} /> : <>
                   {data.dailySchedule && (
                     <Box title="정기 발행 일정">
                       {data.dailySchedule.map((slot) => (
@@ -826,8 +827,8 @@ function Dashboard({
                       지금 평가서 생성
                     </Button>
                   </Box>
-                  <ArchiveView session={session}
-                    refreshKey={`${archiveRevision}:${data.reports[0]?.id ?? ""}:${data.reports[0]?.analysisStatus ?? ""}`} />
+                  <ArchiveView session={session} initialId={openedChatReport}
+                    refreshKey={`${archiveRevision}:${data.reports[0]?.id ?? ""}:${data.reports[0]?.analysisStatus ?? ""}:${data.reports[0]?.asOf ?? ""}`} />
                   </>}
                 </>
               )}

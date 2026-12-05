@@ -7,7 +7,12 @@ const describe = (item:Instrument) => (item.market==='KR'?'국내 ':'미국 ')+i
 // A familiar company name can also be part of an ADR, preferred share or fund name.
 // An alias identifies one listing only while its current directory name and code both agree.
 const hynixListing = {market:'KR',symbol:'000660',name:'SK하이닉스'} as const;
-const orderAliases = new Map([['하이닉스',hynixListing],['에스케이하이닉스',hynixListing]]);
+const nvidiaListing = {market:'US',symbol:'NVDA',name:'엔비디아',english:'nvidia'} as const;
+const appleListing = {market:'US',symbol:'AAPL',name:'애플',english:'apple'} as const;
+const orderAliases = new Map<string,{market:Market;symbol:string;name:string;english?:string}>([
+  ['하이닉스',hynixListing],['에스케이하이닉스',hynixListing],['nvidia',nvidiaListing],['엔비디아',nvidiaListing],
+  ['apple',appleListing],['애플',appleListing],
+]);
 
 function choices(rows:Instrument[]) {
   return rows.slice(0,5).map(describe).join(', ')+(rows.length>5?' 외':'')+
@@ -19,18 +24,20 @@ export async function resolveOrderInstrument(term:string,market:Market|null,symb
   const terms=[name];
   if (name.length>1 && /[을를]$/u.test(name)) terms.push(name.slice(0,-1));
   const aliasCodes=terms.flatMap(t=>{const alias=orderAliases.get(t); return alias ? [alias.symbol] : [];});
-  const {rows}=await db.query<Instrument>(`SELECT market,symbol,name,exchange FROM instruments
+  const {rows}=await db.query<Instrument>(`SELECT market,symbol,name,exchange,english_name AS "englishName" FROM instruments
     WHERE active AND ($1::text IS NULL OR market=$1) AND
       CASE WHEN $2::text IS NOT NULL THEN upper(symbol)=upper($2)
-      ELSE lower(symbol)=ANY($3::text[]) OR lower(regexp_replace(name,'[[:space:]]+','','g'))=ANY($3::text[]) OR symbol=ANY($4::text[]) END
+      ELSE lower(symbol)=ANY($3::text[]) OR lower(regexp_replace(name,'[[:space:]]+','','g'))=ANY($3::text[]) OR lower(regexp_replace(english_name,'[[:space:]]+','','g'))=ANY($3::text[]) OR symbol=ANY($4::text[]) END
     ORDER BY market,symbol`,[market,symbol??null,terms,aliasCodes]);
 
   for (const t of terms) {
-    const exact=rows.filter(i=>normalized(i.name)===t || (!symbol && normalized(i.symbol)===t));
+    const exact=rows.filter(i=>normalized(i.name)===t || normalized(i.englishName??'')===t || (!symbol && normalized(i.symbol)===t));
     if(exact.length===1) return exact[0];
     if(exact.length>1) return '같은 이름 또는 코드로 여러 종목이 등록돼 있습니다. '+choices(exact);
     const alias=orderAliases.get(t);
-    const found=alias && rows.find(i=>i.market===alias.market && i.symbol===alias.symbol && normalized(i.name)===normalized(alias.name));
+    const found=alias && rows.find(i=>i.market===alias.market && i.symbol===alias.symbol &&
+      (normalized(i.name)===normalized(alias.name) || (alias.english!==undefined &&
+        [normalized(i.name),normalized(i.englishName??'')].some(n=>n===alias.english||n===alias.english+'inc.'||n===alias.english+'corporation'))));
     if(found) return found;
   }
   if (symbol) {
@@ -43,7 +50,8 @@ export async function resolveOrderInstrument(term:string,market:Market|null,symb
     const {rows:similar}=await db.query<Instrument>(`SELECT market,symbol,name,exchange FROM instruments
       WHERE active AND ($1::text IS NULL OR market=$1) AND EXISTS (
         SELECT 1 FROM unnest($2::text[]) AS search(term)
-        WHERE strpos(lower(regexp_replace(name,'[[:space:]]+','','g')),term)>0)
+        WHERE strpos(lower(regexp_replace(name,'[[:space:]]+','','g')),term)>0
+           OR strpos(lower(regexp_replace(english_name,'[[:space:]]+','','g')),term)>0)
       ORDER BY length(name),market,symbol LIMIT 6`,[market,partial]);
     if(similar.length) return '‘'+term+'’과 비슷한 종목이 있습니다. '+choices(similar);
   }

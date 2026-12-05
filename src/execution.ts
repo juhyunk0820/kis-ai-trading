@@ -22,11 +22,13 @@ export async function reconcile(gw:ExecutionGateway,market:Market,day:string){
     for(const row of captured){
       if(row.market!==market||row.tradingDate.replaceAll('-','')!==ymd||!row.brokerOrderId)continue;
       await transaction(async c=>{
-        const found=await c.query('SELECT * FROM orders WHERE market=$1 AND trading_date=$2 AND broker_id=$3 AND (branch IS NULL OR $4::text IS NULL OR branch=$4) FOR UPDATE',[market,date,row.brokerOrderId,row.branch]);
+        const found=await c.query(`SELECT * FROM orders WHERE market=$1 AND trading_date=$2 AND kis_broker_key(broker_id)=kis_broker_key($3) AND
+          (branch IS NULL OR $4::text IS NULL OR kis_broker_key(branch)=kis_broker_key($4)) FOR UPDATE`,[market,date,row.brokerOrderId,row.branch]);
         if(found.rowCount===0){await recordExternal(c,row,date);return;}
         if(found.rowCount!==1)return;
         const o=found.rows[0];
-        if(o.symbol!==row.symbol||o.side!==row.side)return;
+        if(o.symbol!==row.symbol||o.side!==row.side||
+          (row.limitPrice!=null&&Number(o.price)!==row.limitPrice))return;
         const delta=newFill(o.filled,o.quantity,row);
         if(!delta||row.status==='unknown')return;
         const terminal=['filled','cancelled','rejected'].includes(o.status);
@@ -142,12 +144,13 @@ export async function linkReceipt(gw:ExecutionGateway,id:string,brokerId:string)
   if(!o)return false;
   const date=o.day.replaceAll('-','');
   const orders=await gw.executions({market:o.market,from:date,to:date});
-  const match=orders.filter(r=>r.brokerOrderId===brokerId&&r.symbol===o.symbol&&r.market===o.market&&r.side===o.side&&r.orderedQuantity===o.quantity&&r.tradingDate.replaceAll('-','')===date&&
+  const key=(s:string)=>s.replace(/^0+(?=\d)/u,'');
+  const match=orders.filter(r=>key(r.brokerOrderId)===key(brokerId)&&r.symbol===o.symbol&&r.market===o.market&&r.side===o.side&&r.orderedQuantity===o.quantity&&r.tradingDate.replaceAll('-','')===date&&
     (r.limitPrice==null||r.limitPrice===Number(o.price)));
   if(match.length!==1)return false;
   const linked=await transaction(async c=>{
-    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([o.market,o.day,brokerId])]);
-    if((await c.query('SELECT 1 FROM orders WHERE id<>$1 AND market=$2 AND trading_date=$3 AND broker_id=$4 AND (branch IS NULL OR $5::text IS NULL OR branch=$5)',[id,o.market,o.day,brokerId,match[0].branch])).rowCount)return false;
+    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify([o.market,o.day,key(brokerId)])]);
+    if((await c.query('SELECT 1 FROM orders WHERE id<>$1 AND market=$2 AND trading_date=$3 AND kis_broker_key(broker_id)=kis_broker_key($4) AND (branch IS NULL OR $5::text IS NULL OR kis_broker_key(branch)=kis_broker_key($5))',[id,o.market,o.day,brokerId,match[0].branch])).rowCount)return false;
     const r=await c.query("UPDATE orders SET broker_id=$2,branch=$3,status='open',updated_at=now() WHERE id=$1 AND status IN ('sending','uncertain') RETURNING id",[id,brokerId,match[0].branch]);
     if(r.rowCount)await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'오너 대조','KIS 주문번호와 시장·종목·방향·거래일·수량 확인') ON CONFLICT DO NOTHING",[id+'-link',id]);
     return !!r.rowCount;

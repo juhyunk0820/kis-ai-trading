@@ -38,7 +38,15 @@ export async function snapshot() {
       `SELECT ${reportFields} FROM reports ORDER BY as_of DESC,id LIMIT 100`,
     );
     const events = await q(
-      'SELECT id::text,order_id AS "orderId",occurred_at AS "asOf",event,detail FROM journal ORDER BY occurred_at DESC,id DESC LIMIT 100',
+      `SELECT j.id::text,j.order_id AS "orderId",j.occurred_at AS "asOf",j.event,j.detail FROM journal j
+       WHERE j.external_order_id IS NULL OR NOT EXISTS (
+         SELECT 1 FROM external_order_observations x JOIN orders o
+           ON o.market=x.market AND o.trading_date=x.trading_date AND kis_broker_key(o.broker_id)=kis_broker_key(x.broker_id)
+           AND (o.branch IS NULL OR x.branch IS NULL OR kis_broker_key(o.branch)=kis_broker_key(x.branch))
+           AND o.symbol=x.symbol AND o.side=x.side AND o.quantity=x.quantity AND o.filled>=x.filled
+           AND (x.limit_price IS NULL OR o.price=x.limit_price)
+         WHERE x.id=j.external_order_id
+       ) ORDER BY j.occurred_at DESC,j.id DESC LIMIT 100`,
     );
     const state = await q('SELECT key,value,updated_at AS "updatedAt" FROM worker_state ORDER BY key');
     const automation = await readAutomationStatus(c, {running:settings.running, liveEnabled:settings.live_enabled, mode}, state);

@@ -3,7 +3,7 @@ const chatView = (() => {
   let installed = false, owner = false, tab = "chat", generation = 0, listVersion = 0, readVersion = 0;
   let threads = [], nextList = null, current = "", turns = [], older = null;
   let sending = false, loading = false, actionBusy = "", initialized = false, nextPoll = 0;
-  const drafts = new Map(), tickets = new Map();
+  const drafts = new Map(), tickets = new Map(), selections = new Map();
   const freshKey = () => typeof crypto.randomUUID === "function" ? crypto.randomUUID() :
     Array.from(crypto.getRandomValues(new Uint8Array(16)), x=>x.toString(16).padStart(2,"0")).join("");
   const active = () => installed && page==="ax" && tab==="chat" && !!session;
@@ -17,12 +17,31 @@ const chatView = (() => {
     byId("threadNew").disabled=sending || !!actionBusy;
   };
   const actionLabels={pending:"확인 대기",processing:"처리 중",done:"처리 완료",cancelled:"거부",failed:"처리 실패",expired:"만료"};
+  const itemLabels={pending:"승인 대기",invalid:"조건 확인 필요",approved:"승인",processing:"처리 중",done:"처리 완료",skipped:"제외",failed:"실패"};
+  const openStatuses=["open","partial","unknown","sending","uncertain"];
+  const watches = a => !!a && (["pending","processing"].includes(a.status) ||
+    openStatuses.includes(a.orderStatus) || a.items?.some(i=>openStatuses.includes(i.orderStatus)));
+  const reportButton=id=>id?'<button type="button" data-open-chat-report="'+esc(id)+'">평가서 열기</button>':"";
+  function batchRows(a) {
+    const selected=selections.get(a.id) || new Set();
+    const totals=new Map();
+    for (const i of a.items) if (selected.has(i.id) && i.currency && i.amount!=null) totals.set(i.currency,(totals.get(i.currency)||0)+i.amount);
+    return '<div class="thread-batch">'+a.items.map(i=>{
+      const choose=a.status==="pending" && i.state==="pending";
+      const label=choose?'<label><input type="checkbox" data-pick-batch="'+esc(a.id)+'" value="'+esc(i.id)+'"'+
+        (selected.has(i.id)?' checked':'')+(actionBusy?' disabled':'')+'> '+esc(i.title)+'</label>':'<strong>'+esc(i.title)+'</strong>';
+      return '<div class="thread-batch-item">'+label+'<p>'+esc(i.description)+'</p><small>'+
+        esc(i.result || (a.status==="expired" && i.state==="pending"?"만료":itemLabels[i.state]||i.state))+'</small>'+reportButton(i.reportId)+'</div>';
+    }).join("")+'</div>'+(a.status==="pending" && totals.size?note("선택 주문 예상 금액 · "+[...totals].map(([currency,sum])=>
+      new Intl.NumberFormat("ko-KR",{maximumFractionDigits:8}).format(sum)+" "+currency).join(" · ")):"");
+  }
   function actionCard(a) {
     if (!a) return "";
     return '<div class="thread-action"><strong>'+esc(a.title)+'</strong><p>'+esc(a.description)+'</p>'+
-      '<small>'+esc(actionLabels[a.status] || a.status)+(a.status==="pending"?' · '+esc(clock(a.expiresAt))+'까지':'')+'</small>'+
-      (a.result?'<p>'+esc(a.result)+'</p>':'')+(a.status==="pending"?
-        '<div class="controls"><button type="button" class="primary" data-confirm-turn="'+esc(a.id)+'"'+(actionBusy?' disabled':'')+'>'+esc(a.confirmLabel || "실행 확인")+'</button>'+
+      (a.orderStatus?'':'<small>'+esc(actionLabels[a.status] || a.status)+(a.status==="pending"?' · '+esc(clock(a.expiresAt))+'까지':'')+'</small>')+
+      (a.result?'<p>'+esc(a.result)+'</p>':'')+reportButton(a.reportId)+(a.items?batchRows(a):"")+(a.status==="pending"?
+        '<div class="controls"><button type="button" class="primary" data-confirm-turn="'+esc(a.id)+'"'+
+        (actionBusy || (a.items && !selections.get(a.id)?.size)?' disabled':'')+'>'+esc(a.confirmLabel || "실행 확인")+'</button>'+
         '<button type="button" data-cancel-turn="'+esc(a.id)+'"'+(actionBusy?' disabled':'')+'>거부</button></div>':'')+'</div>';
   }
   function drawTurns(scroll = false) {
@@ -115,10 +134,14 @@ const chatView = (() => {
   async function act(message,operation) {
     if(!owner || actionBusy || sending || loading) return;
     const run=generation,id=current;
+    const selected=Array.from(selections.get(message)||[]);
     readVersion++;actionBusy=message;err("");drawTurns();
     try {
-      const result=await request("/api/chat-actions/"+encodeURIComponent(message)+"/"+operation,{});
-      if(currentRequest(run,id))turns=turns.map(t=>t.id===message?{...t,action:result.action}:t);
+      const result=await request("/api/chat-actions/"+encodeURIComponent(message)+"/"+operation,{selected});
+      if(currentRequest(run,id)){
+        selections.delete(message);
+        turns=turns.map(t=>t.id===message?{...t,action:result.action}:t);
+      }
     } catch(e){if(currentRequest(run,id))err(e.message);}
     finally{if(currentRequest(run,id)){
       await read(false,true);
@@ -151,7 +174,19 @@ const chatView = (() => {
     byId("threadForm").onsubmit=e=>{e.preventDefault();void submit();};
     byId("threadList").onclick=e=>{const b=e.target.closest("[data-thread]");if(b)select(b.dataset.thread,true);};
     byId("threadTurns").onclick=e=>{const b=e.target.closest("button");if(b?.dataset.confirmTurn)void act(b.dataset.confirmTurn,"confirm");
-      if(b?.dataset.cancelTurn)void act(b.dataset.cancelTurn,"cancel");};
+      if(b?.dataset.cancelTurn)void act(b.dataset.cancelTurn,"cancel");
+      if(b?.dataset.openChatReport)void archiveView.detail("reports",b.dataset.openChatReport);
+    };
+    byId("threadTurns").onchange=e=>{
+      if (!e.target.matches("[data-pick-batch]")) return;
+      const id=e.target.dataset.pickBatch, index=Number(e.target.value);
+      const chosen=selections.get(id)||new Set();
+      e.target.checked?chosen.add(index):chosen.delete(index);
+      selections.set(id,chosen);
+      const checkbox='[data-pick-batch="'+id+'"][value="'+index+'"]';
+      drawTurns();
+      byId("threadTurns").querySelector(checkbox)?.focus({preventScroll:true});
+    };
     byId("axChatTab").onclick=()=>{tab="chat";show();};
     byId("axReportsTab").onclick=()=>{tab="reports";show();};
     if(owner){current=freshKey();drawTurns();void list();}
@@ -162,12 +197,12 @@ const chatView = (() => {
     show();
     if(active() && owner && !document.hidden && Date.now()>=nextPoll && !loading && !sending && !actionBusy){
       nextPoll=Date.now()+10000;
-      if(turns.some(t=>t.status==="pending" || ["pending","processing"].includes(t.action?.status)))void read(false,true);
+      if(turns.some(t=>t.status==="pending" || watches(t.action)))void read(false,true);
     }
   }
   function reset() {
     installed=false;owner=false;generation++;listVersion++;tab="chat";threads=[];turns=[];current="";
-    nextList=null;older=null;initialized=false;sending=false;actionBusy="";loading=false;drafts.clear();tickets.clear();
+    nextList=null;older=null;initialized=false;sending=false;actionBusy="";loading=false;drafts.clear();tickets.clear();selections.clear();
     byId("chatPage").hidden=true;byId("chatPage").replaceChildren();
   }
   return {sync,reset};

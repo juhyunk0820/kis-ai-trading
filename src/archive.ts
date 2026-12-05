@@ -5,10 +5,11 @@ import type { PoolClient } from 'pg';
 const categories = [
   { id: 'market_brief', label: '장전 시장 보고서' }, { id: 'trade_review', label: '매매 결과 보고서' },
   { id: 'portfolio_review', label: '정기 포트폴리오 평가서' }, { id: 'manual', label: '일반 평가서' },
+  { id: 'ax_market', label: 'AX 시장 평가서' }, { id: 'ax_portfolio', label: 'AX 주문 연계 평가서' },
   { id: 'scheduled', label: '추가 예약 평가서' }, { id: 'kr_close', label: '국내 마감 일지' },
   { id: 'us_close', label: '미국 마감 일지' }, { id: 'other', label: '기타 보고서' },
 ];
-const reportCategory = "CASE WHEN kind IN ('market_brief','trade_review','portfolio_review') THEN kind "
+const reportCategory = "CASE WHEN kind IN ('market_brief','trade_review','portfolio_review','ax_market','ax_portfolio') THEN kind "
   + "WHEN kind IS NOT NULL THEN 'other' WHEN id LIKE 'R-CLOSE-KR-%' THEN 'kr_close' "
   + "WHEN id LIKE 'R-CLOSE-US-%' THEN 'us_close' WHEN id LIKE 'R-KST-%' THEN 'scheduled' ELSE 'manual' END";
 const questionStatus = "CASE WHEN status='pending' AND as_of < now()-interval '5 minutes' THEN 'interrupted' ELSE status END";

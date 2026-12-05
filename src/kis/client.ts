@@ -69,11 +69,13 @@ export class KisClient implements BrokerGateway {
     const {body} = await h.request(US+'trading/inquire-present-balance',h.id('CTRP6504R','VTRP6504R'),
       {...h.account, WCRC_FRCR_DVSN_CD:'02',NATN_CD:'840',TR_MKET_CD:'00',INQR_DVSN_CD:'00'});
     const overseasSecuritiesKrw = number(object(body.output3).evlu_amt_smtl);
+    // Execution-basis paper responses also provide the USD deposit and the broker's FX rate.
+    const currency = (Array.isArray(body.output2) ? rows(body.output2) : []).find(row=>row.crcy_cd==='USD');
+    usd = number(currency?.frcr_dncl_amt_2);
+    fx = number(currency?.frst_bltn_exrt);
+    if (fx!==null && fx<=0) fx=null;
     let totalNavKrw: number|null = null;
     if (h.mode === 'live') {
-      const currency = rows(body.output2).find((row) => row.crcy_cd === 'USD');
-      usd = number(currency?.frcr_dncl_amt_2);
-      fx = number(currency?.frst_bltn_exrt);
       const {body: allocation} = await h.request(KR+'trading/inquire-account-balance','CTRP6548R',
         {...h.account,INQR_DVSN_1:'',BSPR_BF_DT_APLY_YN:''});
       const breakdown = rows(allocation.output1);

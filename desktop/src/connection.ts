@@ -153,7 +153,7 @@ export async function request<T>(
         errorText = "서버에서 이 요청을 허용하지 않았습니다. 접속 주소와 권한을 확인하세요.";
       else if (res.status === 429)
         errorText = "호출 제한에 도달했습니다. 잠시 후 다시 시도하세요.";
-      if ((path.startsWith("/api/strategy/") || path.startsWith("/api/chat-actions/") || path.startsWith("/api/threads") || path === "/api/ax") && res.status !== 401) {
+      if ((path.startsWith("/api/strategy/") || path.startsWith("/api/strategies") || path.startsWith("/api/backtests") || path.startsWith("/api/chat-actions/") || path.startsWith("/api/threads") || path === "/api/ax") && res.status !== 401) {
         const details = await res.json().catch(() => null) as {error?: unknown} | null;
         if (typeof details?.error === "string" && details.error.trim()) errorText = details.error;
       }

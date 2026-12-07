@@ -934,7 +934,8 @@ function details(kind, id) {
       rec.price > 0 &&
       Number.isInteger(rec.quantity) &&
       rec.quantity > 0 &&
-      ["buy", "sell"].includes(rec.side)
+      ["buy", "sell"].includes(rec.side) &&
+      !(rec.side === "buy" && rec.aiGate === "stopped")
     )
       html += form("approve", password(), "표시된 실전 주문 승인");
     dialog(rec.name + " 장전 판단", html, { kind, id, candidate: { ...rec } });

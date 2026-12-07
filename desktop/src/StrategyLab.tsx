@@ -106,8 +106,10 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
   });
   const comment = () => act("comment", async () => {
     if (!run) return;
-    const ai = await call<AiCommentary>("/api/backtests/" + run.id + "/commentary", {});
-    setRun({ ...run, aiCommentary: ai });
+    const id = run.id;
+    const ai = await call<AiCommentary>("/api/backtests/" + id + "/commentary", {});
+    // Another run may be open by now; the answer belongs only to the run it was asked for.
+    setRun((current) => (current && current.id === id ? { ...current, aiCommentary: ai } : current));
   });
   const switchSignals = (on: boolean) => act("signal", async () => {
     if (!draft?.id) return;

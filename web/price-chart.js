@@ -103,8 +103,8 @@ const priceChart = (() => {
     // Won prices are whole numbers; dollar prices show cents.
     const number=new Intl.NumberFormat("ko-KR",{maximumFractionDigits:market==="US"?2:0,minimumFractionDigits:market==="US"?2:0});
     let interval=options.interval&&intervals[options.interval]?options.interval:"1d";
-    let bars=[], cursor=null, loadingOlder=false, error="", page=null, generation=0, disposed=false, timer=0, visible=true, failures=0;
-    let times=[], byTime=new Map();
+    let bars=[], cursor=null, loadingOlder=false, error="", page=null, generation=0, disposed=false, timer=0, olderTimer=0, visible=true, failures=0, refreshSeq=0;
+    let times=[], byTime=new Map(), kbd=null; // kbd: the keyboard cursor's bar time (bar.at), kept across history loads
 
     host.classList.add("price-chart");
     host.tabIndex=0;
@@ -198,7 +198,7 @@ const priceChart = (() => {
         ...(a20!=null?[cell("MA20",number.format(Math.round(a20*100)/100),"pc-ma20")]:[]),
         ...(a60!=null?[cell("MA60",number.format(Math.round(a60*100)/100),"pc-ma60")]:[]));
     }
-    chart.subscribeCrosshairMove(showLegend);
+    chart.subscribeCrosshairMove(p=>{if(kbd==null||p?.time!=null)showLegend(p);});
     chart.timeScale().subscribeVisibleLogicalRangeChange(r=>{
       if(!r)return;
       fit();
@@ -211,12 +211,17 @@ const priceChart = (() => {
       if(ticket!==generation||disposed)throw Object.assign(new Error("stale"),{stale:true});
       return result;
     }
+    /** A page the server is still fetching from KIS: empty, with a retry hint. It does not mean history ended. */
+    const pending=result=>!!result.refreshAfterMs&&!(result.bars?.length);
+    let retryOlder=0;
     async function older() {
-      if(loadingOlder||!cursor||!bars.length)return;
+      if(disposed||loadingOlder||!cursor||!bars.length)return;
+      clearTimeout(olderTimer);
       loadingOlder=true;badge.textContent="이전 봉 불러오는 중";badge.hidden=false;status();
       const ticket=generation;
       try{
         const result=await read(cursor,ticket);
+        if(pending(result)){retryOlder=result.refreshAfterMs;return;}
         cursor=result.nextBefore&&result.nextBefore!==cursor?result.nextBefore:null;
         const before=bars.length;
         bars=merge(bars,result.bars??[]);
@@ -224,29 +229,35 @@ const priceChart = (() => {
         error="";
       }catch(e){if(!e.stale)error=e instanceof Error?e.message:"이전 봉을 불러오지 못했습니다.";}
       finally{
-        if(ticket===generation){
+        if(ticket===generation&&!disposed){
           loadingOlder=false;badge.hidden=!cursor?false:true;
+          if(retryOlder){const wait=retryOlder;retryOlder=0;badge.hidden=false;olderTimer=setTimeout(()=>void older(),Math.max(1000,wait));status();return;}
           chart.applyOptions({timeScale:{fixLeftEdge:!cursor}});
           if(!cursor){badge.textContent="처음 봉까지 표시했습니다";setTimeout(()=>{if(!loadingOlder)badge.hidden=true;},1600);}
           status();
           // Keep loading while the left edge is still near (fast flings, wide zoom).
           const r=chart.timeScale().getVisibleLogicalRange();
-          if(ticket===generation&&cursor&&r&&r.from<40&&!error)setTimeout(()=>void older(),0);
+          if(cursor&&r&&r.from<40&&!error)olderTimer=setTimeout(()=>void older(),0);
         }
       }
     }
     /** Latest page, merged into the bars already shown; tail changes use update() so the view keeps its place. */
     async function refresh() {
       clearTimeout(timer);
-      const ticket=generation;
+      const ticket=generation, seq=++refreshSeq;
       try{
         const result=await read(null,ticket);
+        // A newer refresh started while this one was in flight: its answer wins.
+        if(seq!==refreshSeq)return;
         page=result;failures=0;error="";
         const incoming=result.bars??[];
         const first=incoming[0]?.at;
         const tailOnly=bars.length&&first&&first>=bars[0].at&&incoming.every(b=>b.at>=bars[bars.length-1].at||byTime.has(keyOf(timeOf(b.at,interval,market))));
         if(tailOnly){
           const lastAt=bars[bars.length-1].at, changed=incoming.filter(b=>b.at>=lastAt);
+          // Interior bars that changed (late corrections) need a full repaint; compare before merging.
+          const corrected=incoming.some(b=>{if(b.at>=lastAt)return false;const old=byTime.get(keyOf(timeOf(b.at,interval,market)));
+            return !old||old.open!==b.open||old.high!==b.high||old.low!==b.low||old.close!==b.close||old.volume!==b.volume;});
           bars=merge(bars,incoming);
           times=bars.map(b=>timeOf(b.at,interval,market));byTime=new Map(bars.map((b,i)=>[keyOf(times[i]),b]));
           const a20=average(bars,20),a60=average(bars,60);
@@ -257,26 +268,27 @@ const priceChart = (() => {
             ma20.update(a20[i]==null?{time:t}:{time:t,value:a20[i]});ma60.update(a60[i]==null?{time:t}:{time:t,value:a60[i]});
             if(Number.isFinite(b.volume))volume.update({time:t,value:b.volume,color:b.close>b.open?"rgba(242,97,109,.45)":b.close<b.open?"rgba(92,155,255,.45)":"rgba(138,155,176,.4)"});
           }
-          // Interior bars that changed (late corrections) need a full repaint; it keeps the view.
-          if(incoming.some(b=>b.at<lastAt&&JSON.stringify(b)!==JSON.stringify(bars[bars.indexOf(bars.find(x=>x.at===b.at))])))paint(true);
+          if(corrected)paint(true);
           fit();showLegend(null);
         }else{
-          bars=merge(bars,incoming);cursor??=result.nextBefore;paint(true);
+          const wasEmpty=!bars.length;
+          bars=merge(bars,incoming);cursor??=result.nextBefore;chart.applyOptions({timeScale:{fixLeftEdge:!cursor&&!result.refreshAfterMs}});paint(!wasEmpty);
         }
       }catch(e){if(!e.stale){error=e instanceof Error?e.message:"차트 데이터를 조회할 수 없습니다.";failures++;}}
-      finally{if(ticket===generation){status();schedule();}}
+      finally{if(ticket===generation&&seq===refreshSeq){status();schedule();}}
     }
     function schedule() {
       clearTimeout(timer);
-      if(disposed||!visible||failures>=4)return;
+      if(disposed||!visible)return;
       const wait=page?.refreshAfterMs||(options.isOpen?.()===false?300000:minutes[interval]?30000:75000);
-      timer=setTimeout(()=>void refresh(),Math.max(1000,wait)*2**failures);
+      // Failures back off, capped at five minutes, so a chart recovers by itself when the server does.
+      timer=setTimeout(()=>void refresh(),Math.min(300000,Math.max(1000,wait)*2**Math.min(failures,8)));
     }
     /** Switch interval, keeping the visible time window where the new interval has data. */
     async function select(next, first=false) {
       if(!intervals[next])return;
       const ticket=++generation;
-      clearTimeout(timer);
+      clearTimeout(timer);clearTimeout(olderTimer);retryOlder=0;
       const r=chart.timeScale().getVisibleLogicalRange();
       const span=r&&bars.length?{from:bars[Math.max(0,Math.ceil(r.from))]?.at,to:bars[Math.min(bars.length-1,Math.floor(r.to))]?.at}:null;
       interval=next;error="";page=null;loadingOlder=false;
@@ -287,10 +299,11 @@ const priceChart = (() => {
         page=result;
         // Fill back to the previous window's start (bounded), or at least ~240 bars so scrolling starts smooth.
         while(c&&pages<8&&(all.length<240||(span?.from&&all[0]?.at>span.from))){
-          const more=await read(c,ticket);all=merge(all,more.bars??[]);c=more.nextBefore&&more.nextBefore!==c?more.nextBefore:null;pages++;
+          const more=await read(c,ticket);if(pending(more))break;
+          all=merge(all,more.bars??[]);c=more.nextBefore&&more.nextBefore!==c?more.nextBefore:null;pages++;
         }
         bars=all;cursor=c;failures=0;
-        chart.applyOptions({timeScale:{fixLeftEdge:!cursor}});
+        chart.applyOptions({timeScale:{fixLeftEdge:!cursor&&!pending(result)}});
         paint(true);
         const ts=chart.timeScale();
         const fromIndex=span?.from?bars.findIndex(b=>b.at>=span.from):-1, toIndex=span?.to?bars.findLastIndex(b=>b.at<=span.to):-1;
@@ -300,7 +313,11 @@ const priceChart = (() => {
         else if(!first&&toIndex>=fitBars)ts.setVisibleLogicalRange({from:toIndex-fitBars,to:toIndex});
         else{const n=Math.min(bars.length,Math.max(60,Math.round(canvasHost.clientWidth/9)));ts.setVisibleLogicalRange({from:bars.length-n,to:bars.length-1+ts.options().rightOffset});}
         fit(true);
-      }catch(e){if(!e.stale){error=e instanceof Error?e.message:"차트 데이터를 조회할 수 없습니다.";failures++;}}
+      }catch(e){if(!e.stale){
+        error=e instanceof Error?e.message:"차트 데이터를 조회할 수 없습니다.";failures++;
+        // The previous interval's bars must not mix with the new interval's on the retry.
+        bars=[];cursor=null;page=null;paint(true);
+      }}
       finally{
         if(ticket===generation){
           requestAnimationFrame(()=>host.classList.remove("pc-switching"));
@@ -309,9 +326,27 @@ const priceChart = (() => {
       }
     }
     latest.addEventListener("click",()=>chart.timeScale().scrollToRealTime());
+    // Keyboard: arrows step a bar cursor (legend announces it), PageUp/PageDown pan, +/- zoom, Home/End jump, Esc clears.
+    function stepTo(i){
+      if(!bars.length)return;
+      const k=Math.max(0,Math.min(bars.length-1,i));kbd=bars[k].at;
+      const ts=chart.timeScale(),r=ts.getVisibleLogicalRange();
+      if(r&&(k<r.from+1||k>r.to-1)){const w=r.to-r.from;ts.setVisibleLogicalRange(k<r.from+1?{from:k-2,to:k-2+w}:{from:k+2-w,to:k+2});}
+      legend.setAttribute("aria-live","polite");
+      chart.setCrosshairPosition(bars[k].close,times[k],candles);
+      showLegend({time:times[k]});
+    }
+    host.addEventListener("blur",()=>{kbd=null;legend.setAttribute("aria-live","off");chart.clearCrosshairPosition();showLegend(null);});
     host.addEventListener("keydown",e=>{
       const ts=chart.timeScale();
-      if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();ts.scrollToPosition(ts.scrollPosition()+(e.key==="ArrowRight"?6:-6),true);}
+      if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
+        e.preventDefault();
+        const r=ts.getVisibleLogicalRange();
+        const cur=kbd==null?-1:bars.findIndex(b=>b.at===kbd);
+        stepTo(cur<0?Math.min(bars.length-1,Math.floor(r?.to??bars.length-1)):cur+(e.key==="ArrowRight"?1:-1));
+      }
+      else if(e.key==="PageUp"||e.key==="PageDown"){e.preventDefault();ts.scrollToPosition(ts.scrollPosition()+(e.key==="PageDown"?20:-20),true);}
+      else if(e.key==="Escape"&&kbd!=null){kbd=null;chart.clearCrosshairPosition();showLegend(null);}
       else if(e.key==="+"||e.key==="="||e.key==="-"){e.preventDefault();const s=ts.options().barSpacing;ts.applyOptions({barSpacing:Math.max(1.2,Math.min(40,s*(e.key==="-"?0.8:1.25)))});}
       else if(e.key==="End"||e.key==="Home"){e.preventDefault();if(e.key==="End")ts.scrollToRealTime();else ts.scrollToPosition(-bars.length,true);}
     });
@@ -321,8 +356,8 @@ const priceChart = (() => {
       select:id=>select(id),
       refresh,
       interval:()=>interval,
-      active(value){const was=visible;visible=value;if(value&&!was&&page)void refresh();else if(!value)clearTimeout(timer);},
-      dispose(){disposed=true;++generation;clearTimeout(timer);priceEase.stop();volumeEase.stop();resize.disconnect();chart.remove();host.replaceChildren();},
+      active(value){const was=visible;visible=value;if(value&&!was&&(page||error))void refresh();else if(!value)clearTimeout(timer);},
+      dispose(){disposed=true;++generation;clearTimeout(timer);clearTimeout(olderTimer);priceEase.stop();volumeEase.stop();resize.disconnect();chart.remove();host.replaceChildren();},
     };
   }
   return {intervals,minutes,create,timeOf,merge,average,window:window_,label};

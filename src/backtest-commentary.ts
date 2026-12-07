@@ -28,7 +28,7 @@ export function explainRun(run: RunCard): Explanation {
   const cautions: string[] = [];
 
   if (m.trades === 0) {
-    points.push('이 기간에 진입 조건을 만족한 날이 없어 매매가 한 번도 일어나지 않았습니다. 조건을 완화하거나 기간·종목을 바꿔 보세요.');
+    points.push('이 기간에 체결된 매매가 없습니다. 진입 조건이 한 번도 맞지 않았거나, 1회 투입 금액으로 한 주도 살 수 없었을 수 있습니다. 조건·투입 비율·기간·종목을 확인해 보세요.');
     return { verdict: '매매가 없어 평가할 수 없습니다.', tone: 'weak', points, cautions: ['과거 시세로 계산한 결과이며 앞으로의 수익을 보장하지 않습니다.'] };
   }
   const gap = m.excessPct;
@@ -52,7 +52,7 @@ export function explainRun(run: RunCard): Explanation {
   if (split) points.push(split.state === 'pass' ? '앞쪽(학습) 구간과 최근(검증) 구간 모두 수익이라 특정 시기에만 맞춘 결과일 가능성은 낮습니다.'
     : split.state === 'warn' ? '최근(검증) 구간은 수익이지만 앞쪽 구간은 아니었습니다. 최근 장세에 기대는 규칙일 수 있습니다.'
     : '최근(검증) 구간에서 수익이 나지 않았습니다. 지금 시장에서는 통하지 않을 가능성을 먼저 의심하세요.');
-  if (run.monteCarlo) points.push('매매 순서를 1,000번 섞어 보면 하위 5% 결과는 ' + sign(run.monteCarlo.returnPct.p5) + ', 손실로 끝날 확률은 ' +
+  if (run.monteCarlo) points.push('같은 매매 결과에서 복원 추출로 1,000번 다시 뽑아 보면 하위 5% 결과는 ' + sign(run.monteCarlo.returnPct.p5) + ', 손실로 끝날 확률은 ' +
     run.monteCarlo.lossProbabilityPct.toFixed(1) + '%입니다.');
   if (run.others.length >= 5) {
     const up = run.others.filter((o) => o.totalReturnPct > 0).length, beat = run.others.filter((o) => o.totalReturnPct > o.buyHoldPct).length;

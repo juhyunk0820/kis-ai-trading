@@ -50,7 +50,7 @@ const marketView = (() => {
   function chartShell() {
     return '<div class="chart-toolbar"><h4>가격 차트</h4><div id="chartIntervals" class="controls chart-intervals" role="group" aria-label="봉 간격">'+
       Object.entries(priceChart.intervals).map(([id,label])=>'<button type="button" data-chart-interval="'+id+'">'+label+'</button>').join("")+
-      '</div><small class="chart-hint">끌어서 이동 · 휠로 확대/축소 · 방향키 이동</small></div>'+
+      '</div><small class="chart-hint">끌어서 이동 · 휠로 확대/축소 · 방향키로 봉 보기</small></div>'+
       '<div id="priceChart" aria-label="가격 차트. 끌기·휠·방향키로 이동과 확대"></div><p class="meta" id="chartNotice" role="status"></p>';
   }
   function showChart(){
@@ -157,6 +157,8 @@ const marketView = (() => {
   function refreshView() { if(page==="markets" && snapshot) draw(byId("data"),snapshot); }
   function stopDetail(){
     ++serial;chartView?.dispose();chartView=null;chartStatus=null;bookWatch?.dispose();bookWatch=null;
+    // The detail markup is rebuilt (and the chart mounted again) on the next draw, even for the same symbol.
+    const root=byId("marketSelected");if(root)root.dataset.symbol="";
     selected="";bookError="";chartPhase=undefined;detail=book=sources=health=null;detailMessage="";
   }
   function leave(){stopDetail();++searchSerial;searchMessage="";}

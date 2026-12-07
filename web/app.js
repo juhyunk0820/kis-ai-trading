@@ -590,7 +590,10 @@ function reports(s) {
   const delays = (s.reportDelays || []).map((d) =>
     row((s.dailySchedule || []).find((slot) => slot.kind === d.kind)?.title || "보고서", d.day, d.message),
   ).join("");
-  return schedule ? panel("정기 발행 일정", schedule + delays) : "";
+  const enabled = s.scheduledReportsEnabled !== false;
+  const state = row("자동 발행", "", enabled ? "활성" : "중지");
+  return panel("정기 발행 일정", state + (enabled ? schedule + delays : ""),
+    s.canManageStrategy ? detailButton("report-settings", "", "보고서 발행 설정") : "");
 }
 function account(s) {
   const status = (id, label) => {
@@ -729,6 +732,24 @@ function dialog(title, markup, ctx) {
 function details(kind, id) {
   const s = snapshot;
   if (!s) return;
+  if (kind === "report-settings") {
+    const ctx = {kind};
+    dialog("보고서 발행 설정", note("설정을 불러오는 중…"), ctx);
+    void request("/api/report-settings").then(policy=>{
+      if (dialogContext !== ctx) return;
+      ctx.policy = policy;
+      const fields = policy.formats.map(({kind,title})=>"<label>"+esc(title)+
+        '<textarea name="'+esc(kind)+'" rows="3" maxlength="'+esc(policy.maxLength)+
+        '" placeholder="기본 양식">'+esc(policy.prompts[kind] ?? "")+"</textarea></label>").join("");
+      dialog("보고서 발행 설정", form("report-settings",
+        '<label>정기 발행 상태<select name="enabled"><option value="on"'+(policy.enabled?" selected":"")+
+        '>활성</option><option value="off"'+(!policy.enabled?" selected":"")+'>중지</option></select></label>'+
+        note("중지 중 지난 예약은 건너뜁니다. 수동 생성과 AX 요청은 계속 사용할 수 있습니다.")+
+        note("프롬프트로 AI 해설의 제목, 구성, 길이를 정할 수 있습니다. 비워 두면 기본 양식을 사용합니다.")+
+        fields, "설정 저장"), ctx);
+    }).catch(e=>{if (dialogContext === ctx) byId("dialogError").textContent = e.message;});
+    return;
+  }
   if (kind === "report") return archiveView.detail("reports", id);
   const all = {
     holding: s.holdings,
@@ -945,6 +966,14 @@ async function submitAction(event) {
       case "report":
         path = "report";
         body = {};
+        break;
+      case "report-settings":
+        path = "report-settings";
+        body = {
+          expectedVersion: ctx.policy.version,
+          enabled: values.enabled === "on",
+          prompts: Object.fromEntries(ctx.policy.formats.map(({kind})=>[kind, values[kind]])),
+        };
         break;
       case "times": {
         const times = values.times

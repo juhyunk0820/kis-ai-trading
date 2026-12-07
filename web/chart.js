@@ -17,7 +17,7 @@ const stockChart = (() => {
     return clockFormats.get(key).format(new Date(at));
   }
   const maxSpacing={"1m":14,"5m":16,"15m":18,"1h":20,"1d":20,"1w":22,"1mo":24,"1y":30};
-  function plot(bars, width, height, selected, interval="1d") {
+  function plot(bars, width, height, selected, interval="1d", background) {
     if (!bars.length || width < 8 || height < 8) return null;
     const complete = b=>[b.open,b.high,b.low,b.close].every(Number.isFinite) &&
       b.low <= Math.min(b.close,b.open) && b.high >= Math.max(b.close,b.open);
@@ -63,6 +63,7 @@ const stockChart = (() => {
     const guides = [top,(top+bottom)/2,bottom].map(value=>({y:y(value),label:digits.format(value)}));
     const dot = {x:x(index),y:y(bars[index].close)};
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'" viewBox="0 0 '+width+' '+height+'" preserveAspectRatio="none">'+
+      (/^#[0-9a-f]{6}$/i.test(background) ? '<rect width="'+width+'" height="'+height+'" fill="'+background+'"/>' : '')+
       guides.map(g=>'<path d="M0 '+g.y.toFixed(2)+'H'+width+'" stroke="#78928b" stroke-opacity=".35"/>').join("")+
       candles+(path ? '<path d="'+path+'" fill="none" stroke="#299178" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>' : "")+dots+
       (selected!=null ? '<path d="M'+dot.x.toFixed(2)+' 0V'+height+'" stroke="#907845" stroke-width="1"/>' : "")+

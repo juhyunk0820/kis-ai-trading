@@ -12,6 +12,7 @@ const health = await endpoint('/health');
 assert.equal(health.status, 200);
 assert.equal((await health.json()).mode, 'fixture');
 assert.equal((await endpoint('/api/snapshot')).status, 401);
+assert.equal((await endpoint('/api/report-settings')).status, 401);
 assert.equal((await endpoint('/api/lab/reports')).status, 401);
 for (const path of ['/api/archive/reports','/api/archive/questions','/api/market/KR/005930','/api/market/US/AAPL/sources'])
   assert.equal((await endpoint(path)).status, 401, path);
@@ -40,6 +41,9 @@ if (stage === 'production') {
   assert.equal(allocation.items.find(item=>item.kind==='cash').weightPct,20);
   assert.ok(Math.abs(allocation.items.reduce((sum,item)=>sum+item.weightPct,0)-100)<1e-8);
   assert.equal(account.dailySchedule.length, 3);
+  assert.equal(typeof account.scheduledReportsEnabled,'boolean');
+  assert.equal((await endpoint('/api/report-settings',{headers})).status,403);
+  assert.equal((await endpoint('/api/report-settings',{method:'POST',headers:{...headers,'content-type':'application/json'},body:'{}'})).status,403);
   assert.deepEqual(account.automation.markets.map(m => m.market), ['KR','US']);
   assert.equal((await endpoint('/api/archive/questions',{headers})).status, 403);
   const archive = await (await endpoint('/api/archive/reports',{headers})).json();

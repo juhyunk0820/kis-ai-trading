@@ -48,7 +48,7 @@ const archiveView = (() => {
     try {
       const d = await request("/api/archive/" + type + "/" + encodeURIComponent(id));
       if (!current()) return;
-      const state = type === "reports" ? (d.status === "pending" ? "AI 해설 대기" : label(d)) : status(d.status);
+      const state = type === "reports" ? (d.status === "paused" ? "AI 해설 중지" : d.status === "pending" ? "AI 해설 대기" : label(d)) : status(d.status);
       dialog(d.title, note([clock(d.scheduledFor || d.asOf), state].filter(Boolean).join(" · ")) +
         (d.body ? markdown(d.blocks, d.body) : note(status(d.status))) + refList(d.sources), ctx);
     } catch (e) { if (current()) byId("dialogError").textContent = e.message; }
@@ -57,7 +57,7 @@ const archiveView = (() => {
     const questions = section === "questions";
     byId("archiveRows").innerHTML = rows.length ? rows.map(r => {
       const metadata = [clock(r.scheduledFor || r.asOf), questions ? status(r.status) : label(r),
-        !questions && r.status === "pending" ? "AI 해설 대기" : ""].filter(Boolean).join(" · ");
+        !questions && r.status === "paused" ? "AI 해설 중지" : !questions && r.status === "pending" ? "AI 해설 대기" : ""].filter(Boolean).join(" · ");
       return '<div class="row"><div><strong>' + esc(r.title) + '</strong><small>' + esc(metadata) +
         '</small></div><button type="button" class="ref" data-archive-id="' + esc(r.id) + '">' +
         (questions ? "답변 열기" : "평가서 열기") + '</button></div>';

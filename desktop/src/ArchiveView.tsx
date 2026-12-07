@@ -74,7 +74,7 @@ export function ArchiveView({ session, refreshKey, initialId="" }: { session: Se
     if (query === search.trim()) void load(null);
     else setQuery(search.trim());
   }
-  const pretty = (r: Item) => [time(r.scheduledFor || r.asOf), categories.find(c => c.id === r.kind)?.label, r.status==="pending"?"AI 해설 대기":""].filter(Boolean).join(" · ");
+  const pretty = (r: Item) => [time(r.scheduledFor || r.asOf), categories.find(c => c.id === r.kind)?.label, r.status==="paused"?"AI 해설 중지":r.status==="pending"?"AI 해설 대기":""].filter(Boolean).join(" · ");
   return <Box title="평가서 보관함">
     <View style={s.buttons}>
       <Button secondary disabled={loading} onPress={() => void load(null)}>새로고침</Button>

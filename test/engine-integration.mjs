@@ -15,7 +15,7 @@ globalThis.fetch=async()=>{throw Error('External HTTP is disabled in the engine 
 const schema='test_engine_'+randomUUID().replaceAll('-','');
 process.env.PGOPTIONS='-c search_path='+schema;
 const {db,initDb}=await import('/app/src/db.ts');
-const {sendIntent,reconcile,linkReceipt}=await import('/app/src/execution.ts');
+const {sendIntent,reconcile,linkReceipt,tradeSession}=await import('/app/src/execution.ts');
 const {recordQuote,recordBalance,saveUniverse,saveHistory,scanItems}=await import('/app/src/market-data.ts');
 const {runAction}=await import('/app/src/service.ts');
 const {snapshot}=await import('/app/src/snapshot.ts');
@@ -146,5 +146,54 @@ try {
   const {reports: editions} = await publishedLabReports();
   assert.deepEqual(editions.map(r=>r.kind).sort(), ['market_brief','portfolio_review','trade_review']);
   assert.ok(editions.every(r=>r.periodDate===date && r.body.length>0 && r.analysisStatus==='ready'));
+  const {readReportPolicy,reportFormats,saveReportPolicy} = await import('/app/src/report-policy.ts');
+  const {finishDailyReport} = await import('/app/src/daily-report.ts');
+  const {makeReport} = await import('/app/src/ax.ts');
+  const prompts = Object.fromEntries(reportFormats.map(f=>[f.kind,f.title+' 형식']));
+  const edition = await finishDailyReport({title:'test',lines:['검증된 수치'],sources:['fact-1'],
+    facts:[{ref:'fact-1',data:42}]},'paper',syntheticKey,async(_url,init)=>{
+    const body=JSON.parse(init.body), input=JSON.parse(body.input);
+    assert.equal(input.formatPrompt,prompts.market_brief);
+    assert.equal(input.facts[0].data,42);
+    return Response.json({status:'completed',output:[{type:'message',content:[
+      {type:'output_text',text:JSON.stringify({summary:'## 오너 양식',evidence:['fact-1']})}
+    ]}]});
+  },prompts.market_brief);
+  assert.match(edition.body,/^## 오너 양식[\s\S]+검증된 수치/);
+  const pendingId='R-market_brief-2026-12-03';
+  await db.query("UPDATE reports SET analysis_status='pending' WHERE id=$1",[pendingId]);
+  const beforePause = await readReportPolicy();
+  const paused = await saveReportPolicy({expectedVersion:beforePause.version, enabled:false, prompts});
+  assert.equal(paused.enabled,false);
+  assert.deepEqual(paused.prompts,prompts);
+  await assert.rejects(saveReportPolicy({expectedVersion:beforePause.version,enabled:true,prompts}),e=>e.status===409);
+  assert.equal((await db.query('SELECT analysis_status FROM reports WHERE id=$1',[pendingId])).rows[0].analysis_status,'paused');
+  await makeReport('R-CLOSE-KR-suppressed','마감 일지',{kind:'market_close',at:due});
+  assert.equal((await db.query("SELECT 1 FROM reports WHERE id='R-CLOSE-KR-suppressed'")).rowCount,0);
+  const manual = await runAction('/api/report',{},()=>{});
+  assert.equal(manual.status,201);
+  await publishDueReports(new Date('2026-12-04T09:00:00+09:00'),()=>{});
+  assert.equal((await publishedLabReports()).reports.length,3);
+  const resumed = await saveReportPolicy({expectedVersion:paused.version,enabled:true,prompts});
+  // Set the resume boundary on the fixture's calendar so this check is independent of the CI clock.
+  assert.ok(resumed.resumeAfter instanceof Date);
+  await db.query("UPDATE report_policy SET resume_after='2026-12-04T12:00:00+09'");
+  await publishDueReports(new Date('2026-12-04T18:00:00+09:00'),()=>{});
+  const next = (await publishedLabReports()).reports.filter(r=>r.periodDate==='2026-12-04');
+  assert.deepEqual(next.map(r=>r.kind).sort(),['portfolio_review','trade_review']);
+
+  // Reconcile the synthetic lost receipt first. Automatic executions block while an outcome is unknown.
+  const receipt = async()=>[{...(await gateway.executions())[0],brokerOrderId:'0022',limitPrice:70000}];
+  assert.equal(await linkReceipt({...gateway,executions:receipt},unresolved,'0022'),true);
+  // Keep the single model-produced candidate as the only unsent candidate in this closed fixture.
+  await db.query("DELETE FROM candidates WHERE id='C3'");
+  const beforeAuto=posts;
+  drop=false;
+  assert.deepEqual(await tradeSession(gateway,'paper','KR',date,now),{});
+  assert.equal(posts,beforeAuto+1);
+  assert.deepEqual(await tradeSession(gateway,'paper','KR',date,now),{});
+  assert.equal(posts,beforeAuto+1);
+  const plannedOrder=(await db.query("SELECT o.status,o.quantity,o.broker_id FROM orders o JOIN candidates c ON c.id=o.candidate_id WHERE c.strategy_version=2")).rows[0];
+  assert.deepEqual(plannedOrder,{status:'open',quantity:4,broker_id:String(posts).padStart(4,'0')});
   console.log('Isolated PostgreSQL passed: model planning, duplicate plan suppression, fresh quotes, session expiry, funding, concurrent sends, live gate, cumulative fills, lost receipts, AX and reports.');
 }finally{await db.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');await db.end();}

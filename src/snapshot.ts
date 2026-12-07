@@ -51,8 +51,8 @@ export async function snapshot() {
     const state = await q('SELECT key,value,updated_at AS "updatedAt" FROM worker_state ORDER BY key');
     const automation = await readAutomationStatus(c, {running:settings.running, liveEnabled:settings.live_enabled, mode}, state);
     const reportDelays = await q(`SELECT j.kind,j.period_date::text AS day,j.last_error AS message
-      FROM daily_report_jobs j LEFT JOIN reports r ON r.id=j.id
-      WHERE j.last_error IS NOT NULL AND (r.id IS NULL OR r.analysis_status='pending')
+      FROM daily_report_jobs j LEFT JOIN reports r ON r.id=j.id CROSS JOIN report_policy p
+      WHERE p.enabled AND (p.resume_after IS NULL OR j.scheduled_for>p.resume_after) AND j.last_error IS NOT NULL AND (r.id IS NULL OR r.analysis_status='pending')
       ORDER BY j.scheduled_for DESC,j.kind LIMIT 3`);
     const cash = v?.cash_krw == null ? null : Number(v.cash_krw);
     const nav = v?.nav == null ? null : Number(v.nav);
@@ -82,6 +82,7 @@ export async function snapshot() {
       running: settings.running,
       liveEnabled: settings.live_enabled,
       reportTimes: settings.report_times,
+      scheduledReportsEnabled: (await q('SELECT enabled FROM report_policy WHERE singleton'))[0].enabled as boolean,
       dailySchedule,
       reportDelays,
     };

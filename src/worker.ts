@@ -8,7 +8,7 @@ import { createSbhPoller } from './sbh-news.ts';
 import { MarketFeed } from './feed.ts';
 import { KisClient } from './kis/client.ts';
 import { setState } from './market-data.ts';
-import { marketClock } from './market-calendar.ts';
+import { isPlanningWindow, marketClock } from './market-calendar.ts';
 import { tradeSession, reconcile } from './execution.ts';
 import { planSession } from './strategy.ts';
 
@@ -80,7 +80,30 @@ export async function startWorker(changed: () => void) {
     for (const market of ['KR', 'US'] as const) {
       if (closed || leader !== owner) return;
       const session = marketClock(market, now);
-      let stage: 'decision' | 'reconcile' | 'execution' = 'reconcile';
+      if (controls.running && isPlanningWindow(session, now, mode === 'paper') &&
+          (planRetry.get(market) ?? 0) <= Date.now()) {
+        try {
+          if (secrets.openai) {
+            const plan = await planSession(secrets.openai, market, session.date);
+            if (plan && 'waiting' in plan) {
+              await observe('decision-' + market, {day:session.date, ok:false, message:plan.waiting});
+            } else if (plan) {
+              await observe('trading-' + market, {ok:true, message:(session.phase === 'pre' ? '장전' : '개장 후 복구') +
+                ' 판단 완료 · 선정 ' + plan.picks + '건', day:session.date});
+            }
+          } else {
+            await observe('decision-' + market, {day:session.date, ok:false, message:'OpenAI 모델과 키 등록 대기'});
+          }
+        } catch (error) {
+          planRetry.set(market, Date.now() + 1000 * (error instanceof ModelRequestError ? error.retrySeconds : 30));
+          const message = error instanceof ModelRequestError ? error.message : 'AI 판단 결과 확인 대기';
+          const state = {day:session.date, ok:false, stage:'decision', message};
+          await observe('decision-' + market, state);
+          await observe('trading-' + market, state);
+        }
+      }
+      if (closed || leader !== owner) return;
+      let stage: 'reconcile' | 'execution' = 'reconcile';
       try {
         if (session.phase === 'open' && controls.running) {
           await reconcile(gateway, market, session.date);
@@ -88,24 +111,6 @@ export async function startWorker(changed: () => void) {
             stage = 'execution';
             const holds = await tradeSession(gateway, mode, market, session.date);
             await observe('execution-' + market, { day: session.date, ok: true, holds });
-          }
-        } else if (
-          session.phase === 'pre' &&
-          session.open &&
-          Date.parse(session.open) - now.getTime() <= 30 * 60_000 &&
-          controls.running &&
-          (planRetry.get(market) ?? 0) <= Date.now()
-        ) {
-          stage = 'decision';
-          if (secrets.openai) {
-            const plan = await planSession(secrets.openai, market, session.date);
-            if (plan && 'waiting' in plan) {
-              await observe('decision-' + market, {day: session.date, ok:false, message:plan.waiting});
-            } else if (plan) {
-              await setState('trading-'+market, {ok:true, message:'장전 판단 완료 · 선정 '+plan.picks+'건', day:session.date});
-            }
-          } else {
-            await observe('decision-' + market, {day:session.date, ok:false, message:'OpenAI 모델과 키 등록 대기'});
           }
         }
         if (!controls.running || session.phase !== 'open') {
@@ -122,14 +127,11 @@ export async function startWorker(changed: () => void) {
               await reconcile(gateway, market, session.date);
           });
         }
-      } catch (error) {
-        if (error instanceof ModelRequestError) planRetry.set(market, Date.now()+error.retrySeconds*1000);
-        const message = error instanceof ModelRequestError ? error.message : {
-          decision: '장전 판단 결과 확인 대기', reconcile: 'KIS 주문·체결 대사 자료 확인 대기', execution: '주문 전 검사·전송 결과 확인 대기',
-        }[stage];
-        const state = { ok:false, day:session.date, stage, message };
-        await observe((stage === 'decision' ? 'decision-' : 'execution-') + market, state);
-        await setState('trading-' + market, state);
+      } catch {
+        const message = stage === 'reconcile' ? 'KIS 주문·체결 대사 자료 확인 대기' : '주문 전 검사·전송 결과 확인 대기';
+        const state = {ok:false, day:session.date, stage, message};
+        await observe('execution-' + market, state);
+        await observe('trading-' + market, state);
       }
     }
     if (closed || leader !== owner) return;

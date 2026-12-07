@@ -35,10 +35,22 @@ export type Preview = {
   instructions: string;
   input: {
     market: StrategyMarket; day: string; coverage: {recent: number; total: number};
-    inputs: {ref: string; symbol: string; company: string; changePct: number; volume: number | null; held: number | null; estimatedCashShares: number | null}[];
+    inputs: {ref: string; symbol: string; company: string; changePct: number; volume: number | null; held: number | null;
+      estimatedCashShares: number | null; buyAllowed?: false; risk?: string[]}[];
     news: {id: string; title: string}[];
+    feedback?: FeedbackSummary;
   };
+  riskRule?: {heldSymbols: number; disclosuresFetchedAt: string | null} | null;
 };
+export type FeedbackStats = {count: number; fillRate: number | null; avg1dPct?: number | null; avg5dPct?: number | null; avg20dPct?: number | null; hit5dPct?: number | null};
+export type FeedbackSummary = {windowDays: number; all: FeedbackStats; buy: FeedbackStats; sell: FeedbackStats};
+/** One line for the owner: how the last 90 days of pre-open decisions turned out. */
+export function feedbackLine(f: FeedbackSummary | undefined): string {
+  if (!f) return "지난 판단 성과 · 최근 90일 AI 판단 없음";
+  const pct = (v: number | null | undefined) => (v == null ? "미확인" : (v > 0 ? "+" : "") + v + "%");
+  return "지난 판단 성과(" + f.windowDays + "일) · " + f.all.count + "건 · 체결률 " + pct(f.all.fillRate).replace("+", "") +
+    " · 5거래일 평균 " + pct(f.all.avg5dPct) + " · 5거래일 적중 " + pct(f.all.hit5dPct).replace("+", "");
+}
 export type DecisionTest = {
   market: StrategyMarket; day: string; model: string; simulated: boolean;
   picks: {ref: string; symbol: string; company: string; side: "buy" | "sell"; quantity: number; limitPct: number; price: number; reason: string}[];

@@ -40,7 +40,7 @@ export function automationSession(market: Market, now: Date) {
 
 const holdsDescription: Record<string,string> = {
   power: '매매 가능 수량 확인', quote: '최신 시세 확인', blocked: '주문 조건 재확인',
-  closed: '정규장 종료', invalid: '수량·지정가 검증',
+  closed: '정규장 종료', invalid: '수량·지정가 검증', risk: '위험 공시로 매수 보류',
 };
 
 export function presentMarketAutomation(

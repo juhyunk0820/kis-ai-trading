@@ -11,6 +11,7 @@ import { setState } from './market-data.ts';
 import { isPlanningWindow, marketClock } from './market-calendar.ts';
 import { tradeSession, reconcile } from './execution.ts';
 import { planSession } from './strategy.ts';
+import { collectDisclosures } from './dart.ts';
 
 let current: KisClient | null = null;
 export function currentBroker() {
@@ -137,6 +138,9 @@ export async function startWorker(changed: () => void) {
     if (closed || leader !== owner) return;
     await data.tick(now);
     await data.task('headlines', 2 * 3600_000, collectHeadlines);
+    const dartKey = secrets.dart?.apiKey;
+    if (typeof dartKey === 'string' && /^[0-9A-Za-z]{40}$/.test(dartKey))
+      await data.task('disclosures', 30 * 60_000, () => collectDisclosures(dartKey));
     await setState('worker', { ok: true, message: '서버 작업 실행 중' });
     changed();
   }

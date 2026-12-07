@@ -17,3 +17,13 @@ CREATE TABLE IF NOT EXISTS sector_codes (
   division text NOT NULL, code text NOT NULL, name text NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(division,code)
 );
+-- DART filings of KOSPI·KOSDAQ companies. category/severity mark risk filings (src/dart.ts).
+CREATE TABLE IF NOT EXISTS disclosures (
+  receipt_no text PRIMARY KEY, market text NOT NULL DEFAULT 'KR', symbol text NOT NULL, corp_name text NOT NULL,
+  report_name text NOT NULL, filer text NOT NULL, received_date date NOT NULL, remark text NOT NULL DEFAULT '',
+  category text, severity text CHECK (severity IN ('block','caution')),
+  fetched_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS disclosures_symbol ON disclosures(market,symbol,received_date DESC);
+CREATE INDEX IF NOT EXISTS disclosures_risk ON disclosures(received_date) WHERE category IS NOT NULL;
+CREATE TABLE IF NOT EXISTS disclosure_days (day date PRIMARY KEY, fetched_at timestamptz NOT NULL, rows integer NOT NULL);

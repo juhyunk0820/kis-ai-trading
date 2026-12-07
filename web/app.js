@@ -5,6 +5,7 @@ const titles = {
   portfolio: "포트폴리오",
   assets: "보유 자산",
   markets: "시장·후보",
+  gurus: "구루 포트폴리오",
   signals: "시그널",
   lab: "전략 만들기",
   library: "전략 보관함",
@@ -202,6 +203,7 @@ function signOut() {
   strategyEditor.reset();
   labView.reset();
   signalsView.reset();
+  gurusView.reset();
   marketView.reset();
   archiveView.reset();
   byId("archive").hidden = true;
@@ -334,13 +336,15 @@ async function refresh() {
     if (id === epoch) loading = false;
   }
 }
-// Renewal IA: pages are grouped under the six top-level menus. 시그널 arrives with the signals screen.
+// Renewal IA: pages are grouped under the six top-level menus.
 const ownerPages = new Set(["signals", "strategy", "lab", "library"]);
+// Pages that draw their own section instead of the shared data/actions area.
+const ownSection = new Set([...ownerPages, "gurus"]);
 const menuGroups = [
   ["홈", ["home"]],
   ["시그널", ["signals"]],
   ["전략", ["lab", "library", "strategy"]],
-  ["시장", ["markets"]],
+  ["시장", ["markets", "gurus"]],
   ["내 투자", ["portfolio", "assets", "journal", "ax"]],
   ["설정", ["account"]],
 ];
@@ -382,11 +386,13 @@ function navigate(to) {
   byId("strategy").hidden = page !== "strategy";
   byId("lab").hidden = page !== "lab" && page !== "library";
   byId("signals").hidden = page !== "signals";
-  byId("data").hidden = ownerPages.has(page);
-  byId("actions").hidden = ownerPages.has(page);
+  byId("gurus").hidden = page !== "gurus";
+  byId("data").hidden = ownSection.has(page);
+  byId("actions").hidden = ownSection.has(page);
   if (page === "strategy") strategyEditor.open();
   if (page === "lab" || page === "library") void labView.open(page);
   if (page === "signals") signalsView.open();
+  if (page === "gurus") gurusView.open();
   drawData();
   drawActions();
 }
@@ -654,7 +660,7 @@ function drawData() {
   byId("status").textContent = modes[s.mode];
   byId("stamp").textContent = "평가 기준 " + clock(s.asOf);
   tapeView.draw(byId("tape"), s.tape);
-  if (ownerPages.has(page)) return;
+  if (ownSection.has(page)) return;
   if (page === "markets") {
     const quotes = tapeView.section(s.tape);
     if (byId("marketIndices")._markup !== quotes) byId("marketIndices").innerHTML = byId("marketIndices")._markup = quotes;

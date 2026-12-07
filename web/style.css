@@ -1166,3 +1166,30 @@ select {
 .sig-numbers div { display: grid; gap: 2px; }
 .sig-edit input { width: 120px; }
 [role="tab"][aria-selected="true"] { border-color: var(--mint); color: white; }
+/* 구루 포트폴리오 */
+.guru-group { margin: 22px 0 8px; font-size: 15px; color: var(--muted); }
+.guru-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 10px; }
+.guru-card { display: grid; gap: 4px; text-align: left; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2, #1d3049); color: inherit; font: inherit; cursor: pointer; }
+.guru-card:hover, .guru-card:focus-visible { border-color: var(--mint); }
+.guru-name { font-weight: 700; font-size: 16px; }
+.guru-figure { display: flex; align-items: baseline; gap: 8px; }
+.guru-figure b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.guru-stale, .guru-warn { color: var(--warn); font-size: 12px; }
+.guru-warn { border: 1px solid var(--warn); border-radius: 6px; padding: 8px 12px; background: rgba(243, 201, 119, 0.08); }
+.guru-head h2 { margin: 12px 0 4px; }
+.guru-head p { margin: 2px 0; }
+.guru-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
+.guru-summary div { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.guru-summary b { font-size: 19px; font-variant-numeric: tabular-nums; }
+.guru-table { width: 100%; border-collapse: collapse; margin: 10px 0; font-variant-numeric: tabular-nums; }
+.guru-table th, .guru-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.guru-table th { color: var(--muted); font-weight: 500; font-size: 12px; }
+.guru-bar { display: inline-block; width: 80px; height: 6px; border-radius: 3px; background: var(--nav); vertical-align: middle; overflow: hidden; }
+.guru-bar i { display: block; height: 100%; background: var(--mint); }
+.guru-change { font-size: 12px; padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
+.guru-change.new, .guru-change.added { color: var(--up); background: rgba(242, 97, 109, 0.15); }
+.guru-change.reduced, .guru-change.sold { color: var(--down); background: rgba(92, 155, 255, 0.15); }
+.chip.mine { color: var(--mint); border-color: var(--mint); font-size: 11px; padding: 1px 6px; }
+.chip[aria-pressed="true"] { border-color: var(--mint); color: var(--mint); }
+.guru-options { margin-top: 12px; }
+.guru-options summary { cursor: pointer; color: var(--muted); }

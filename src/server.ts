@@ -1,9 +1,10 @@
 import { marketOverview } from './market-overview.ts';
+import { createStrategy, LabError, listStrategies, readRun, readStrategy, runBacktest, updateStrategy } from './strategy-lab.ts';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { WebSocketServer, WebSocket } from 'ws';
 import { authorized, authorizedReportReader, createSession, revoke, validPassword } from './auth.ts';
-import { db, initDb } from './db.ts';
+import { db, initDb, transaction } from './db.ts';
 import { credentials, demoEnabled, mode, port } from './config.ts';
 import { snapshot } from './snapshot.ts';
 import { runAction, startWorker } from './service.ts';
@@ -159,6 +160,22 @@ const server = http.createServer(async (req, res) => {
       const article = await db.query('SELECT id,title,summary,source_url AS url,as_of AS "asOf" FROM research WHERE id=$1', [path.slice('/api/news/'.length)]);
       return reply(res, article.rowCount ? 200 : 404, article.rows[0] ?? {error:'보관된 기사를 찾을 수 없습니다.'});
     }
+    // 전략 만들기·백테스트·보관함 (owner only: rules and results describe the owner's trading).
+    const labRoute = /^\/api\/(strategies|backtests)(?:\/(\d{1,18}))?$/.exec(path ?? '');
+    if (labRoute) {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
+      const [, kind, id] = labRoute;
+      if (kind === 'strategies' && !id && method === 'GET') return reply(res, 200, {items: await listStrategies(db)});
+      if (kind === 'strategies' && id && method === 'GET') return reply(res, 200, await readStrategy(db, id));
+      if (kind === 'backtests' && id && method === 'GET') return reply(res, 200, await readRun(db, id));
+      const allowed = kind === 'strategies' ? (id ? 'PUT' : 'POST') : (id ? null : 'POST');
+      if (method !== allowed) return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      const input = await body(req, 64 * 1024);
+      const result = kind === 'backtests' ? await transaction((c) => runBacktest(c, input))
+        : await transaction((c) => (id ? updateStrategy(c, id, input) : createStrategy(c, input)));
+      changed();
+      return reply(res, id || kind === 'backtests' ? 200 : 201, result);
+    }
     const overviewRoute = /^\/api\/market-overview\/(KR|US)$/.exec(path ?? '');
     if (overviewRoute) {
       if (method !== 'GET') return reply(res, 405, {error:'시장 개관 조회 전용입니다.'});
@@ -235,9 +252,9 @@ const server = http.createServer(async (req, res) => {
     }
     return reply(res, 404, { error: '경로를 찾을 수 없습니다.' });
   } catch (e) {
-    return reply(res, e instanceof InputError || e instanceof StrategyError || e instanceof ReportPolicyError ? e.status : 503, {
+    return reply(res, e instanceof InputError || e instanceof StrategyError || e instanceof ReportPolicyError || e instanceof LabError ? e.status : 503, {
       error:
-        e instanceof InputError || e instanceof StrategyError || e instanceof ReportPolicyError ? e.message : '처리할 수 없습니다. 서비스와 데이터 연결 상태를 확인하세요.',
+        e instanceof InputError || e instanceof StrategyError || e instanceof ReportPolicyError || e instanceof LabError ? e.message : '처리할 수 없습니다. 서비스와 데이터 연결 상태를 확인하세요.',
     });
   }
 });

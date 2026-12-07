@@ -22,6 +22,7 @@ import { Button, Box } from "./controls";
 import { MarketView } from "./MarketView";
 import { MarketQuotes, TapeStrip } from "./MarketTape";
 import { MarketOverview } from "./MarketOverview";
+import { StrategyLab } from "./StrategyLab";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
 import { ArchiveView } from "./ArchiveView";
@@ -68,13 +69,14 @@ const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
 const menus = [
   "운용 데스크", "포트폴리오", "보유 자산", "시장·후보",
-  "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
+  "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
 ] as const;
 type Page = (typeof menus)[number];
 // Renewal IA: pages are grouped under the six top-level menus. 시그널 arrives with the signals screen.
+const ownerPages = new Set<Page>(["전략 만들기", "전략 보관함", "전략 설정"]);
 const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
   ["홈", ["운용 데스크"]],
-  ["전략", ["전략 설정"]],
+  ["전략", ["전략 만들기", "전략 보관함", "전략 설정"]],
   ["시장", ["시장·후보"]],
   ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AX·보고서"]],
   ["설정", ["운영·계좌"]],
@@ -577,7 +579,7 @@ function Dashboard({
         <Text style={s.brand}>운용 데스크</Text>
         <ScrollView style={s.navScroll} contentContainerStyle={s.navList}>
           {menuGroups.map(([group, items]) => {
-            const shown = items.filter((item) => item !== "전략 설정" || data?.canManageStrategy === true);
+            const shown = items.filter((item) => !ownerPages.has(item) || data?.canManageStrategy === true);
             return shown.length === 0 ? null : (
               <View key={group} style={s.navGroup}>
                 {!compact && <Text style={s.navGroupText}>{group}</Text>}
@@ -663,6 +665,9 @@ function Dashboard({
               ) : null}
               <TapeStrip tape={data.tape} />
               {page === "운용 데스크" && home}
+              {data.canManageStrategy === true && (page === "전략 만들기" || page === "전략 보관함") && (
+                <StrategyLab session={session} mode={page === "전략 보관함" ? "library" : "make"} onExpired={logout} onOpen={() => change("전략 만들기")} />
+              )}
               {openedStrategy && data.canManageStrategy === true && (
                 <View style={page === "전략 설정" ? undefined : {display: "none"}}>
                   <StrategySettings session={session} onExpired={logout} active={page === "전략 설정"} fixture={data.mode === "fixture"} />

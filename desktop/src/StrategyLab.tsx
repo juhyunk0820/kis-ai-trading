@@ -1,6 +1,6 @@
 import { theme } from "./theme";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from "react-native";
 import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
 import { groupLines, pct, sample, type Rules } from "./strategy-lab-text";
@@ -19,7 +19,10 @@ type Run = {
   others: { symbol: string; name: string; totalReturnPct: number; buyHoldPct: number; trades: number }[];
   monteCarlo: { returnPct: { p5: number; p50: number; p95: number }; lossProbabilityPct: number } | null;
   assumptions: { capital: number; costs: { buyPct: number; sellPct: number; sellTaxPct: number; slippagePct: number } };
+  explanation?: { verdict: string; tone: "good" | "mixed" | "weak"; points: string[]; cautions: string[] };
+  aiCommentary?: AiCommentary | null;
 };
+type AiCommentary = { summary: string; strengths: string[]; weaknesses: string[]; tryNext: string[]; model: string; createdAt: string };
 type Item = { id: string; name: string; market: "KR" | "US"; status: string; pinned: boolean; version: number; runId: string | null; grade: string | null;
   scoreStatus?: ScoreStatus | null; pausedReason?: string | null; pendingProposals?: number;
   summary: { name?: string; totalReturnPct: number; maxDrawdownPct: number; trades: number } | null };
@@ -101,6 +104,11 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
     await reloadDraft(draft);
     setReviewNote(r.status === "approved" ? "v" + r.version + " 버전을 만들었습니다. 새 버전으로 백테스트를 다시 실행해 확인하세요." : "제안을 거절했습니다.");
   });
+  const comment = () => act("comment", async () => {
+    if (!run) return;
+    const ai = await call<AiCommentary>("/api/backtests/" + run.id + "/commentary", {});
+    setRun({ ...run, aiCommentary: ai });
+  });
   const switchSignals = (on: boolean) => act("signal", async () => {
     if (!draft?.id) return;
     const out = await call<{ status: string; signalSymbols: string[]; pausedReason?: string | null }>("/api/strategies/" + draft.id,
@@ -168,7 +176,7 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
           <Button disabled={!!busy} onPress={() => void execute()}>{busy === "run" ? "계산 중…" : draft.id ? "저장하고 다시 실행" : "저장하고 실행"}</Button>
         </View>
       </Box>}
-      {run && <Result run={run} />}
+      {run && <Result run={run} busy={busy} onAsk={() => void comment()} />}
       {run && draft?.id && <Box title="⑤ 시그널로 켜기">
         <Text style={s.text}>장 마감 뒤 저장된 일봉으로 이 규칙을 평가해 다음 거래일 매수·매도 제안을 만듭니다. 주문은 시그널 화면에서 직접 채택해야 후보가 됩니다.</Text>
         {draft.status === "signal" ? <Text style={[s.text, { color: theme.mint }]}>시그널 켜짐 · {(draft.signalSymbols ?? []).join(", ")}</Text> : null}
@@ -229,7 +237,32 @@ function Scorecard({ card, pausedReason }: { card?: ScoreCard; pausedReason: str
 function gradeTone(letter: string) {
   return letter <= "B" ? { backgroundColor: "#13584c", color: "#77e5cc" } : letter === "C" ? { backgroundColor: "#4d4325", color: "#f3c977" } : { backgroundColor: "#57262d", color: "#f2a0a8" };
 }
-function Result({ run }: { run: Run }) {
+/** 해설: the server's sentences from this card, then the model's review when the owner asks. */
+function Commentary({ run, busy, onAsk }: { run: Run; busy: string; onAsk: () => void }) {
+  const e = run.explanation, ai = run.aiCommentary;
+  if (!e) return null;
+  const edge = e.tone === "good" ? theme.mint : e.tone === "mixed" ? theme.focus : theme.up;
+  const list = (items: string[], style: TextStyle = s.text) => items.map((x) => <Text key={x} style={style}>• {x}</Text>);
+  return (
+    <View style={[s.commentary, { borderLeftColor: edge }]}>
+      <Text style={s.label}>해설 <Text style={s.muted}>이 결과 카드의 숫자로 계산</Text></Text>
+      <Text style={[s.text, { fontWeight: "700" }]}>{e.verdict}</Text>
+      {list(e.points)}
+      {list(e.cautions, s.muted)}
+      <View style={s.aiBox}>
+        {ai ? <>
+          <Text style={s.label}>AI 해설 <Text style={s.muted}>{(ai.model === "example" ? "합성 계좌 예시" : ai.model) + " · " + new Date(ai.createdAt).toLocaleString("ko-KR", { hour12: false })}</Text></Text>
+          <Text selectable style={s.text}>{ai.summary}</Text>
+          {ai.strengths.length ? <><Text style={s.muted}>강점</Text>{list(ai.strengths)}</> : null}
+          {ai.weaknesses.length ? <><Text style={s.muted}>약점</Text>{list(ai.weaknesses)}</> : null}
+          {ai.tryNext.length ? <><Text style={s.muted}>다음에 바꿔 볼 것</Text>{list(ai.tryNext)}</> : null}
+        </> : <Text style={s.muted}>결과 카드 요약만 OpenAI에 보내 한 번 호출합니다. 주문은 나가지 않습니다.</Text>}
+        <View style={s.row}><Button secondary={!!ai} disabled={!!busy} onPress={onAsk}>{busy === "comment" ? "AI 해설 작성 중…" : ai ? "AI 해설 다시 받기" : "AI 해설 받기"}</Button></View>
+      </View>
+    </View>
+  );
+}
+function Result({ run, busy, onAsk }: { run: Run; busy: string; onAsk: () => void }) {
   const m = run.metrics, c = run.assumptions.costs;
   const kpis: [string, string, number | null][] = [["총수익률", pct(m.totalReturnPct), m.totalReturnPct], ["CAGR", pct(m.cagrPct), m.cagrPct], ["최대 낙폭", pct(m.maxDrawdownPct), -1],
     ["승률", m.winRatePct == null ? "—" : m.winRatePct.toFixed(1) + "%", null], ["매매 횟수", m.trades + "회", null], ["단순 보유 대비", pct(m.excessPct), m.excessPct]];
@@ -246,6 +279,7 @@ function Result({ run }: { run: Run }) {
         <View style={s.flex}>{run.grade.checks.map((k) => <Text key={k.label} style={s.text}>
           <Text style={{ color: k.state === "pass" ? theme.mint : k.state === "warn" ? theme.focus : theme.up }}>{mark[k.state]}</Text> {k.label} <Text style={s.muted}>{k.detail}</Text></Text>)}</View>
       </View>
+      <Commentary run={run} busy={busy} onAsk={onAsk} />
       <Text style={s.label}>자산 곡선 <Text style={{ color: theme.mint }}>■ 전략</Text> <Text style={s.muted}>■ 단순 보유</Text></Text>
       <View style={s.curve} accessibilityLabel={"자산 곡선. 전략 " + pct(m.totalReturnPct) + ", 단순 보유 " + pct(m.buyHoldPct)}>
         {points.map((p) => (
@@ -277,6 +311,8 @@ const s = StyleSheet.create({
   limit: { gap: 4 },
   chip: { borderWidth: 1, borderColor: theme.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4 },
   chipText: { color: theme.text, fontSize: 12 },
+  commentary: { borderWidth: 1, borderLeftWidth: 3, borderColor: theme.border, borderRadius: 7, padding: 12, marginVertical: 8, backgroundColor: theme.panel2, gap: 3 },
+  aiBox: { borderTopWidth: 1, borderColor: theme.border, marginTop: 8, paddingTop: 6, gap: 3 },
   proposal: { borderWidth: 1, borderColor: theme.border, borderRadius: 8, padding: 12, marginTop: 10, gap: 4 },
   scoreChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 2, fontSize: 11 },
   label: { color: theme.text, fontWeight: "700", marginTop: 12, marginBottom: 4 },

@@ -178,7 +178,7 @@ function feedback(message, error = false) {
 }
 async function request(path, body, credential = session) {
   const ac = new AbortController(),
-    timeout = setTimeout(() => ac.abort(), path === "/api/ax" || path.endsWith("/confirm") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
+    timeout = setTimeout(() => ac.abort(), path === "/api/ax" || path.endsWith("/confirm") || path.endsWith("/commentary") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
   try {
     const headers = { Accept: "application/json" };
     if (credential) headers.Authorization = "Bearer " + credential;

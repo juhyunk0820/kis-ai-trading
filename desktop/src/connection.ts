@@ -129,7 +129,7 @@ export async function request<T>(
   const abort = new AbortController();
   const timeout = setTimeout(
     () => abort.abort(),
-    path === "/api/ax" || path.endsWith("/confirm") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : path.endsWith("/sources") ? 25000 : 15000,
+    path === "/api/ax" || path.endsWith("/confirm") || path.endsWith("/commentary") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : path.endsWith("/sources") ? 25000 : 15000,
   );
   try {
     const headers: Record<string, string> = { Accept: "application/json" };

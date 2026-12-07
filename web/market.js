@@ -1,7 +1,7 @@
 "use strict";
 const marketView = (() => {
   let market = "KR", selected = "", search = "", matches = null, resultPage = 0, candidateCount = 6;
-  let detail = null, book = null, sources = null, searchMessage = "", detailMessage = "", serial = 0, searchSerial = 0;
+  let detail = null, book = null, sources = null, health = null, searchMessage = "", detailMessage = "", serial = 0, searchSerial = 0;
   let pager=null, bookWatch=null, chartTimer, chartPhase, selectedBar=null, bookError="", drag=null;
   let drawing=null, chartResize=null, hoverPoint=null, stopMotion=()=>{};
   const overviews={};
@@ -152,6 +152,24 @@ const marketView = (() => {
   function sourceLinks(list) {
     return (list||[]).map(x=>'<div class="market-source">'+external(x)+(x.date?'<small>'+esc(x.date)+'</small>':'')+'</div>').join("");
   }
+  // 재무 체력: ten checks from the latest annual statements. Reference only, no sector comparison.
+  function bigMoney(v,unit){
+    if(v==null)return "—";
+    if(unit==="KRW"){const e=v/1e8;return (Math.abs(e)>=10000?(e/10000).toLocaleString("ko-KR",{maximumFractionDigits:1})+"조":e.toLocaleString("ko-KR",{maximumFractionDigits:0})+"억")+"원";}
+    return new Intl.NumberFormat("ko-KR",{notation:"compact",maximumFractionDigits:1}).format(v)+" 달러";
+  }
+  function healthMarkup() {
+    if (!health) return '<h4>재무 체력</h4>'+note("재무 자료 조회 중");
+    const h=health.health, st=health.statements;
+    if (!h) return '<h4>재무 체력</h4>'+note(health.notice||"재무 자료가 없습니다.");
+    const mark={pass:"✓",warn:"△",fail:"✕",na:"–"};
+    const grade=h.score==null?"":h.score>=70?"good":h.score>=40?"mid":"low";
+    return '<h4>재무 체력</h4><div class="health-head"><span class="health-score '+grade+'">'+(h.score??"—")+'<small>/100</small></span><div>'+
+      h.groups.map(g=>'<span class="chip">'+esc(g.group)+" "+(g.score??"—")+"</span>").join(" ")+'<p class="meta">'+esc(health.note)+"</p></div></div>"+
+      '<ul class="health-checks">'+h.checks.map(c=>'<li class="'+c.state+'"><b>'+mark[c.state]+"</b> "+esc(c.group)+" · "+esc(c.label)+' <span class="health-value">'+esc(c.value)+'</span><small>'+esc(c.rule)+"</small></li>").join("")+"</ul>"+
+      dataRows(["사업연도","매출","영업이익","순이익","자산","부채","자본"],st.years.map(y=>[String(y.year),bigMoney(y.revenue,st.unit),bigMoney(y.operatingIncome,st.unit),bigMoney(y.netIncome,st.unit),bigMoney(y.assets,st.unit),bigMoney(y.liabilities,st.unit),bigMoney(y.equity,st.unit)]))+
+      note(st.source+" · "+st.basis+" · 수집 "+clock(health.fetchedAt));
+  }
   function sourcesMarkup() {
     if (!sources) return note("공식 공시·재무자료 조회 중");
     const metrics=sources.metrics?.length ? dataRows(["항목","금액"],sources.metrics.map(x=>[esc(x.label),esc(x.value)]))+
@@ -170,7 +188,7 @@ const marketView = (() => {
       root.dataset.symbol=selected;
       root.innerHTML='<section class="panel"><div class="panel-head"><h2 id="marketStockTitle"></h2><button type="button" data-market-close>상세 닫기</button></div>'+
         '<div id="marketStockSummary"></div>'+chartShell()+'<div class="panel-head"><h4>호가</h4><button type="button" data-book-refresh>호가 새로고침</button></div>'+
-        '<div id="marketBook"></div><div id="marketSources"></div></section>';
+        '<div id="marketBook"></div><div id="marketHealth"></div><div id="marketSources"></div></section>';
       chartResize?.disconnect();
       chartResize=new ResizeObserver(()=>{if(pager)showChart();});
       chartResize.observe(byId("chartDrawing"));
@@ -179,7 +197,7 @@ const marketView = (() => {
     byId("marketStockTitle").textContent=detail?.name || stocks(s).find(x=>x.symbol===selected)?.name || selected;
     patch("marketStockSummary", row(selected,detail?.exchange || marketName(market),q?fmt(q.price)+' '+(market==="KR"?"KRW":"USD"):"현재가 대기")+
       (q?note(q.quality+" · "+clock(q.sourceTime||q.asOf)):"")+(detailMessage?note(detailMessage):""));
-    showChart();patch("marketBook",bookMarkup());patch("marketSources",sourcesMarkup());
+    showChart();patch("marketBook",bookMarkup());patch("marketHealth",healthMarkup());patch("marketSources",sourcesMarkup());
     const phase=marketIsOpen();
     if(phase!==chartPhase){chartPhase=phase;if(phase && !document.hidden)void bookWatch?.refresh();scheduleChart();}
   }
@@ -211,7 +229,7 @@ const marketView = (() => {
   function stopDetail(){
     ++serial;clearTimeout(chartTimer);stopMotion();pager?.dispose();pager=null;bookWatch?.dispose();bookWatch=null;
     chartResize?.disconnect();chartResize=null;drawing=null;drag=null;hoverPoint=null;
-    selected="";selectedBar=null;bookError="";chartPhase=undefined;detail=book=sources=null;detailMessage="";
+    selected="";selectedBar=null;bookError="";chartPhase=undefined;detail=book=sources=health=null;detailMessage="";
   }
   function leave(){stopDetail();++searchSerial;searchMessage="";}
   function reset(){leave();market="KR";matches=null;search="";resultPage=0;candidateCount=6;}
@@ -228,6 +246,7 @@ const marketView = (() => {
     bookWatch.active(!document.hidden);
     void request(path+"?history=0").then(r=>{if(id===serial)detail=r;}).catch(e=>{if(id===serial)detailMessage=e.message;}).finally(refreshView);
     void request(path+"/sources").then(r=>{if(id===serial)sources=r;}).catch(e=>{if(id===serial)sources={notice:e.message};}).finally(refreshView);
+    void request(path+"/health").then(r=>{if(id===serial)health=r;}).catch(e=>{if(id===serial)health={notice:e.message};}).finally(refreshView);
   }
   document.addEventListener("input",e=>{ if(e.target.id==="marketTerm")search=e.target.value; });
   document.addEventListener("submit",async e=>{

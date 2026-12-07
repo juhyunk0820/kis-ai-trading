@@ -42,7 +42,7 @@ export async function initDb() {
     if ((await c.query('SELECT mode FROM account_environment')).rows[0].mode !== mode)
       throw new Error('Database and account mode differ');
     for (const name of ['schema.sql', 'external-schema.sql', 'market-schema.sql', 'daily-report-schema.sql', 'strategy-schema.sql', 'archive-schema.sql', 'sbh-news-schema.sql',
-      'chat-thread-schema.sql', 'chat-action-schema.sql', 'chart-schema.sql', 'instrument-schema.sql', 'backtest-schema.sql', 'signal-schema.sql', 'guru-schema.sql'])
+      'chat-thread-schema.sql', 'chat-action-schema.sql', 'chart-schema.sql', 'instrument-schema.sql', 'backtest-schema.sql', 'signal-schema.sql', 'guru-schema.sql', 'financial-schema.sql'])
       await c.query(await readFile(new URL(name, import.meta.url), 'utf8'));
   });
 }

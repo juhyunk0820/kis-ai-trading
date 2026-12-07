@@ -5,9 +5,11 @@ import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
 import { groupLines, pct, sample, type Rules } from "./strategy-lab-text";
 import { parseSymbols } from "./signals-text";
+import { compareRows, decisionLine, scoreKpis, scoreNames, type ScoreCard, type ScoreStatus } from "./scorecard-text";
 
 // 전략 만들기 and 전략 보관함, matching web/lab.js. The server engine computes every number.
-type Draft = { id?: string; version?: number; saved?: string; name: string; rules: Rules; prompt: string; questions: string[]; model?: string; status?: string; signalSymbols?: string[] };
+type Draft = { id?: string; version?: number; saved?: string; name: string; rules: Rules; prompt: string; questions: string[]; model?: string; status?: string; signalSymbols?: string[];
+  scorecards?: ScoreCard[]; pausedReason?: string | null };
 type Check = { label: string; state: "pass" | "warn" | "fail"; detail: string };
 type Run = {
   id: string; symbol: string; name: string; market: "KR" | "US"; version: number; from: string; to: string; bars: number;
@@ -19,6 +21,7 @@ type Run = {
   assumptions: { capital: number; costs: { buyPct: number; sellPct: number; sellTaxPct: number; slippagePct: number } };
 };
 type Item = { id: string; name: string; market: "KR" | "US"; status: string; pinned: boolean; version: number; runId: string | null; grade: string | null;
+  scoreStatus?: ScoreStatus | null; pausedReason?: string | null;
   summary: { name?: string; totalReturnPct: number; maxDrawdownPct: number; trades: number } | null };
 const statusNames: Record<string, string> = { draft: "초안", verified: "검증됨", signal: "시그널 켜짐", paused: "정지", archived: "보관" };
 const reasonNames: Record<string, string> = { signal: "매도 조건", stop: "손절", target: "익절", time: "보유 기간", end: "기간 끝" };
@@ -69,8 +72,10 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
     setRun(await call<Run>("/api/backtests", { strategyId: d.id, symbol: symbol || (d.rules.market === "KR" ? "005930" : "AAPL"), years }));
   });
   const open = (item: Item) => act("open", async () => {
-    const s = await call<{ id: string; version: number; name: string; rules: Rules; prompt: string; market: "KR" | "US"; status: string; signalSymbols: string[] }>("/api/strategies/" + item.id);
-    setDraft({ id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status, signalSymbols: s.signalSymbols });
+    const s = await call<{ id: string; version: number; name: string; rules: Rules; prompt: string; market: "KR" | "US"; status: string; signalSymbols: string[];
+      scorecards?: ScoreCard[]; pausedReason?: string | null }>("/api/strategies/" + item.id);
+    setDraft({ id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status, signalSymbols: s.signalSymbols,
+      scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null });
     setSignalText(s.signalSymbols.join(", "));
     setPrompt(s.prompt); setMarket(s.market);
     const r = item.runId ? await call<Run>("/api/backtests/" + item.runId) : null;
@@ -79,9 +84,9 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
   });
   const switchSignals = (on: boolean) => act("signal", async () => {
     if (!draft?.id) return;
-    const out = await call<{ status: string; signalSymbols: string[] }>("/api/strategies/" + draft.id,
+    const out = await call<{ status: string; signalSymbols: string[]; pausedReason?: string | null }>("/api/strategies/" + draft.id,
       on ? { status: "signal", signalSymbols: parseSymbols(signalText || run?.symbol || "") } : { status: "paused" });
-    setDraft({ ...draft, status: out.status, signalSymbols: out.signalSymbols });
+    setDraft({ ...draft, status: out.status, signalSymbols: out.signalSymbols, pausedReason: out.pausedReason ?? null });
     if (on) onSignals();
   });
   const update = (id: string, body: object) => act("update", async () => { await call("/api/strategies/" + id, body); await loadList(); });
@@ -94,7 +99,9 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
         <View style={s.cards}>{items.map((i) => (
           <View key={i.id} style={[s.card, i.status === "archived" && s.dim]}>
             <View style={s.split}><Text style={s.cardTitle}>{i.pinned ? "📌 " : ""}{i.name}</Text>{i.grade ? <Text style={[s.badge, gradeTone(i.grade)]}>{i.grade}</Text> : null}</View>
-            <Text style={s.muted}>{(i.market === "KR" ? "국내" : "미국") + " · v" + i.version + " · " + (statusNames[i.status] ?? i.status)}</Text>
+            <View style={s.row}><Text style={s.muted}>{(i.market === "KR" ? "국내" : "미국") + " · v" + i.version + " · " + (statusNames[i.status] ?? i.status)}</Text>
+              {i.scoreStatus ? <Text style={[s.scoreChip, scoreTone(i.scoreStatus)]}>{scoreNames[i.scoreStatus]}</Text> : null}</View>
+            {i.pausedReason ? <Text style={[s.muted, { color: theme.up }]}>{i.pausedReason}</Text> : null}
             {i.summary ? <Text style={s.text}>{i.summary.name} <Text style={{ color: tone(i.summary.totalReturnPct) }}>{pct(i.summary.totalReturnPct)}</Text>
               <Text style={s.muted}> · 낙폭 {pct(i.summary.maxDrawdownPct)} · {i.summary.trades}회</Text></Text> : <Text style={s.muted}>아직 백테스트 전</Text>}
             <View style={s.row}>
@@ -152,10 +159,35 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
           {draft.status === "signal" ? <Button secondary disabled={!!busy} onPress={() => void switchSignals(false)}>시그널 끄기</Button> : null}
         </View>
       </Box>}
+      {draft?.id && <Scorecard card={draft.scorecards?.[0]} pausedReason={draft.pausedReason ?? null} />}
     </>
   );
 }
 
+function scoreTone(status: ScoreStatus) {
+  const c = status === "ok" ? theme.mint : status === "watch" ? theme.focus : status === "stop" ? theme.up : theme.muted;
+  return { color: c, borderColor: c };
+}
+/** 피드백 v1: the server's 성적표 for the newest version that has signals. */
+function Scorecard({ card, pausedReason }: { card?: ScoreCard; pausedReason: string | null }) {
+  const paused = pausedReason ? <View style={s.note}><Text style={s.noteText}>{pausedReason} · 다시 켜면 오늘부터 새 기준으로 판단합니다.</Text></View> : null;
+  if (!card) return <Box title="⑥ 실전 비교">{paused}
+    <Text style={s.muted}>시그널로 켜면 장 마감 뒤 모든 시그널(채택하지 않은 것 포함)의 1·5·20거래일 뒤 수익을 채점해 백테스트와 나란히 보여 줍니다.</Text></Box>;
+  const d = card.data;
+  return (
+    <Box title={"⑥ 실전 비교 · v" + card.version + " · " + card.day + " 계산 · " + d.horizon + "거래일 뒤 기준"}>
+      <View style={s.row}><Text style={[s.scoreChip, scoreTone(card.status)]}>{scoreNames[card.status]}</Text><Text style={[s.muted, s.flex]}>{d.reason}</Text></View>
+      {paused}
+      <View style={s.kpis}>{scoreKpis(d).map(([label, value, t]) => (
+        <View key={label} style={s.kpi}><Text style={s.muted}>{label}</Text><Text style={[s.kpiValue, { color: t == null ? theme.text : tone(t) }]}>{value}</Text></View>))}</View>
+      <View style={s.line}><Text style={[s.flexText, s.muted]}>항목</Text><Text style={s.cellMuted}>실전 시그널</Text><Text style={s.cellMuted}>백테스트 기대</Text></View>
+      {compareRows(d).map(([label, live, expected]) => <View key={label} style={s.line}>
+        <Text style={s.flexText}>{label}</Text><Text style={s.cell}>{live}</Text><Text style={s.cellMuted}>{expected}</Text></View>)}
+      <Text style={[s.text, { marginTop: 8 }]}>{decisionLine(d)}</Text>
+      <Text style={s.muted}>채택 여부와 상관없이 시그널 기준가 대비 수익(매도는 하락 회피가 +). 기대 범위 하위 5% 아래로 처음 내려가면 서버가 시그널을 멈춥니다.</Text>
+    </Box>
+  );
+}
 function gradeTone(letter: string) {
   return letter <= "B" ? { backgroundColor: "#13584c", color: "#77e5cc" } : letter === "C" ? { backgroundColor: "#4d4325", color: "#f3c977" } : { backgroundColor: "#57262d", color: "#f2a0a8" };
 }
@@ -207,6 +239,7 @@ const s = StyleSheet.create({
   limit: { gap: 4 },
   chip: { borderWidth: 1, borderColor: theme.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4 },
   chipText: { color: theme.text, fontSize: 12 },
+  scoreChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 2, fontSize: 11 },
   label: { color: theme.text, fontWeight: "700", marginTop: 12, marginBottom: 4 },
   text: { color: theme.text, fontSize: 13, lineHeight: 20 },
   muted: { color: theme.muted, fontSize: 12 },

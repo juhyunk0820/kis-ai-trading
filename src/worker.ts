@@ -11,6 +11,7 @@ import { setState } from './market-data.ts';
 import { isPlanningWindow, marketClock } from './market-calendar.ts';
 import { tradeSession, reconcile } from './execution.ts';
 import { expireSignals, generateSignals, scoreSignals } from './signals.ts';
+import { refreshScorecards } from './scorecards.ts';
 import { planSession } from './strategy.ts';
 import { collectDisclosures } from './dart.ts';
 import { collectGurus, mapCusips } from './gurus.ts';
@@ -156,6 +157,7 @@ export async function startWorker(changed: () => void) {
       await expireSignals(db);
       for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await generateSignals(db, market, now);
       await scoreSignals(db);
+      await refreshScorecards(db, now.toISOString().slice(0, 10));
     });
     await setState('worker', { ok: true, message: '서버 작업 실행 중' });
     changed();

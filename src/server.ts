@@ -24,6 +24,7 @@ import { changeChatAction } from './chat-actions.ts';
 import { chartPage, ChartInputError } from './chart.ts';
 import { listGurus, readGuru } from './gurus.ts';
 import { disclosureBoard } from './disclosure-board.ts';
+import { strategyScorecards } from './scorecards.ts';
 import { financialHealth } from './financials.ts';
 
 const peers = new Map<WebSocket, string>();
@@ -213,7 +214,7 @@ const server = http.createServer(async (req, res) => {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
       const [, kind, id] = labRoute;
       if (kind === 'strategies' && !id && method === 'GET') return reply(res, 200, {items: await listStrategies(db)});
-      if (kind === 'strategies' && id && method === 'GET') return reply(res, 200, await readStrategy(db, id));
+      if (kind === 'strategies' && id && method === 'GET') return reply(res, 200, {...await readStrategy(db, id), scorecards: await strategyScorecards(db, id)});
       if (kind === 'backtests' && id && method === 'GET') return reply(res, 200, await readRun(db, id));
       const allowed = kind === 'strategies' ? (id ? ['PUT', 'POST'] : ['POST']) : (id ? [] : ['POST']);
       if (!allowed.includes(method ?? '')) return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});

@@ -1206,3 +1206,10 @@ select {
 .dis-flag.caution { color: var(--warn); background: rgba(243, 201, 119, 0.12); }
 #disQuery { min-width: 220px; }
 @media (max-width: 800px) { .dis-row { grid-template-columns: 1fr; gap: 2px; } }
+
+/* 전략 성적표 상태 */
+.score-chip { border: 1px solid var(--line, #2c4260); padding: 2px 9px; font-size: 11px; white-space: nowrap; }
+.score-chip.score-ok { color: var(--mint); border-color: var(--mint); }
+.score-chip.score-watch { color: var(--warn); border-color: var(--warn); }
+.score-chip.score-stop { color: var(--up); border-color: var(--up); }
+.score-chip.score-insufficient { color: var(--muted, #9fb3c8); }

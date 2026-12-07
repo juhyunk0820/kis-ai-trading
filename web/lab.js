@@ -150,7 +150,32 @@ const labView = (() => {
       '<div class="controls"><label>종목 코드(쉼표로 구분, 최대 30개)<input id="labSignalSymbols" value="' + esc(st.signalSymbols ?? run.symbol) + '"></label>' +
       '<button type="button" class="primary" data-act="signalOn"' + (st.busy ? " disabled" : "") + ">시그널로 켜기</button>" +
       (st.draft?.status === "signal" ? '<button type="button" data-act="signalOff">시그널 끄기</button>' : "") + "</div></div>" +
-      '<div class="lab-block"><h3>실전 비교</h3>' + note("시그널을 채택해 체결된 성과가 이 결과와 나란히 쌓입니다.") + "</div></section>";
+      scoreBlock() + "</section>";
+  }
+  // 피드백 v1: the server's 성적표 for the newest version that has signals.
+  const scoreNames = { insufficient: "표본 부족", ok: "정상", watch: "주의", stop: "정지 기준" };
+  function scoreBlock() {
+    const paused = st.draft?.pausedReason ? '<p class="status-note" role="alert">' + esc(st.draft.pausedReason) + " · 다시 켜면 오늘부터 새 기준으로 판단합니다.</p>" : "";
+    const k = st.draft?.scorecards?.[0];
+    if (!k) return '<div class="lab-block"><h3>실전 비교</h3>' + paused + note("시그널로 켜면 장 마감 뒤 모든 시그널(채택하지 않은 것 포함)의 1·5·20거래일 뒤 수익을 채점해 이 결과와 나란히 보여 줍니다.") + "</div>";
+    const d = k.data, sg = d.signals, dc = d.decisions, e = d.expected, f = d.fills;
+    const kpi = (label, value, cls = "") => '<div class="lab-kpi"><span class="meta">' + esc(label) + '</span><strong class="' + cls + '">' + esc(value) + "</strong></div>";
+    const rate = (v) => (v == null ? "—" : num(v, 1) + "%");
+    return '<div class="lab-block"><div class="split"><h3>실전 비교 <small>v' + k.version + " · " + esc(k.day) + " 계산 · " + d.horizon + "거래일 뒤 기준</small></h3>" +
+      '<span class="chip score-chip score-' + esc(k.status) + '">' + esc(scoreNames[k.status] ?? k.status) + "</span></div>" + paused +
+      '<p class="meta">' + esc(d.reason) + "</p>" +
+      '<div class="lab-kpis">' + kpi("채점한 매수 시그널", sg.scored + "/" + d.minSample + "건") + kpi("평균 수익", pct(sg.avgPct), tone(sg.avgPct)) + kpi("적중률", rate(sg.hitPct)) +
+      kpi("채택률", rate(dc.adoptRatePct)) + kpi("체결률", rate(f.filledPct)) + kpi("지정가 대비 체결", pct(f.slippagePct)) + "</div>" +
+      dataRows(["항목", "실전 시그널", "백테스트 기대"], [
+        ["평균 수익(매수)", '<span class="' + tone(sg.avgPct) + '">' + pct(sg.avgPct) + "</span>", e ? pct(e.avgTradePct) + " / 거래" : "—"],
+        ["적중률·승률", rate(sg.hitPct), e ? rate(e.winRatePct) : "—"],
+        ["같은 표본의 하위 5% · 25%", "—", e?.p5Pct != null ? pct(e.p5Pct) + " · " + pct(e.p25Pct) : "표본 " + d.minSample + "건부터"],
+        ["1 · 5 · 20거래일 평균(매수·매도)", pct(sg.avg1dPct) + " · " + pct(sg.avg5dPct) + " · " + pct(sg.avg20dPct), e ? esc(e.symbol) + " · 등급 " + esc(e.grade ?? "—") + " · " + e.trades + "거래" : "백테스트 없음"],
+      ]) +
+      '<p class="meta">채택 ' + dc.adopted + " · 거절 " + dc.rejected + " · 만료 " + dc.expired + " · 대기 " + dc.open +
+      (dc.adoptedAvgPct != null || dc.rejectedAvgPct != null ? " · 채택한 것 " + pct(dc.adoptedAvgPct) + ", 거절한 것 " + pct(dc.rejectedAvgPct) : "") + "</p>" +
+      (dc.reasons.length ? '<p class="meta">거절 이유 ' + dc.reasons.map((r) => esc(r.label) + " " + num(r.pct, 0) + "%").join(" · ") + "</p>" : "") +
+      note("채택 여부와 상관없이 시그널 기준가 대비 수익(매도는 하락 회피가 +). 기대 범위 하위 5% 아래로 처음 내려가면 서버가 시그널을 멈춥니다.") + "</div>";
   }
 
   // ---------- library ----------
@@ -163,7 +188,9 @@ const labView = (() => {
     const sel = (id, options, cur) => '<select id="' + id + '">' + options.map(([v, l]) => '<option value="' + v + '"' + (v === cur ? " selected" : "") + ">" + esc(l) + "</option>").join("") + "</select>";
     const cards = items.map((s) => '<article class="lab-card"><div class="split"><strong>' + (s.pinned ? "📌 " : "") + esc(s.name) + "</strong>" +
       (s.grade ? '<span class="grade-badge small grade-' + esc(s.grade) + '">' + esc(s.grade) + "</span>" : "") + "</div>" +
-      '<p class="meta">' + esc((s.market === "KR" ? "국내" : "미국") + " · 일봉 · v" + s.version + " · " + (sourceNames[s.source] ?? s.source) + " · " + (statusNames[s.status] ?? s.status)) + "</p>" +
+      '<p class="meta">' + esc((s.market === "KR" ? "국내" : "미국") + " · 일봉 · v" + s.version + " · " + (sourceNames[s.source] ?? s.source) + " · " + (statusNames[s.status] ?? s.status)) +
+      (s.scoreStatus ? ' <span class="chip score-chip score-' + esc(s.scoreStatus) + '">' + esc(scoreNames[s.scoreStatus] ?? s.scoreStatus) + "</span>" : "") + "</p>" +
+      (s.pausedReason ? '<p class="meta down">' + esc(s.pausedReason) + "</p>" : "") +
       (s.summary ? '<p>' + esc(s.summary.name ?? s.symbol) + ' <span class="' + tone(s.summary.totalReturnPct) + '">' + pct(s.summary.totalReturnPct) + '</span> <span class="meta">낙폭 ' + pct(s.summary.maxDrawdownPct) +
         " · " + s.summary.trades + "회</span></p>" : note("아직 백테스트 전")) +
       '<div class="controls"><button type="button" data-open="' + esc(s.id) + '" data-run="' + esc(s.runId ?? "") + '">열기</button>' +
@@ -224,7 +251,8 @@ const labView = (() => {
       const id = b.dataset.open, runId = b.dataset.run;
       void act("open", async () => {
         const s = await request("/api/strategies/" + id);
-        st.draft = { id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status };
+        st.draft = { id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status,
+          scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null };
         st.signalSymbols = s.signalSymbols?.length ? s.signalSymbols.join(", ") : null;
         st.prompt = s.prompt; st.market = s.market; st.json = null;
         st.run = runId ? await request("/api/backtests/" + runId) : null;
@@ -273,7 +301,7 @@ const labView = (() => {
       const symbols = (st.signalSymbols ?? st.run?.symbol ?? "").split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
       void act("signal", async () => {
         const s = await request("/api/strategies/" + st.draft.id, name === "signalOn" ? { status: "signal", signalSymbols: symbols } : { status: "paused" });
-        st.draft.status = s.status;
+        st.draft.status = s.status; st.draft.pausedReason = s.pausedReason ?? null;
         if (name === "signalOn") navigate("signals");
       });
       return;

@@ -2,6 +2,16 @@
 
 Windows React Native 운용 데스크와 본인 전용 웹이 같은 홈 서버의 계좌 원장을 조회한다. Docker 안의 Node.js 26.14.0 LTS 서버가 사용자의 로그인 세션과 독립적으로 국내·미국 주식의 자료를 수집하고 운용한다. Android 및 macOS 네이티브 패키지는 후속 범위다. macOS에서는 개인 웹을 이용할 수 있다.
 
+## 실행 화면
+
+[공개 데모 열기](https://juhkang-lab.tail85afb5.ts.net/projects/kis-ai-trading)에서 운용 요약, 거래 일지, AX·보고서를 확인할 수 있습니다. 아래 평가액·보유 자산·수익률·체결 내역은 합성 계좌의 예시입니다.
+
+[![합성 계좌 공개 데모의 운용 요약과 보유 자산](docs/screenshots/trading-desk-demo.jpg)](https://juhkang-lab.tail85afb5.ts.net/projects/kis-ai-trading)
+
+**AX 답변의 근거 확인** · 공개 데모에서 예시 질문을 선택하면 부분 체결 수량과 답변의 근거 기록을 확인할 수 있습니다.
+
+![예시 주문의 부분 체결을 설명하는 AX 답변과 근거 버튼](docs/screenshots/ax-answer-demo.jpg)
+
 ## 실행
 
 홈 서버 PC에서 Windows 앱을 실행하면 기본 주소는 [운영 모의계좌](http://127.0.0.1:18776)다. `production / paper`에 등록한 오너 비밀번호로 로그인한다.
@@ -16,7 +26,7 @@ npm --prefix desktop run build:windows
 & './desktop/windows/x64/Release/TradingDesk.exe'
 ```
 
-Windows x64 앱은 Windows App SDK 1.8 런타임 및 Microsoft Visual C++ 런타임이 필요하다. 빌드에는 Visual Studio 2022 C++ 도구와 Windows SDK가 필요하다. 비공개 Actions의 Windows 작업은 실행 파일, 모듈과 번들을 함께 제공한다.
+Windows x64 앱은 Windows App SDK 1.8 런타임 및 Microsoft Visual C++ 런타임이 필요하다. 빌드에는 Visual Studio 2022 C++ 도구와 Windows SDK가 필요하다. GitHub Actions의 Windows 작업은 실행 파일, 모듈과 번들을 함께 제공한다.
 
 ## 기능과 운영
 

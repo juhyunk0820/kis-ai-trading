@@ -88,10 +88,11 @@ export function MarketQuotes({ tape }: { tape?: MarketTape }) {
 }
 
 const s = StyleSheet.create({
-  tape: { overflow: "hidden", backgroundColor: theme.nav, borderWidth: 1, borderColor: theme.border, borderRadius: 7, marginBottom: 14 },
+  // Lives in the top bar between the account mode and the clock, so every page shows it.
+  tape: { overflow: "hidden", flex: 1, minWidth: 0, marginHorizontal: 18, alignSelf: "stretch", justifyContent: "center" },
   track: { flexDirection: "row" },
   run: { flexDirection: "row" },
-  item: { flexDirection: "row", alignItems: "baseline", gap: 8, paddingVertical: 9, paddingHorizontal: 16, borderRightWidth: 1, borderColor: theme.border },
+  item: { flexDirection: "row", alignItems: "baseline", gap: 8, paddingVertical: 2, paddingHorizontal: 16, borderRightWidth: 1, borderColor: theme.border },
   name: { color: theme.muted, fontSize: 12 },
   held: { color: theme.mint, fontSize: 11 },
   price: { color: theme.text, fontWeight: "700", fontSize: 14 },

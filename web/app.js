@@ -220,6 +220,8 @@ function signOut() {
   if (ws) ws.close();
   if (byId("detail").open) byId("detail").close();
   byId("desk").hidden = true;
+  byId("tape").hidden = true;
+  byId("tape").replaceChildren();
   byId("login").hidden = false;
   byId("status").textContent = "개인 홈 서버";
   byId("data").replaceChildren();
@@ -238,6 +240,7 @@ async function login(path, body) {
     byId("password").value = "";
     byId("login").hidden = true;
     byId("desk").hidden = false;
+    byId("tape").hidden = false;
     feedback("");
     navigate("home");
     connect(epoch);
@@ -656,8 +659,8 @@ function drawData() {
   const s = snapshot;
   byId("status").textContent = modes[s.mode];
   byId("stamp").textContent = "평가 기준 " + clock(s.asOf);
-  if (ownSection.has(page)) return;
   tapeView.draw(byId("tape"), s.tape);
+  if (ownSection.has(page)) return;
   if (page === "markets") {
     const quotes = tapeView.section(s.tape);
     if (byId("marketIndices")._markup !== quotes) byId("marketIndices").innerHTML = byId("marketIndices")._markup = quotes;

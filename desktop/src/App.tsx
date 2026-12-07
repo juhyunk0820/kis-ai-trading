@@ -628,6 +628,7 @@ function Dashboard({
       <View style={s.content}>
         <View style={s.topbar}>
           <Text style={s.mode}>{data ? modes[data.mode] : "계좌 확인 중"}</Text>
+          {data ? <TapeStrip tape={data.tape} /> : <View style={s.flex} />}
           <Text style={s.stamp}>{time(data?.asOf)}</Text>
         </View>
         <ScrollView
@@ -666,7 +667,6 @@ function Dashboard({
                   계좌 연결 대기 · 운영·계좌에서 상태를 확인하세요.
                 </Text>
               ) : null}
-              <TapeStrip tape={data.tape} />
               {page === "운용 데스크" && home}
               {data.canManageStrategy === true && (page === "전략 만들기" || page === "전략 보관함") && (
                 <StrategyLab session={session} mode={page === "전략 보관함" ? "library" : "make"} onExpired={logout} onOpen={() => change("전략 만들기")} onSignals={() => change("시그널")} />
@@ -1136,11 +1136,10 @@ const s = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    flexWrap: "wrap",
     gap: 6,
   },
-  mode: { fontSize: 13, color: theme.mint, fontWeight: "700" },
-  stamp: { fontSize: 12, color: theme.muted },
+  mode: { fontSize: 13, color: theme.mint, fontWeight: "700", flexShrink: 0 },
+  stamp: { fontSize: 12, color: theme.muted, flexShrink: 0 },
   main: { paddingHorizontal: 22, paddingVertical: 16, gap: 14 },
   heading: { color: theme.text, fontSize: 31, fontWeight: "700", marginBottom: 3 },
   duo: { flexDirection: "row", gap: 14 },

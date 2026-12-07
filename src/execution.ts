@@ -131,7 +131,7 @@ export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',ma
   const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate",c.origin
     FROM candidates c LEFT JOIN orders o ON o.candidate_id=c.id LEFT JOIN live_approvals a ON a.candidate_id=c.id
     WHERE c.market=$1 AND c.trading_date=$2 AND (o.id IS NULL OR o.status='not_sent')
-      AND (c.origin='strategy' OR $3='live') AND ($3='paper' OR a.expires_at>now()) ORDER BY c.created_at,c.id`,[market,day,account]);
+      AND (c.origin IN ('strategy','signal') OR $3='live') AND ($3='paper' OR a.expires_at>now()) ORDER BY c.created_at,c.id`,[market,day,account]);
   const holds: Record<string,number> = {};
   // A risk filing published after the pre-open decision still stops the automatic buy before it is sent.
   const risky = market==='KR' ? await riskFlags(db,r.rows.filter(x=>x.side==='buy'&&x.origin==='strategy').map(x=>x.symbol),day) : new Map();

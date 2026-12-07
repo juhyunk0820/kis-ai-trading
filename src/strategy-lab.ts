@@ -34,11 +34,16 @@ export async function createStrategy(c: Client, input: { name?: unknown; market?
 }
 
 /** Rule or prompt changes make a new version; name, status and pin change in place. */
-export async function updateStrategy(c: Client, id: string, input: { name?: unknown; prompt?: unknown; rules?: unknown; status?: unknown; pinned?: unknown; expectedVersion?: unknown }) {
+export async function updateStrategy(c: Client, id: string, input: { name?: unknown; prompt?: unknown; rules?: unknown; status?: unknown; pinned?: unknown; expectedVersion?: unknown; signalSymbols?: unknown }) {
   const current = await readStrategy(c, id);
   const name = text(input.name, 80, '이름');
   if (input.status !== undefined && !statuses.includes(input.status as string)) throw new LabError('상태 값이 올바르지 않습니다.');
   if (input.pinned !== undefined && typeof input.pinned !== 'boolean') throw new LabError('고정 여부가 올바르지 않습니다.');
+  const symbols = input.signalSymbols;
+  if (symbols !== undefined && !(Array.isArray(symbols) && symbols.length <= 30 && symbols.every((x) => typeof x === 'string' && /^[0-9A-Z.]{1,12}$/.test(x))))
+    throw new LabError('시그널 종목은 종목 코드 30개 이하로 입력하세요.');
+  if (input.status === 'signal' && !(symbols as string[] | undefined)?.length && !current.signalSymbols.length && !current.runs.length)
+    throw new LabError('시그널로 켜려면 종목을 정하거나 먼저 백테스트를 실행하세요.');
   let version = current.version;
   if (input.rules !== undefined || input.prompt !== undefined) {
     if (input.expectedVersion !== current.version) throw new LabError('다른 곳에서 전략이 바뀌었습니다. 새로 불러온 뒤 다시 저장하세요.', 409);
@@ -47,15 +52,16 @@ export async function updateStrategy(c: Client, id: string, input: { name?: unkn
     version = current.version + 1;
     await c.query('INSERT INTO strategy_versions(strategy_id,version,prompt,rules) VALUES($1,$2,$3,$4)', [id, version, prompt, JSON.stringify(rules)]);
   }
-  await c.query(`UPDATE strategies SET name=coalesce($2,name), status=coalesce($3,status), pinned=coalesce($4,pinned), updated_at=now() WHERE id=$1`,
-    [id, name || null, input.status ?? null, input.pinned ?? null]);
+  await c.query(`UPDATE strategies SET name=coalesce($2,name), status=coalesce($3,status), pinned=coalesce($4,pinned),
+    signal_symbols=coalesce($5,signal_symbols), updated_at=now() WHERE id=$1`,
+    [id, name || null, input.status ?? null, input.pinned ?? null, symbols === undefined ? null : [...new Set(symbols as string[])]]);
   return readStrategy(c, id);
 }
 
 export async function readStrategy(c: Client, id: string) {
   if (!/^\d{1,18}$/.test(id)) throw new LabError('전략을 찾을 수 없습니다.', 404);
-  const { rows: [s] } = await c.query<{ id: string; name: string; market: 'KR' | 'US'; source: string; status: string; pinned: boolean; created_at: Date; updated_at: Date }>(
-    'SELECT id::text,name,market,source,status,pinned,created_at,updated_at FROM strategies WHERE id=$1', [id]);
+  const { rows: [s] } = await c.query<{ id: string; name: string; market: 'KR' | 'US'; source: string; status: string; pinned: boolean; signal_symbols: string[]; created_at: Date; updated_at: Date }>(
+    'SELECT id::text,name,market,source,status,pinned,signal_symbols,created_at,updated_at FROM strategies WHERE id=$1', [id]);
   if (!s) throw new LabError('전략을 찾을 수 없습니다.', 404);
   const { rows: versions } = await c.query<{ version: number; prompt: string; rules: Rules; created_at: Date }>(
     'SELECT version,prompt,rules,created_at FROM strategy_versions WHERE strategy_id=$1 ORDER BY version DESC', [id]);
@@ -63,7 +69,7 @@ export async function readStrategy(c: Client, id: string) {
     `SELECT id::text,version,symbol,from_day::text AS "from",to_day::text AS "to",grade,score,summary,created_at AS "createdAt"
      FROM backtest_runs WHERE strategy_id=$1 ORDER BY created_at DESC LIMIT 30`, [id]);
   const latest = versions[0];
-  return { id: s.id, name: s.name, market: s.market, source: s.source, status: s.status, pinned: s.pinned, createdAt: s.created_at, updatedAt: s.updated_at,
+  return { id: s.id, name: s.name, market: s.market, source: s.source, status: s.status, pinned: s.pinned, signalSymbols: s.signal_symbols, createdAt: s.created_at, updatedAt: s.updated_at,
     version: latest.version, prompt: latest.prompt, rules: latest.rules,
     versions: versions.map((v) => ({ version: v.version, createdAt: v.created_at })), runs };
 }
@@ -71,7 +77,7 @@ export async function readStrategy(c: Client, id: string) {
 /** 보관함 cards: latest version and the newest run of each strategy. */
 export async function listStrategies(c: Client) {
   const { rows } = await c.query(
-    `SELECT s.id::text,s.name,s.market,s.source,s.status,s.pinned,s.updated_at AS "updatedAt",v.version,v.rules,
+    `SELECT s.id::text,s.name,s.market,s.source,s.status,s.pinned,s.signal_symbols AS "signalSymbols",s.updated_at AS "updatedAt",v.version,v.rules,
        r.id::text AS "runId",r.symbol,r.grade,r.score,r.summary,r.created_at AS "testedAt"
      FROM strategies s
      CROSS JOIN LATERAL (SELECT version,rules FROM strategy_versions WHERE strategy_id=s.id ORDER BY version DESC LIMIT 1) v

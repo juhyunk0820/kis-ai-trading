@@ -5,6 +5,7 @@ const titles = {
   portfolio: "포트폴리오",
   assets: "보유 자산",
   markets: "시장·후보",
+  signals: "시그널",
   lab: "전략 만들기",
   library: "전략 보관함",
   strategy: "전략 설정",
@@ -200,6 +201,7 @@ function signOut() {
   snapshot = null;
   strategyEditor.reset();
   labView.reset();
+  signalsView.reset();
   marketView.reset();
   archiveView.reset();
   byId("archive").hidden = true;
@@ -330,9 +332,10 @@ async function refresh() {
   }
 }
 // Renewal IA: pages are grouped under the six top-level menus. 시그널 arrives with the signals screen.
-const ownerPages = new Set(["strategy", "lab", "library"]);
+const ownerPages = new Set(["signals", "strategy", "lab", "library"]);
 const menuGroups = [
   ["홈", ["home"]],
+  ["시그널", ["signals"]],
   ["전략", ["lab", "library", "strategy"]],
   ["시장", ["markets"]],
   ["내 투자", ["portfolio", "assets", "journal", "ax"]],
@@ -375,10 +378,12 @@ function navigate(to) {
   drawMenu();
   byId("strategy").hidden = page !== "strategy";
   byId("lab").hidden = page !== "lab" && page !== "library";
+  byId("signals").hidden = page !== "signals";
   byId("data").hidden = ownerPages.has(page);
   byId("actions").hidden = ownerPages.has(page);
   if (page === "strategy") strategyEditor.open();
   if (page === "lab" || page === "library") void labView.open(page);
+  if (page === "signals") signalsView.open();
   drawData();
   drawActions();
 }

@@ -10,6 +10,7 @@ import { KisClient } from './kis/client.ts';
 import { setState } from './market-data.ts';
 import { isPlanningWindow, marketClock } from './market-calendar.ts';
 import { tradeSession, reconcile } from './execution.ts';
+import { expireSignals, generateSignals, scoreSignals } from './signals.ts';
 import { planSession } from './strategy.ts';
 import { collectDisclosures } from './dart.ts';
 
@@ -141,6 +142,12 @@ export async function startWorker(changed: () => void) {
     const dartKey = secrets.dart?.apiKey;
     if (typeof dartKey === 'string' && /^[0-9A-Za-z]{40}$/.test(dartKey))
       await data.task('disclosures', 30 * 60_000, () => collectDisclosures(dartKey));
+    // Signals read closed daily bars, so they are computed outside the regular session.
+    await data.task('signals', 30 * 60_000, async () => {
+      await expireSignals(db);
+      for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await generateSignals(db, market, now);
+      await scoreSignals(db);
+    });
     await setState('worker', { ok: true, message: '서버 작업 실행 중' });
     changed();
   }

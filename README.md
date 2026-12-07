@@ -4,9 +4,9 @@ Windows React Native 운용 데스크와 본인 전용 웹이 같은 홈 서버�
 
 ## 실행 화면
 
-[공개 데모 열기](https://juhkang-lab.tail85afb5.ts.net/projects/kis-ai-trading)에서 운용 요약, 거래 일지, AX·보고서를 확인할 수 있습니다. 아래 평가액·보유 자산·수익률·체결 내역은 합성 계좌의 예시입니다.
+[공개 데모 열기](https://juhkang-lab.tail85afb5.ts.net/projects/kis-ai-trading)에서 운용 요약, 거래 일지, AX·보고서를 확인할 수 있습니다. 첫 이미지는 로컬 웹 앱을 검증용 합성 계좌로 실행한 화면입니다. 평가액·보유 자산·수익률·체결 내역은 예시 데이터입니다.
 
-[![합성 계좌 공개 데모의 운용 요약과 보유 자산](docs/screenshots/trading-desk-demo.jpg)](https://juhkang-lab.tail85afb5.ts.net/projects/kis-ai-trading)
+[![검증용 합성 계좌에서 실행한 KIS 웹 앱의 운용 데스크](docs/screenshots/trading-desk-demo.jpg)](https://juhkang-lab.tail85afb5.ts.net/projects/kis-ai-trading)
 
 **AX 답변의 근거 확인** · 공개 데모에서 예시 질문을 선택하면 부분 체결 수량과 답변의 근거 기록을 확인할 수 있습니다.
 

@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { db } from './db.ts';
-import { credentials, mode } from './config.ts';
+import { credentials, mode, secAgentOf } from './config.ts';
 import { seedFixture } from './fixture.ts';
 import { ModelRequestError } from './model.ts';
 import { collectHeadlines } from './headlines.ts';
@@ -147,7 +147,7 @@ export async function startWorker(changed: () => void) {
       await data.task('disclosures', 30 * 60_000, () => collectDisclosures(dartKey));
     // 13F filings arrive quarterly; stored filings are skipped, so a 12-hour check is light.
     // It runs beside the tick so large fund filings never delay order work.
-    const secAgent = process.env.SEC_USER_AGENT?.trim();
+    const secAgent = secAgentOf(secrets);
     if (secAgent && !guruRun) guruRun = data.task('gurus', 12 * 3600_000, async () => {
       await collectGurus(db, secAgent);
       await mapCusips(db).catch(() => 0);

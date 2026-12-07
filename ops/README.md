@@ -30,19 +30,64 @@ npm ci --prefix desktop
 ./ops/Verify-Stage6.ps1
 ```
 
-검증이 끝나면 홈 서버의 Windows PowerShell 5.1 또는 PowerShell 7에서 아래 명령을 한 줄씩 실행한다. 오너 비밀번호는 이 앱에 로그인할 때 사용할 새 비밀번호다. 12자 이상으로 정하고 확인란에 한 번 더 입력한다. KIS 계좌번호 8자리와 계좌 상품 코드 2자리를 구분해서 입력한다. OpenAI 모델 칸에는 해당 프로젝트가 사용할 수 있는 모델 ID를 입력한다. 키·시크릿·암호 입력은 화면에 표시되지 않는다.
+검증이 끝나면 아래 [키 등록](#키-등록) 순서대로 오너 비밀번호와 API 키를 등록하고 운영 모의 서버를 띄운다.
+
+## 키 등록
+
+모든 키는 홈 서버(Windows)의 PowerShell에서 `ops/Register-Credentials.ps1`로 등록한다. 채팅, GitHub, `.env`, 소스 파일에는 키를 넣지 않는다. 키·시크릿·비밀번호 입력은 화면에 표시되지 않는다(SEC 연락처와 OpenAI 모델 ID는 비밀이 아니라서 보이게 입력한다).
+
+### 무엇이 필요한가
+
+| 항목 | 필요 여부 | 받는 곳 | 입력하는 값 | 쓰는 기능 |
+|---|---|---|---|---|
+| `Owner` | 필수 | 직접 정한다 | 12자 이상 비밀번호, 확인 입력 | 웹·Windows 앱 오너 로그인 |
+| `KIS` | 필수 | 한국투자증권 KIS Developers(https://apiportal.koreainvestment.com)에서 모의투자(또는 실전) 계좌를 신청하고 앱키를 발급 | 계좌번호 앞 8자리, 계좌 상품 코드 2자리(종합계좌는 보통 `01`), App Key, App Secret | 시세, 일봉, 잔고, 주문, 체결 대사 |
+| `OpenAI` | 필수(AI 기능) | OpenAI Platform(https://platform.openai.com)의 API keys | 프로젝트에서 쓸 수 있는 모델 ID, API 키 | 장전 AI 판단, 전략 자연어 변환, AX 대화, 보고서 해설 |
+| `DART` | 선택 | OpenDART(https://opendart.fss.or.kr)에서 인증키 신청 | 40자 인증키 | 공시 보드, 위험 공시 자동 매수 제외, 국내 재무 체력, 국내 회사별 공시·재무 |
+| `SEC` | 선택 | 발급받는 키 없음. SEC는 자동 조회 프로그램에 이름과 연락처를 요구한다 | 프로그램 이름과 이메일(예: `KisAiTrading you@example.com`) | 구루 포트폴리오(13F), 미국 재무 체력, 미국 회사별 공시·재무 |
+
+KIS 키가 없으면 서버 작업이 "KIS 자격 등록 대기"에서 멈추므로 DART·SEC 수집도 KIS 등록 뒤에 시작된다. 모의(`paper`)와 실전(`live`), 개발(`development`)과 운영(`production`)은 자격 파일이 따로라서 환경마다 등록한다. 기본값은 `-Deployment production -Mode paper`다.
+
+### 순서
 
 ```powershell
+# 1. 처음 한 번: 6단계 검증. 이 결과가 없으면 Owner 외의 키 등록을 거부한다.
+npm ci
+npm ci --prefix desktop
+./ops/Verify-Stage6.ps1
+
+# 2. 운영 모의계좌에 등록 (한 줄씩 실행하고 질문에 답한다)
 ./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider Owner
 ./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider KIS
 ./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider OpenAI
-./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider DART
+./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider DART   # 선택
+./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider SEC    # 선택
+
+# 3. 서버 시작(이미 실행 중이면 -Action reload) 후 상태 확인
 ./ops/Stack.ps1 -Action up -Deployment production -Mode paper
+./ops/Stack.ps1 -Action check -Deployment production -Mode paper
 ```
 
-DART 등록은 선택이다. OpenDART 인증키(40자)를 등록하면 서버가 30분마다 코스피·코스닥 공시 목록을 받아 위험 공시(상장폐지·관리종목, 횡령·배임, 회생·부도, 거래정지, CB·BW·EB·유상증자, 감자, 조회공시, 주식담보, 투자경고·위험)를 분류한다. 처음 등록하면 최근 90일을 하루 세 날짜씩 채운다. 키가 없으면 KIS 종목 마스터의 관리종목·거래정지·투자경고 표시만 위험 규칙에 쓴다.
+스크립트 실행이 막히면(실행 정책) 그 PowerShell 창에서만 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`를 실행한 뒤 다시 시도한다.
 
-모의 서버가 이미 실행 중이라면 마지막 명령을 `./ops/Stack.ps1 -Action reload -Deployment production -Mode paper`로 바꾼다. 등록 파일은 OneDrive와 Git 작업 폴더 밖의 `%LOCALAPPDATA%\KisAiTrading\production\paper\data\credentials.json`에 저장한다. 디렉터리 권한은 현재 Windows 계정, SYSTEM, 로컬 관리자에게만 부여한다. 디스크에 저장된 JSON은 평문이며 보호 범위는 이 Windows 접근 권한과 호스트의 디스크 보안 설정에 따른다.
+### 반영과 확인
+
+- API 키(KIS·OpenAI·DART·SEC)는 서버가 작업 주기마다 자격 파일을 다시 읽으므로 실행 중인 서버에도 몇 초 안에 반영된다. 오너 비밀번호는 마운트된 파일이라 `./ops/Stack.ps1 -Action reload -Deployment production -Mode paper`가 필요하다.
+- 운영 모의 서버(http://127.0.0.1:18776)에 오너로 로그인하면 서버 상태가 "KIS 자격 등록 대기"에서 "서버 작업 실행 중"으로 바뀐다.
+- DART: 30분 안에 공시 보드에 공시가 보이고, 처음 등록하면 최근 90일을 하루 세 날짜씩 채운다. 키가 없으면 KIS 종목 마스터의 관리종목·거래정지·투자경고 표시만 위험 규칙에 쓴다.
+- SEC: 구루 포트폴리오가 12시간마다 13F를 확인한다. 첫 수집은 서버 시작 직후다. SEC 등록명이 예상과 다른 투자자는 저장하지 않고 "CIK 확인 필요"로 표시한다.
+- 개발용으로 `SEC_USER_AGENT` 환경 변수를 써도 된다. 둘 다 있으면 등록한 값을 쓴다.
+
+### 바꾸기와 문제 해결
+
+- 같은 명령을 다시 실행하면 그 항목만 바뀌고 다른 항목은 유지된다. 키가 유출됐다면 발급처에서 폐기·재발급한 뒤 새 키를 등록한다.
+- 등록 파일은 OneDrive와 Git 작업 폴더 밖의 `%LOCALAPPDATA%\KisAiTrading\production\paper\data\credentials.json`에 저장한다. 디렉터리 권한은 현재 Windows 계정, SYSTEM, 로컬 관리자에게만 부여한다. 디스크의 JSON은 평문이며 보호 범위는 이 Windows 접근 권한과 디스크 보안 설정에 따른다.
+- `Complete ops/Verify-Stage6.ps1 before entering any API key.`: 6단계 검증을 먼저 통과해야 한다.
+- `Existing credentials do not match the selected account environment.`: 기존 파일과 `-Mode`가 다르다. 등록하려는 환경의 `-Mode`를 확인한다.
+- `Another credentials update is in progress.`: 다른 창에서 등록 중이다. 끝난 뒤 다시 실행한다.
+- `Invalid account format.`, `Invalid OpenDART key format.`: 계좌번호 8자리·상품 코드 2자리, OpenDART 키 40자를 확인한다.
+
+### 실전 계좌
 
 실전 전환 시 같은 등록 명령의 `-Mode`를 `live`로 지정해 실전 계좌를 별도로 연결한다. 실제 주문 승인은 앱의 실전 활성화와 주문 검토 절차를 따른다. 키 등록이나 서버 재배포는 승인 상태를 새로 켜지 않는다.
 

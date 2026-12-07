@@ -2,7 +2,7 @@ import { theme } from "./theme";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {AccessibilityInfo,Animated,AppState,Easing,Image,Pressable,StyleSheet,Text,View} from "react-native";
 import {fromByteArray} from "base64-js";
-import {createPager,intervals,minutes,plot,timeLabel,type Bar,type ChartPage,type ChartState,type Interval} from "../../web/chart";
+import {createPager,intervals,minutes,placeTicks,plot,timeLabel,type Bar,type ChartPage,type ChartState,type Interval} from "../../web/chart";
 import {Button} from "./controls";
 import {HttpError,request,type Session} from "./connection";
 
@@ -141,11 +141,9 @@ export function StockChart({session,path,market,isOpen,onExpired}:{session:Sessi
         </View>
         <View style={s.axis}>{drawing?.guides.map((g,i)=><Text style={[s.small,s.tickPrice,{top:Math.max(0,Math.min(height-16,g.y-8))}]} key={i}>{g.label}</Text>)}</View>
       </View>
-      <View style={s.dates}>{drawing?.ticks.map(i=>{
-        const labelWidth=Math.min(100,width),left=Math.max(0,Math.min(width-labelWidth,drawing.points[i].x-labelWidth/2));
-        return <Text key={bars[i].at} numberOfLines={1} style={[s.small,s.tickDate,{left,width:labelWidth,
-          textAlign:left===0?"left":left+labelWidth===width?"right":"center"}]}>{timeLabel(bars[i].at,view.interval,market)}</Text>;
-      })}</View>
+      <View style={s.dates}>{drawing && placeTicks(drawing.ticks,drawing.points,width,()=>100).map(t=>
+        <Text key={bars[t.index].at} numberOfLines={1} style={[s.small,s.tickDate,{left:t.left,width:t.width,
+          textAlign:t.align==="start"?"left":t.align==="end"?"right":"center"}]}>{timeLabel(bars[t.index].at,view.interval,market)}</Text>)}</View>
       {item && <Text selectable style={s.label}>{timeLabel(item.at,view.interval,market,true)}{minutes[view.interval]?(market==="US"?" 뉴욕":" KST"):""}
         {item.open!=null && item.high!=null && item.low!=null?" · 시 "+price(item.open)+" · 고 "+price(item.high)+" · 저 "+price(item.low):""}
         {" · 종 "+price(item.close)+" "+unit+(item.volume!=null?" · 거래량 "+price(item.volume)+"주":"")}</Text>}

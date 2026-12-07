@@ -21,6 +21,7 @@ import { defaultServerAddress, HttpError, request, serverAddress, signIn, watch 
 import { Button, Box } from "./controls";
 import { MarketView } from "./MarketView";
 import { MarketQuotes, TapeStrip } from "./MarketTape";
+import { MarketOverview } from "./MarketOverview";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
 import { ArchiveView } from "./ArchiveView";
@@ -761,7 +762,10 @@ function Dashboard({
                 </Box>
               )}
               {page === "시장·후보" && (
-                <MarketView data={data} session={session} busy={busy} onApprove={openApproval} onExpired={logout} />
+                <>
+                  <MarketView data={data} session={session} busy={busy} onApprove={openApproval} onExpired={logout} />
+                  <MarketOverview session={session} onExpired={logout} />
+                </>
               )}
               {page === "거래 일지" && (
                 <>

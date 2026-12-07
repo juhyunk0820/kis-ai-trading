@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { db, initDb } from '../../src/db.ts';
 import { marketTape } from '../../src/market-tape.ts';
+import { marketOverview } from '../../src/market-overview.ts';
 
 assert.match(process.argv[2], /^test_tape_[0-9a-f]{32}$/);
 try {
@@ -30,6 +31,23 @@ try {
     { market: 'KR', symbol: '005930', kind: 'stock', name: '삼성전자', day: '2026-12-03', close: 190000, changePct: -5 },
   ] });
   assert.deepEqual(tape.closes.US.rows.map((r) => [r.symbol, r.close, r.changePct]), [['AAPL', 346.85, -0.9]]);
+
+  // Overview: only instruments whose newest close is the market's newest day are measured.
+  await db.query(`INSERT INTO instruments(market,symbol,exchange,name) VALUES('KR','111111','KOSDAQ','신고가 회사'),('KR','222222','KOSDAQ','지난 자료 회사')`);
+  await db.query(`INSERT INTO instrument_meta(market,symbol,sector_large,market_cap_krw) VALUES
+    ('KR','005930','0013',4.7e14),('KR','111111','0013',1e12)`);
+  await db.query(`INSERT INTO sector_codes(division,code,name) VALUES('0','0013','전기·전자'),('1','0013','IT 하드웨어')`);
+  await db.query(`INSERT INTO daily_prices(market,symbol,day,close,volume)
+    SELECT 'KR','111111',('2026-12-03'::date - g),CASE WHEN g=0 THEN 150 ELSE 100 END,1000 FROM generate_series(0,64) g`);
+  await db.query(`INSERT INTO daily_prices(market,symbol,day,close,volume) VALUES('KR','222222','2026-11-20',10,1),('KR','222222','2026-11-19',9,1)`);
+  const o = await marketOverview(db, 'KR');
+  assert.equal(o.day, '2026-12-03');
+  assert.deepEqual(o.coverage, { measured: 2, total: 4 });
+  assert.deepEqual(o.highs.high.map((s) => s.symbol), ['111111']);
+  assert.deepEqual(o.heatmap.map((s) => s.symbol), ['005930', '111111']);
+  assert.deepEqual(o.contribution.KOSDAQ.up.map((s) => s.symbol), ['111111']);
+  assert.deepEqual(o.sectors, [], 'one company per exchange sector is not a ranking');
+  assert.equal((await marketOverview(db, 'KR')), o, 'served from the cache');
 } finally {
   await db.end();
 }

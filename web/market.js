@@ -4,6 +4,7 @@ const marketView = (() => {
   let detail = null, book = null, sources = null, searchMessage = "", detailMessage = "", serial = 0, searchSerial = 0;
   let pager=null, bookWatch=null, chartTimer, chartPhase, selectedBar=null, bookError="", drag=null;
   let drawing=null, chartResize=null, hoverPoint=null, stopMotion=()=>{};
+  const overviews={};
   const ticker = (symbol, label) => '<button class="market-symbol" type="button" data-market-symbol="' + esc(symbol) + '">' + esc(label) + "</button>";
   const external = (item) => {
     let url;
@@ -112,10 +113,10 @@ const marketView = (() => {
           surface.innerHTML=stockChart.plot(bars,width,height,null,st.interval,undefined,motion).svg;surface._marketMarkup=null;
         });
         patch("chartAxis",plot.guides.map(g=>'<span>'+esc(g.label)+'</span>').join(""));
-        const ticks=plot.ticks.map(i=>{
-          const x=plot.points[i].x,label=stockChart.timeLabel(bars[i].at,st.interval,market);
-          const anchor=x<50?"start":width-x<50?"end":"middle";
-          return '<text x="'+x.toFixed(2)+'" y="15" text-anchor="'+anchor+'">'+esc(label)+'</text>';
+        const label=i=>stockChart.timeLabel(bars[i].at,st.interval,market);
+        const ticks=stockChart.placeTicks(plot.ticks,plot.points,width,i=>label(i).length*7+4).map(t=>{
+          const x=t.align==="start"?t.left:t.align==="end"?t.left+t.width:t.left+t.width/2;
+          return '<text x="'+x.toFixed(2)+'" y="15" text-anchor="'+t.align+'">'+esc(label(t.index))+'</text>';
         }).join("");
         patch("chartDates",'<svg width="100%" height="20" viewBox="0 0 '+width+' 20">'+ticks+'</svg>');
         const current=oldTime?bars.findIndex(b=>b.at===oldTime):-1;
@@ -188,14 +189,23 @@ const marketView = (() => {
         '<form id="marketSearch" class="market-search"><label for="marketTerm">종목명 또는 코드</label><div class="controls">'+
         '<input id="marketTerm" maxlength="80" placeholder="예: 삼성전자, AAPL"><button type="submit">검색</button>'+
         '<button type="button" data-market-clear>검색 해제</button></div></form><p class="meta" role="status" id="marketMessage"></p>'+
-        '<div id="marketSelected"></div><div id="marketList"></div><div id="marketCandidates"></div><div id="marketNews"></div></div>';
+        '<div id="marketSelected"></div><div id="marketOverview"></div><div id="marketList"></div><div id="marketCandidates"></div><div id="marketNews"></div></div>';
       byId("marketTerm").value=search;
     }
     patch("marketTabs",["KR","US"].map(m=>'<button type="button" aria-pressed="'+(m===market)+'" data-stock-market="'+m+'">'+(m==="KR"?"국내":"해외 · 미국")+'</button>').join(""));
     byId("marketMessage").textContent=searchMessage;
+    loadOverview();patch("marketOverview",overviewView.markup(overviews[market]));overviewView.paint(document.getElementById("marketOverview"));
     drawDetail(s);patch("marketList",listPanel(s));patch("marketCandidates",candidates(s));
     patch("marketNews",s.news?.length?'<details class="panel"><summary>세계 시장 자료</summary>'+s.news.slice(0,8).map(n=>
       '<div class="row"><div><strong>'+esc(n.title)+'</strong><small>'+esc(clock(n.asOf))+'</small></div>'+detailButton("news",n.id,"자료 열기")+'</div>').join("")+'</details>':"");
+  }
+  // The server caches the overview for 10 minutes; ask again after 5 so a fresh one appears soon after.
+  function loadOverview(){
+    const m=market,cur=overviews[m];
+    if(cur?.loading||(cur&&Date.now()-cur.at<300000))return;
+    overviews[m]={...cur,loading:true,at:cur?.at??0};
+    void request("/api/market-overview/"+m).then(data=>{overviews[m]={data,at:Date.now()};})
+      .catch(e=>{overviews[m]={...overviews[m],loading:false,error:e.message,at:Date.now()};}).finally(refreshView);
   }
   function refreshView() { if(page==="markets" && snapshot) draw(byId("data"),snapshot); }
   function stopDetail(){

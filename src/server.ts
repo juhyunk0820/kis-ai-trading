@@ -1,3 +1,4 @@
+import { marketOverview } from './market-overview.ts';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -75,7 +76,7 @@ export class InputError extends Error {
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
-  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/chat.js', '/chat.css', '/allocation.js', '/tape.js']);
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/chat.js', '/chat.css', '/allocation.js', '/tape.js', '/overview.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
   const method = req.method;
@@ -157,6 +158,11 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && path && /^\/api\/news\/SBH-[a-f0-9]{12,64}$/.test(path)) {
       const article = await db.query('SELECT id,title,summary,source_url AS url,as_of AS "asOf" FROM research WHERE id=$1', [path.slice('/api/news/'.length)]);
       return reply(res, article.rowCount ? 200 : 404, article.rows[0] ?? {error:'보관된 기사를 찾을 수 없습니다.'});
+    }
+    const overviewRoute = /^\/api\/market-overview\/(KR|US)$/.exec(path ?? '');
+    if (overviewRoute) {
+      if (method !== 'GET') return reply(res, 405, {error:'시장 개관 조회 전용입니다.'});
+      return reply(res, 200, await marketOverview(db, overviewRoute[1] as 'KR' | 'US'));
     }
     const marketRoute = /^\/api\/market\/(KR|US)(?:\/([A-Za-z0-9.\-]{1,24})(?:\/(book|sources|chart))?)?$/.exec(path ?? '');
     if (marketRoute) {

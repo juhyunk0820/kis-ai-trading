@@ -200,6 +200,18 @@ const stockChart = (() => {
       dispose(){disposed=true;clearTimeout(timer);}
     };
   }
-  return {intervals,minutes,timeLabel,plot,animate,createPager,watchBook};
+  // Date labels under the chart: each label is centred on its bar but kept inside the chart, and a label whose box would
+  // touch the next one is dropped, keeping the newest. labelWidth(i) is the label's width in pixels.
+  function placeTicks(ticks, points, width, labelWidth, gap = 8) {
+    const kept = [];
+    for (let k = ticks.length - 1; k >= 0; k--) {
+      const i = ticks[k], w = Math.min(labelWidth(i), width);
+      const left = Math.max(0, Math.min(width - w, points[i].x - w / 2));
+      if (kept.length && left + w + gap > kept[0].left) continue;
+      kept.unshift({ index: i, left, width: w, align: left === 0 ? "start" : left + w === width ? "end" : "middle" });
+    }
+    return kept;
+  }
+  return {intervals,minutes,timeLabel,plot,animate,placeTicks,createPager,watchBook};
 })();
 if(typeof module !== "undefined" && module.exports) module.exports = stockChart;

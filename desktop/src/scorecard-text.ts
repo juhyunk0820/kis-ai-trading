@@ -36,3 +36,23 @@ export function decisionLine(d: ScoreData) {
     (k.adoptedAvgPct != null || k.rejectedAvgPct != null ? " · 채택한 것 " + pct(k.adoptedAvgPct) + ", 거절한 것 " + pct(k.rejectedAvgPct) : "") +
     (k.reasons.length ? "\n거절 이유 " + k.reasons.map((r) => r.label + " " + Math.round(r.pct) + "%").join(" · ") : "");
 }
+
+// 주간 리뷰 proposals, matching proposalBlock in web/lab.js.
+export type Bt = { grade: string; score: number; totalReturnPct: number; maxDrawdownPct: number; winRatePct: number | null; trades: number };
+export type Proposal = { id: string; week: string; baseVersion: number; trigger: "schedule" | "owner"; model: string; changes: string[]; rationale: string;
+  symbol: string; current: Bt; proposed: Bt; status: "pending" | "approved" | "rejected" | "stale"; newVersion: number | null };
+export const proposalNames: Record<Proposal["status"], string> = { pending: "승인 대기", approved: "승인됨", rejected: "거절", stale: "지난 제안" };
+export function proposalTitle(p: Proposal) {
+  return p.week + " · v" + p.baseVersion + " 수정안 · " + (p.trigger === "owner" ? "직접 요청" : "정기 리뷰") + " · " + (p.model === "example" ? "예시 규칙" : p.model);
+}
+/** 항목 · 현재 · 수정안, same symbol and costs. */
+export function proposalRows(p: Proposal): [string, string, string, number | null, number | null][] {
+  const c = p.current, n = p.proposed;
+  return [
+    ["등급", c.grade + " (" + c.score + ")", n.grade + " (" + n.score + ")", null, null],
+    ["총수익률", pct(c.totalReturnPct), pct(n.totalReturnPct), c.totalReturnPct, n.totalReturnPct],
+    ["최대 낙폭", pct(c.maxDrawdownPct), pct(n.maxDrawdownPct), null, null],
+    ["승률", rate(c.winRatePct), rate(n.winRatePct), null, null],
+    ["매매 횟수", c.trades + "회", n.trades + "회", null, null],
+  ];
+}

@@ -12,6 +12,7 @@ import { isPlanningWindow, marketClock } from './market-calendar.ts';
 import { tradeSession, reconcile } from './execution.ts';
 import { expireSignals, generateSignals, scoreSignals } from './signals.ts';
 import { refreshScorecards } from './scorecards.ts';
+import { weeklyReview } from './weekly-review.ts';
 import { planSession } from './strategy.ts';
 import { collectDisclosures } from './dart.ts';
 import { collectGurus, mapCusips } from './gurus.ts';
@@ -158,6 +159,10 @@ export async function startWorker(changed: () => void) {
       for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await generateSignals(db, market, now);
       await scoreSignals(db);
       await refreshScorecards(db, now.toISOString().slice(0, 10));
+    });
+    // 주간 리뷰 after the week's last close; proposals wait for the owner's approval.
+    await data.task('weekly-review', 60 * 60_000, async () => {
+      for (const market of ['KR', 'US'] as const) await weeklyReview(db, market, now, { key: secrets.openai ?? null, simulated: false });
     });
     await setState('worker', { ok: true, message: '서버 작업 실행 중' });
     changed();

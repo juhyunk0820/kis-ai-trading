@@ -150,7 +150,35 @@ const labView = (() => {
       '<div class="controls"><label>종목 코드(쉼표로 구분, 최대 30개)<input id="labSignalSymbols" value="' + esc(st.signalSymbols ?? run.symbol) + '"></label>' +
       '<button type="button" class="primary" data-act="signalOn"' + (st.busy ? " disabled" : "") + ">시그널로 켜기</button>" +
       (st.draft?.status === "signal" ? '<button type="button" data-act="signalOff">시그널 끄기</button>' : "") + "</div></div>" +
-      scoreBlock() + "</section>";
+      scoreBlock() + proposalBlock() + "</section>";
+  }
+  // 피드백 v1b 주간 리뷰: proposals wait for the owner; approving one saves a new version.
+  const proposalNames = { pending: "승인 대기", approved: "승인됨", rejected: "거절", stale: "지난 제안" };
+  function proposalBlock() {
+    if (!st.draft?.id) return "";
+    const list = st.draft.proposals ?? [];
+    const cards = list.slice(0, 3).map((p) => {
+      const c = p.current, n = p.proposed;
+      const row = (label, a, b) => [esc(label), a, b];
+      return '<div class="proposal proposal-' + esc(p.status) + '"><div class="split"><strong>' + esc(p.week) + " · v" + p.baseVersion + " 수정안 <small>" +
+        (p.trigger === "owner" ? "직접 요청" : "정기 리뷰") + " · " + esc(p.model === "example" ? "예시 규칙" : p.model) + "</small></strong>" +
+        '<span class="chip score-chip">' + esc(proposalNames[p.status] ?? p.status) + "</span></div>" +
+        "<ul>" + p.changes.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>" + '<p class="meta">' + esc(p.rationale) + "</p>" +
+        dataRows(["같은 조건 백테스트 · " + esc(p.symbol), "현재 v" + p.baseVersion, "수정안"], [
+          row("등급", esc(c.grade + " (" + c.score + ")"), esc(n.grade + " (" + n.score + ")")),
+          row("총수익률", '<span class="' + tone(c.totalReturnPct) + '">' + pct(c.totalReturnPct) + "</span>", '<span class="' + tone(n.totalReturnPct) + '">' + pct(n.totalReturnPct) + "</span>"),
+          row("최대 낙폭", pct(c.maxDrawdownPct), pct(n.maxDrawdownPct)),
+          row("승률", c.winRatePct == null ? "—" : num(c.winRatePct, 1) + "%", n.winRatePct == null ? "—" : num(n.winRatePct, 1) + "%"),
+          row("매매 횟수", c.trades + "회", n.trades + "회"),
+        ]) +
+        (p.status === "pending" ? '<div class="controls"><button type="button" class="primary" data-proposal="' + esc(p.id) + '" data-decision="approve"' + (st.busy ? " disabled" : "") +
+          ">승인하고 v" + (p.baseVersion + 1) + " 만들기</button>" + '<button type="button" data-proposal="' + esc(p.id) + '" data-decision="reject"' + (st.busy ? " disabled" : "") + ">거절</button></div>"
+          : p.status === "approved" ? note("v" + p.newVersion + "으로 저장했습니다. 이전 버전과 기록은 남아 있습니다.") : "") + "</div>";
+    }).join("");
+    return '<div class="lab-block"><div class="split"><h3>주간 리뷰 <small>매주 마지막 거래일 장 마감 뒤 · 승인해야 적용</small></h3>' +
+      '<button type="button" data-act="review"' + (st.busy ? " disabled" : "") + ">" + (st.busy === "review" ? "리뷰 중…" : "지금 리뷰 받기") + "</button></div>" +
+      (st.reviewMessage ? note(st.reviewMessage) : "") +
+      (cards || note("아직 제안이 없습니다. 성적표가 표본 부족을 벗어난 전략만 정기 리뷰합니다.")) + "</div>";
   }
   // 피드백 v1: the server's 성적표 for the newest version that has signals.
   const scoreNames = { insufficient: "표본 부족", ok: "정상", watch: "주의", stop: "정지 기준" };
@@ -190,6 +218,7 @@ const labView = (() => {
       (s.grade ? '<span class="grade-badge small grade-' + esc(s.grade) + '">' + esc(s.grade) + "</span>" : "") + "</div>" +
       '<p class="meta">' + esc((s.market === "KR" ? "국내" : "미국") + " · 일봉 · v" + s.version + " · " + (sourceNames[s.source] ?? s.source) + " · " + (statusNames[s.status] ?? s.status)) +
       (s.scoreStatus ? ' <span class="chip score-chip score-' + esc(s.scoreStatus) + '">' + esc(scoreNames[s.scoreStatus] ?? s.scoreStatus) + "</span>" : "") + "</p>" +
+      (s.pendingProposals ? '<p class="meta"><span class="chip score-chip score-watch">수정 제안 ' + s.pendingProposals + "건</span></p>" : "") +
       (s.pausedReason ? '<p class="meta down">' + esc(s.pausedReason) + "</p>" : "") +
       (s.summary ? '<p>' + esc(s.summary.name ?? s.symbol) + ' <span class="' + tone(s.summary.totalReturnPct) + '">' + pct(s.summary.totalReturnPct) + '</span> <span class="meta">낙폭 ' + pct(s.summary.maxDrawdownPct) +
         " · " + s.summary.trades + "회</span></p>" : note("아직 백테스트 전")) +
@@ -226,6 +255,12 @@ const labView = (() => {
     if (mine === visit) { st.busy = ""; draw(); }
     return mine === visit;
   }
+  async function reloadDraft() {
+    const s = await request("/api/strategies/" + st.draft.id);
+    Object.assign(st.draft, { version: s.version, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), status: s.status,
+      scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [] });
+    st.prompt = s.prompt;
+  }
   async function loadList() { st.list = (await request("/api/strategies")).items; }
   root.addEventListener("input", (e) => {
     if (e.target.dataset.limit && st.draft) {
@@ -252,7 +287,8 @@ const labView = (() => {
       void act("open", async () => {
         const s = await request("/api/strategies/" + id);
         st.draft = { id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status,
-          scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null };
+          scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [] };
+        st.reviewMessage = "";
         st.signalSymbols = s.signalSymbols?.length ? s.signalSymbols.join(", ") : null;
         st.prompt = s.prompt; st.market = s.market; st.json = null;
         st.run = runId ? await request("/api/backtests/" + runId) : null;
@@ -266,7 +302,19 @@ const labView = (() => {
       void act("update", async () => { await request("/api/strategies/" + id, body); await loadList(); });
       return;
     }
+    if (b.dataset.proposal && st.draft?.id) {
+      void act("proposal", async () => {
+        const r = await request("/api/strategies/proposals/" + b.dataset.proposal, { decision: b.dataset.decision });
+        await reloadDraft();
+        st.reviewMessage = r.status === "approved" ? "v" + r.version + " 버전을 만들었습니다. 새 버전으로 백테스트를 다시 실행해 확인하세요." : "제안을 거절했습니다.";
+      });
+      return;
+    }
     const name = b.dataset.act;
+    if (name === "review" && st.draft?.id) {
+      void act("review", async () => { const r = await request("/api/strategies/" + st.draft.id + "/review", {}); await reloadDraft(); st.reviewMessage = r.message; });
+      return;
+    }
     if (name === "new") { st.draft = null; st.run = null; st.prompt = ""; st.json = null; navigate("lab"); return; }
     if (name === "json") { st.json = st.json == null ? JSON.stringify(st.draft.rules, null, 2) : null; draw(); return; }
     if (name === "applyJson") {

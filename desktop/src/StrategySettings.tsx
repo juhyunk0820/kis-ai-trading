@@ -3,7 +3,7 @@ import React, {useCallback, useEffect, useRef, useState} from "react";
 import {StyleSheet, Text, TextInput, View} from "react-native";
 import {HttpError, request, type Session} from "./connection";
 import {Box, Button} from "./controls";
-import {operatorLabels, parseForm, rankingLabels, ruleLabels, toForm} from "./strategy-form";
+import {feedbackLine, operatorLabels, parseForm, rankingLabels, ruleLabels, toForm} from "./strategy-form";
 import type {DecisionTest, Preview, RuleForm, StrategyForm, StrategyMarket, StrategyRecord} from "./strategy-form";
 
 const marketLabels = {KR: "국내", US: "미국"} as const;
@@ -33,10 +33,13 @@ function PreviewResult({result}: {result: Preview}) {
       </Text>
       <Text style={s.note}>{stamp(result.asOf)} · 후보 {candidates.length}종목 · {result.eligibleForModel ? "판단 입력 준비됨" : "판단 입력 대기"}</Text>
       {result.notice ? <Text style={s.note}>{result.notice}</Text> : null}
+      <Text style={s.note}>{feedbackLine(result.input.feedback)}</Text>
+      {result.riskRule ? <Text style={s.note}>위험 공시·거래소 지정으로 매수 제외 {result.riskRule.heldSymbols}종목 · 공시 수집 {result.riskRule.disclosuresFetchedAt ? stamp(result.riskRule.disclosuresFetchedAt) : "DART 키 등록 대기"}</Text> : null}
       {candidates.slice(0, expanded ? undefined : 10).map((c, index) => (
         <View key={c.ref} style={s.candidate}>
           <Text selectable style={s.label}>{index + 1}. {c.company} · {c.symbol}</Text>
           <Text style={s.note}>등락률 {c.changePct}% · 거래량 {c.volume?.toLocaleString("ko-KR") ?? "미확인"} · {c.held == null ? "보유 수량 미확인" : "보유 " + c.held + "주"}</Text>
+          {c.risk ? <Text style={[s.note, {color: theme.danger}]}>매수 제외 · {c.risk.join(", ")}</Text> : null}
         </View>
       ))}
       {candidates.length > 10 && (

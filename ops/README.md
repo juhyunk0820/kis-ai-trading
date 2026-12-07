@@ -36,8 +36,11 @@ npm ci --prefix desktop
 ./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider Owner
 ./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider KIS
 ./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider OpenAI
+./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider DART
 ./ops/Stack.ps1 -Action up -Deployment production -Mode paper
 ```
+
+DART 등록은 선택이다. OpenDART 인증키(40자)를 등록하면 서버가 30분마다 코스피·코스닥 공시 목록을 받아 위험 공시(상장폐지·관리종목, 횡령·배임, 회생·부도, 거래정지, CB·BW·EB·유상증자, 감자, 조회공시, 주식담보, 투자경고·위험)를 분류한다. 처음 등록하면 최근 90일을 하루 세 날짜씩 채운다. 키가 없으면 KIS 종목 마스터의 관리종목·거래정지·투자경고 표시만 위험 규칙에 쓴다.
 
 모의 서버가 이미 실행 중이라면 마지막 명령을 `./ops/Stack.ps1 -Action reload -Deployment production -Mode paper`로 바꾼다. 등록 파일은 OneDrive와 Git 작업 폴더 밖의 `%LOCALAPPDATA%\KisAiTrading\production\paper\data\credentials.json`에 저장한다. 디렉터리 권한은 현재 Windows 계정, SYSTEM, 로컬 관리자에게만 부여한다. 디스크에 저장된 JSON은 평문이며 보호 범위는 이 Windows 접근 권한과 호스트의 디스크 보안 설정에 따른다.
 

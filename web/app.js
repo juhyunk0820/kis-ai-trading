@@ -413,31 +413,6 @@ function chart(points, key, format) {
     "</span></div>"
   );
 }
-function indexTape(s) {
-  const idx = s.quotes.filter(
-    (q) =>
-      q.currency === "POINT" ||
-      ["KOSPI", "KOSDAQ", "COMP", "DJI", "SPX"].includes(q.symbol),
-  );
-  return (
-    '<div class="tickers">' +
-    (idx.length
-      ? idx
-          .map(
-            (q) =>
-              '<div class="ticker"><small>' +
-              esc(q.name) +
-              "</small><strong>" +
-              esc(fmt(q.price)) +
-              "</strong><small>" +
-              esc(q.quality) +
-              "</small></div>",
-          )
-          .join("")
-      : note("주요 지수 수신 대기")) +
-    "</div>"
-  );
-}
 let assetCurrency="KRW";
 function allocationContent(s,compact) {
   const allocation=s.assetAllocation;
@@ -467,7 +442,7 @@ function allocationContent(s,compact) {
 function home(s) {
   const latest = s.orders[0];
   return (
-    indexTape(s) + automationPanel(s.automation) +
+    automationPanel(s.automation) +
     '<div class="grid">' +
     panel(
       "원화 환산 평가액",
@@ -665,8 +640,10 @@ function drawData() {
   byId("status").textContent = modes[s.mode];
   byId("stamp").textContent = "평가 기준 " + clock(s.asOf);
   if (page === "strategy") return;
+  tapeView.draw(byId("tape"), s.tape);
   if (page === "markets") {
-    byId("marketIndices").innerHTML = indexTape(s);
+    const quotes = tapeView.section(s.tape);
+    if (byId("marketIndices")._markup !== quotes) byId("marketIndices").innerHTML = byId("marketIndices")._markup = quotes;
     marketView.draw(byId("data"), s);
     return;
   }

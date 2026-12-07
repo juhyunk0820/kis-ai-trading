@@ -39,3 +39,13 @@ test("daily charts fit the entire page on narrow screens and keep keyboard selec
   assert.match(chart.timeLabel("2026-12-04T05:35:00Z","5m","KR",true),/14:35/);
   assert.match(chart.timeLabel("2026-12-04T15:35:00Z","5m","US",true),/10:35/);
 });
+
+test("date labels never overlap at the chart edges and the newest label is kept",()=>{
+  const points=[0,100,205,300,395].map(x=>({x}));
+  const placed=chart.placeTicks([0,1,2,3,4],points,400,()=>80);
+  assert.equal(placed.at(-1).index,4);assert.equal(placed.at(-1).align,"end");
+  for(let i=1;i<placed.length;i++)assert.ok(placed[i].left>=placed[i-1].left+placed[i-1].width+8);
+  assert.equal(placed.map(t=>t.index).join(","),"1,2,4");
+  assert.equal(chart.placeTicks([0,1],[{x:5},{x:200}],400,()=>80)[0].align,"start");
+  assert.equal(chart.placeTicks([0],[{x:50}],30,()=>80)[0].width,30);
+});

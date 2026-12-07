@@ -12,6 +12,8 @@ export type Plot = {
 export type Motion = {top:number;bottom:number;reveal:number};
 export function plot(bars:Bar[],width:number,height:number,selected:number|null,interval?:Interval,background?:string,motion?:Motion):Plot|null;
 export function animate(previous:Plot|null,next:Plot|null,kind:"enter"|"update"|"none",frame:(motion:Motion|null)=>void,duration?:number):()=>void;
+export type PlacedTick={index:number;left:number;width:number;align:"start"|"middle"|"end"};
+export function placeTicks(ticks:number[],points:{x:number}[],width:number,labelWidth:(index:number)=>number,gap?:number):PlacedTick[];
 export function createPager(load:(interval:Interval,before:string|null)=>Promise<ChartPage>,onChange:(s:ChartState)=>void):{
   state:()=>ChartState;select:(interval:Interval)=>void;latest:()=>void;older:()=>void;newer:()=>void;retry:()=>void;active:(visible:boolean)=>void;dispose:()=>void;
 };

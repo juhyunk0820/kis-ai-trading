@@ -23,6 +23,7 @@ import { MarketView } from "./MarketView";
 import { MarketQuotes, TapeStrip } from "./MarketTape";
 import { MarketOverview } from "./MarketOverview";
 import { StrategyLab } from "./StrategyLab";
+import { SignalsView } from "./SignalsView";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
 import { ArchiveView } from "./ArchiveView";
@@ -68,14 +69,15 @@ const orderStates: Record<string, string> = {
 const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
 const menus = [
-  "운용 데스크", "포트폴리오", "보유 자산", "시장·후보",
+  "운용 데스크", "시그널", "포트폴리오", "보유 자산", "시장·후보",
   "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
 ] as const;
 type Page = (typeof menus)[number];
-// Renewal IA: pages are grouped under the six top-level menus. 시그널 arrives with the signals screen.
-const ownerPages = new Set<Page>(["전략 만들기", "전략 보관함", "전략 설정"]);
+// Renewal IA: pages are grouped under the six top-level menus.
+const ownerPages = new Set<Page>(["시그널", "전략 만들기", "전략 보관함", "전략 설정"]);
 const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
   ["홈", ["운용 데스크"]],
+  ["시그널", ["시그널"]],
   ["전략", ["전략 만들기", "전략 보관함", "전략 설정"]],
   ["시장", ["시장·후보"]],
   ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AX·보고서"]],
@@ -666,7 +668,10 @@ function Dashboard({
               <TapeStrip tape={data.tape} />
               {page === "운용 데스크" && home}
               {data.canManageStrategy === true && (page === "전략 만들기" || page === "전략 보관함") && (
-                <StrategyLab session={session} mode={page === "전략 보관함" ? "library" : "make"} onExpired={logout} onOpen={() => change("전략 만들기")} />
+                <StrategyLab session={session} mode={page === "전략 보관함" ? "library" : "make"} onExpired={logout} onOpen={() => change("전략 만들기")} onSignals={() => change("시그널")} />
+              )}
+              {data.canManageStrategy === true && page === "시그널" && (
+                <SignalsView session={session} onExpired={logout} onChart={() => change("시장·후보")} />
               )}
               {openedStrategy && data.canManageStrategy === true && (
                 <View style={page === "전략 설정" ? undefined : {display: "none"}}>

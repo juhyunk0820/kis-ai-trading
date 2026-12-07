@@ -4,9 +4,10 @@ import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
 import { groupLines, pct, sample, type Rules } from "./strategy-lab-text";
+import { parseSymbols } from "./signals-text";
 
 // 전략 만들기 and 전략 보관함, matching web/lab.js. The server engine computes every number.
-type Draft = { id?: string; version?: number; saved?: string; name: string; rules: Rules; prompt: string; questions: string[]; model?: string };
+type Draft = { id?: string; version?: number; saved?: string; name: string; rules: Rules; prompt: string; questions: string[]; model?: string; status?: string; signalSymbols?: string[] };
 type Check = { label: string; state: "pass" | "warn" | "fail"; detail: string };
 type Run = {
   id: string; symbol: string; name: string; market: "KR" | "US"; version: number; from: string; to: string; bars: number;
@@ -24,7 +25,7 @@ const reasonNames: Record<string, string> = { signal: "매도 조건", stop: "�
 const tone = (v: number | null | undefined) => (v == null || v === 0 ? theme.text : v > 0 ? theme.up : theme.down);
 const limits = [["stopLossPct", "손절 %"], ["takeProfitPct", "익절 %"], ["maxHoldDays", "최대 보유 거래일"], ["positionPct", "1회 투입 %"]] as const;
 
-export function StrategyLab({ session, mode, onExpired, onOpen }: { session: Session; mode: "make" | "library"; onExpired: () => void; onOpen: () => void }) {
+export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { session: Session; mode: "make" | "library"; onExpired: () => void; onOpen: () => void; onSignals: () => void }) {
   const [market, setMarket] = useState<"KR" | "US">("KR");
   const [prompt, setPrompt] = useState("");
   const [templates, setTemplates] = useState<{ label: string; prompt: string }[]>([]);
@@ -32,6 +33,7 @@ export function StrategyLab({ session, mode, onExpired, onOpen }: { session: Ses
   const [run, setRun] = useState<Run | null>(null);
   const [symbol, setSymbol] = useState("");
   const [years, setYears] = useState(3);
+  const [signalText, setSignalText] = useState("");
   const [items, setItems] = useState<Item[] | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -67,12 +69,20 @@ export function StrategyLab({ session, mode, onExpired, onOpen }: { session: Ses
     setRun(await call<Run>("/api/backtests", { strategyId: d.id, symbol: symbol || (d.rules.market === "KR" ? "005930" : "AAPL"), years }));
   });
   const open = (item: Item) => act("open", async () => {
-    const s = await call<{ id: string; version: number; name: string; rules: Rules; prompt: string; market: "KR" | "US" }>("/api/strategies/" + item.id);
-    setDraft({ id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [] });
+    const s = await call<{ id: string; version: number; name: string; rules: Rules; prompt: string; market: "KR" | "US"; status: string; signalSymbols: string[] }>("/api/strategies/" + item.id);
+    setDraft({ id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status, signalSymbols: s.signalSymbols });
+    setSignalText(s.signalSymbols.join(", "));
     setPrompt(s.prompt); setMarket(s.market);
     const r = item.runId ? await call<Run>("/api/backtests/" + item.runId) : null;
     setRun(r); setSymbol(r?.symbol ?? "");
     onOpen();
+  });
+  const switchSignals = (on: boolean) => act("signal", async () => {
+    if (!draft?.id) return;
+    const out = await call<{ status: string; signalSymbols: string[] }>("/api/strategies/" + draft.id,
+      on ? { status: "signal", signalSymbols: parseSymbols(signalText || run?.symbol || "") } : { status: "paused" });
+    setDraft({ ...draft, status: out.status, signalSymbols: out.signalSymbols });
+    if (on) onSignals();
   });
   const update = (id: string, body: object) => act("update", async () => { await call("/api/strategies/" + id, body); await loadList(); });
 
@@ -132,6 +142,16 @@ export function StrategyLab({ session, mode, onExpired, onOpen }: { session: Ses
         </View>
       </Box>}
       {run && <Result run={run} />}
+      {run && draft?.id && <Box title="⑤ 시그널로 켜기">
+        <Text style={s.text}>장 마감 뒤 저장된 일봉으로 이 규칙을 평가해 다음 거래일 매수·매도 제안을 만듭니다. 주문은 시그널 화면에서 직접 채택해야 후보가 됩니다.</Text>
+        {draft.status === "signal" ? <Text style={[s.text, { color: theme.mint }]}>시그널 켜짐 · {(draft.signalSymbols ?? []).join(", ")}</Text> : null}
+        <View style={s.row}>
+          <TextInput accessibilityLabel="시그널 종목 코드" style={[s.input, s.flex]} value={signalText || (draft.status === "signal" ? "" : run.symbol)} onChangeText={setSignalText}
+            placeholder="종목 코드(쉼표로 구분, 최대 30개)" placeholderTextColor={theme.muted} />
+          <Button disabled={!!busy} onPress={() => void switchSignals(true)}>{busy === "signal" ? "켜는 중…" : draft.status === "signal" ? "종목 바꿔 다시 켜기" : "시그널로 켜기"}</Button>
+          {draft.status === "signal" ? <Button secondary disabled={!!busy} onPress={() => void switchSignals(false)}>시그널 끄기</Button> : null}
+        </View>
+      </Box>}
     </>
   );
 }

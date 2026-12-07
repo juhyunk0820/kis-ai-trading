@@ -17,5 +17,27 @@ export function placeTicks(ticks:number[],points:{x:number}[],width:number,label
 export function createPager(load:(interval:Interval,before:string|null)=>Promise<ChartPage>,onChange:(s:ChartState)=>void):{
   state:()=>ChartState;select:(interval:Interval)=>void;latest:()=>void;older:()=>void;newer:()=>void;retry:()=>void;active:(visible:boolean)=>void;dispose:()=>void;
 };
-export type Book = {asks:{level:number;price:number;quantity:number|null}[];bids:{level:number;price:number;quantity:number|null}[];notice:string|null;asOf:string|null;source?:string;refreshAfterMs?:number};
+export type SeriesState = {interval:Interval;bars:Bar[];loading:boolean;loadingOlder:boolean;hasOlder:boolean;error:string;source:string;notice:string;refreshAfterMs:number};
+export function createSeries(load:(interval:Interval,before:string|null)=>Promise<ChartPage>,onChange:(s:SeriesState)=>void):{
+  state:()=>SeriesState;select:(interval:Interval)=>Promise<void>|undefined;refresh:()=>Promise<void>;loadOlder:()=>Promise<void>;active:(visible:boolean)=>void;dispose:()=>void;
+};
+export type View = {spacing:number;offset:number};
+export function initialView(count:number,width:number,interval?:Interval):View;
+export function clampView(view:View,count:number,width:number):View;
+export function barX(view:View,count:number,width:number,index:number):number;
+export function indexAtX(view:View,count:number,width:number,x:number):number|null;
+export function visibleRange(view:View,count:number,width:number):{from:number;to:number};
+export function panView(view:View,count:number,width:number,dx:number):View;
+export function zoomView(view:View,count:number,width:number,factor:number,anchor?:number):View;
+export type Range = {top:number;bottom:number;volume:number};
+export function priceRange(bars:Bar[],from:number,to:number):Range|null;
+export function priceTicks(top:number,bottom:number,height:number,spacing?:number):number[];
+export function timeTicks(view:View,count:number,width:number,minGap?:number):number[];
+export function glide(velocity:number,step:(dx:number)=>void,done:()=>void,tau?:number):()=>void;
+export function ease<T extends Record<string,number>>(current:T|null,target:T,factor?:number):T;
+export const palette:Record<"up"|"down"|"flat"|"line"|"grid"|"axis"|"cross"|"upVolume"|"downVolume"|"label",string>;
+export function candleColor(bar:Bar,previous?:Bar):string;
+export function whole(bar:Bar):boolean;
+export const spacingLimits:{min:number;max:number};
+export type Book ={asks:{level:number;price:number;quantity:number|null}[];bids:{level:number;price:number;quantity:number|null}[];notice:string|null;asOf:string|null;source?:string;refreshAfterMs?:number};
 export function watchBook(read:()=>Promise<Book>,publish:(book:Book|null,error:string)=>void,isOpen:()=>boolean|undefined):{active:(v:boolean)=>void;refresh:()=>Promise<void>;dispose:()=>void};

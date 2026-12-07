@@ -56,3 +56,19 @@
 .health-checks li.fail b { color:var(--up); }
 .health-checks li.na { opacity:.55; }
 .health-value { font-weight:700; font-variant-numeric:tabular-nums; }
+/* Continuous canvas chart */
+.chart-tools { display:flex; gap:4px; margin-left:auto; }
+.chart-tools button { min-width:34px; min-height:32px; padding:.2rem .55rem; border-radius:6px; }
+.market-workspace .chart-intervals { display:flex; flex-wrap:wrap; gap:2px; padding:3px; border:1px solid var(--line); border-radius:8px; background:rgba(12,24,40,.6); }
+.market-workspace .chart-intervals button { border-radius:6px; }
+.chart-host { margin-top:.5rem; }
+.kc { position:relative; border:1px solid var(--line); border-radius:10px; background:#101d30; overflow:hidden; cursor:crosshair; touch-action:pan-y; user-select:none; outline:none; }
+.kc:focus-visible { box-shadow:0 0 0 2px var(--gold); }
+.kc:active { cursor:grabbing; }
+.kc canvas { display:block; }
+.kc-legend { position:absolute; left:10px; top:8px; right:90px; display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; pointer-events:none;
+  font-size:.78rem; color:var(--muted); font-variant-numeric:tabular-nums; }
+.kc-legend span:first-child { font-weight:600; }
+.kc-legend b { color:var(--text, #e8f0f8); font-weight:600; }
+.kc-legend .up { color:#f2616d; } .kc-legend .down { color:#5c9bff; }
+.kc-older { position:absolute; left:10px; bottom:32px; padding:2px 8px; border-radius:6px; background:rgba(16,29,48,.85); font-size:.72rem; color:var(--muted); pointer-events:none; }

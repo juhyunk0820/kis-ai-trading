@@ -38,10 +38,11 @@ try {
     Write-PrivateText (Join-Path $paths.Root 'stage6-validation.json') '{"status":"passed","schemaVersion":1}'
     Invoke-SyntheticRegistration KIS @('00000000','01','synthetic-key','synthetic-secret')
     Invoke-SyntheticRegistration OpenAI @('synthetic-model','synthetic-model-key')
+    Invoke-SyntheticRegistration SEC @('SyntheticDesk synthetic@example.invalid')
     Invoke-SyntheticRegistration KIS @('00000001','01','synthetic-key-2','synthetic-secret-2')
     $file = Join-Path $paths.Data 'credentials.json'
     $data = [IO.File]::ReadAllText($file) | ConvertFrom-Json
-    if ($data.mode -cne 'paper' -or $data.openai.model -cne 'synthetic-model' -or $data.kis.account -cne '00000001') { throw 'Registration or atomic rotation failed.' }
+    if ($data.mode -cne 'paper' -or $data.openai.model -cne 'synthetic-model' -or $data.kis.account -cne '00000001' -or $data.sec.userAgent -cne 'SyntheticDesk synthetic@example.invalid') { throw 'Registration or atomic rotation failed.' }
     $acl = Get-Acl -LiteralPath $file
     $allowed = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value,'S-1-5-18','S-1-5-32-544')
     if ($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object {$_.IdentityReference.Value -notin $allowed}) { throw 'Unexpected access rule.' }

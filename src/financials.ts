@@ -156,7 +156,7 @@ export function healthScore(s: Statements) {
 }
 
 const ttlDays = 7;
-/** Cached statements and score for one symbol. Without a DART key (KR) or SEC_USER_AGENT (US) it says what is missing. */
+/** Cached statements and score for one symbol. Without a DART key (KR) or SEC contact (US) it says what is missing. */
 export async function financialHealth(c: Client, market: 'KR' | 'US', symbol: string, opts: { dartKey?: string | null; secAgent?: string | null; fixture?: boolean; now?: Date; fetcher?: Fetcher } = {}) {
   const now = opts.now ?? new Date(), fetcher = opts.fetcher ?? fetch;
   const cached = (await c.query<{ data: Statements | null; fetched_at: Date; error: string | null }>(
@@ -175,7 +175,7 @@ export async function financialHealth(c: Client, market: 'KR' | 'US', symbol: st
       data = corp ? await koreanStatements(opts.dartKey, corp, now, fetcher) : null;
       if (!data) error = corp ? '최근 사업보고서 주요계정이 없습니다.' : 'DART 회사 코드를 찾지 못했습니다(ETF·리츠 등은 해당 없음).';
     } else {
-      if (!opts.secAgent) return shape(null, null, 'SEC 조회용 연락처(SEC_USER_AGENT)가 설정되면 재무 체력을 계산합니다.');
+      if (!opts.secAgent) return shape(null, null, 'SEC 조회용 연락처를 등록하면 재무 체력을 계산합니다(키 등록 -Provider SEC).');
       const headers = { 'User-Agent': opts.secAgent };
       const tickers = await (await fetcher('https://www.sec.gov/files/company_tickers.json', { headers, signal: AbortSignal.timeout(20_000) })).json() as Record<string, { ticker: string; cik_str: number }>;
       const cik = Object.values(tickers).find((t) => t.ticker.toUpperCase() === symbol.replaceAll('.', '-'))?.cik_str;

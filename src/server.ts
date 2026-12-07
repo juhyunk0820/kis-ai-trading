@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { WebSocketServer, WebSocket } from 'ws';
 import { authorized, authorizedReportReader, createSession, revoke, validPassword } from './auth.ts';
 import { db, initDb, transaction } from './db.ts';
-import { credentials, demoEnabled, mode, port } from './config.ts';
+import { credentials, demoEnabled, mode, port, secAgentOf } from './config.ts';
 import { audit, snapshot } from './snapshot.ts';
 import { runAction, startWorker } from './service.ts';
 import { publishedLabReports } from './report-store.ts';
@@ -271,7 +271,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (marketRoute[3] === 'health') {
         const secrets = await credentials();
-        return reply(res, 200, await financialHealth(db, market, symbol, {dartKey: secrets.dart?.apiKey ?? null, secAgent: process.env.SEC_USER_AGENT?.trim() || null, fixture: mode === 'fixture'}));
+        return reply(res, 200, await financialHealth(db, market, symbol, {dartKey: secrets.dart?.apiKey ?? null, secAgent: secAgentOf(secrets), fixture: mode === 'fixture'}));
       }
       if (marketRoute[3] === 'sources') {
         const [sources, news] = await Promise.all([marketSources(market, symbol), newsForInstrument(db, market, symbol)]);

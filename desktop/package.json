@@ -17,6 +17,7 @@
     "base64-js": "1.5.1",
     "react": "19.2.3",
     "react-native": "0.83.10",
+    "react-native-webview": "17.1.0",
     "react-native-windows": "0.83.0"
   },
   "devDependencies": {

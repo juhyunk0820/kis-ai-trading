@@ -14,31 +14,11 @@
 .market-scale,.market-pagination { display:flex; justify-content:space-between; align-items:center; }
 .chart-toolbar { display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; margin:1rem 0 .4rem; padding-bottom:.4rem; border-bottom:1px solid var(--line); }
 .chart-toolbar h4 { margin:0; }
+.chart-hint { margin-left:auto; color:var(--muted); font-size:.76rem; }
 .market-workspace .chart-intervals { gap:3px; }
 .chart-intervals button { border:1px solid transparent; background:transparent; color:var(--muted); font-size:.83rem; min-height:32px; min-width:2.5rem; padding:.25rem .4rem; }
 .chart-intervals button:hover { color:#fff; background:var(--line); }
 .market-workspace .chart-intervals button[aria-pressed=true] { background:#25403f; color:var(--mint); border-color:#385b54; }
-.chart-grid { margin-top:.65rem; display:grid; grid-template-columns:minmax(0,1fr) clamp(64px,9ch,92px); column-gap:8px; align-items:stretch; }
-#pricePlot { position:relative; min-width:0; overflow:hidden; touch-action:pan-y; cursor:crosshair; user-select:none; }
-#pricePlot:focus-visible { outline:2px solid #54b49e; }
-#chartSurface svg { display:block; width:100%; }
-.chart-axis { min-width:6.5ch; font-variant-numeric:tabular-nums; font-size:.76rem; color:var(--muted); display:flex; flex-direction:column; justify-content:space-between; }
-.chart-dates { grid-column:1; min-width:0; font-size:.76rem; fill:var(--muted); }
-.chart-dates svg { display:block; }
-#chartCross,#barTip { pointer-events:none; }
-#chartCross { position:absolute; inset:0; }
-#chartCross i,#chartCross b,#chartCross em { position:absolute; display:block; }
-#chartCross i { left:var(--cx); top:0; bottom:0; border-left:1px dashed var(--muted); }
-#chartCross b { top:var(--cy); width:100%; border-top:1px dashed var(--muted); }
-#chartCross em { left:var(--cx); top:var(--cy); width:7px; height:7px; transform:translate(-50%,-50%); border:1px solid var(--panel); border-radius:50%; background:var(--gold); }
-#barTip { position:absolute; z-index:1; max-width:calc(100% - 4px); padding:8px 10px; border-radius:4px; background:var(--nav); border:1px solid var(--line); font-size:12px; box-shadow:0 2px 8px #0004; }
-#barTip strong { display:block; font-weight:650; color:#eef5fb; }
-#barTip dl { margin:5px 0 0; display:grid; grid-template-columns:auto minmax(0,1fr); gap:2px 12px; }
-#barTip dt { color:var(--muted); }
-#barTip dd { margin:0; text-align:right; }
-.chart-point { margin:.35rem 0; font-size:.83rem; color:var(--muted); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-.chart-point:empty { display:none; }
-.chart-nav { margin:.45rem 0; }
 .market-workspace .meta:empty,.market-workspace > div:empty { display:none; }
 @media(max-width:580px) { .market-search input { flex-basis:100%; } }
 /* 재무 체력 */

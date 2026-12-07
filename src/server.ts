@@ -1,4 +1,5 @@
 import { marketOverview } from './market-overview.ts';
+import { parseStrategy, templates } from './strategy-parse.ts';
 import { createStrategy, LabError, listStrategies, readRun, readStrategy, runBacktest, updateStrategy } from './strategy-lab.ts';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -76,7 +77,7 @@ export class InputError extends Error {
 }
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
-const webAssets = new Set(['/', '/app.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
+const webAssets = new Set(['/', '/app.js', '/lab.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
   '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/chat.js', '/chat.css', '/allocation.js', '/tape.js', '/overview.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
@@ -161,6 +162,20 @@ const server = http.createServer(async (req, res) => {
       return reply(res, article.rowCount ? 200 : 404, article.rows[0] ?? {error:'보관된 기사를 찾을 수 없습니다.'});
     }
     // 전략 만들기·백테스트·보관함 (owner only: rules and results describe the owner's trading).
+    if (path === '/api/strategies/templates' && method === 'GET') {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
+      return reply(res, 200, {items: templates.map((t) => ({label: t.label, prompt: t.prompt}))});
+    }
+    if (path === '/api/strategies/parse') {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
+      if (method !== 'POST') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      try {
+        return reply(res, 200, await parseStrategy(await body(req, 16 * 1024), (await credentials()).openai ?? null, mode === 'fixture'));
+      } catch (e) {
+        if (e instanceof ModelRequestError) return reply(res, e.upstreamStatus === 429 ? 429 : 502, {error: e.message});
+        throw e;
+      }
+    }
     const labRoute = /^\/api\/(strategies|backtests)(?:\/(\d{1,18}))?$/.exec(path ?? '');
     if (labRoute) {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
@@ -168,8 +183,8 @@ const server = http.createServer(async (req, res) => {
       if (kind === 'strategies' && !id && method === 'GET') return reply(res, 200, {items: await listStrategies(db)});
       if (kind === 'strategies' && id && method === 'GET') return reply(res, 200, await readStrategy(db, id));
       if (kind === 'backtests' && id && method === 'GET') return reply(res, 200, await readRun(db, id));
-      const allowed = kind === 'strategies' ? (id ? 'PUT' : 'POST') : (id ? null : 'POST');
-      if (method !== allowed) return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      const allowed = kind === 'strategies' ? (id ? ['PUT', 'POST'] : ['POST']) : (id ? [] : ['POST']);
+      if (!allowed.includes(method ?? '')) return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
       const input = await body(req, 64 * 1024);
       const result = kind === 'backtests' ? await transaction((c) => runBacktest(c, input))
         : await transaction((c) => (id ? updateStrategy(c, id, input) : createStrategy(c, input)));

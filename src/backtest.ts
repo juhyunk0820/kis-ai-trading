@@ -175,7 +175,7 @@ export type Trade = {
   returnPct: number; pnl: number; bars: number; reason: 'signal' | 'stop' | 'target' | 'time' | 'end'; regime: Regime;
 };
 type Regime = 'up' | 'down' | 'sideways';
-export type EquityPoint = { day: string; equity: number; hold: number; drawdownPct: number };
+export type EquityPoint = { day: string; close: number; equity: number; hold: number; drawdownPct: number };
 
 /** Up when close sits above a rising 60-day average, down when below a falling one, otherwise sideways. */
 function regimes(bars: Bar[]): Regime[] {
@@ -236,7 +236,7 @@ export function simulate(bars: Bar[], rules: Rules, costs: Costs = defaultCosts[
     }
     const value = cash + quantity * b.close;
     peak = Math.max(peak, value);
-    equity.push({ day: b.day, equity: value, hold: (capital * b.close) / bars[0].close, drawdownPct: (value / peak - 1) * 100 });
+    equity.push({ day: b.day, close: b.close, equity: value, hold: (capital * b.close) / bars[0].close, drawdownPct: (value / peak - 1) * 100 });
   }
   if (quantity > 0) close(bars.length - 1, bars.at(-1)!.close, 'end');
   if (equity.length) equity[equity.length - 1].equity = cash;
@@ -326,6 +326,7 @@ export function grade(run: ReturnType<typeof simulate>, testShare = 0.4) {
   const split = equity[Math.floor(equity.length * (1 - testShare))]?.day ?? '';
   const part = (inTest: boolean) => trades.filter((t) => (t.entryDay >= split) === inTest).reduce((a, t) => a + t.pnl, 0);
   const train = part(false), test = part(true);
+  const word = (v: number) => (v > 0 ? '수익' : v < 0 ? '손실' : '거래 없음');
   const m = metrics(run);
   const profit = trades.filter((t) => t.pnl > 0).reduce((a, t) => a + t.pnl, 0);
   const top = Math.max(0, ...trades.map((t) => t.pnl));
@@ -334,7 +335,7 @@ export function grade(run: ReturnType<typeof simulate>, testShare = 0.4) {
   const checks: GradeCheck[] = [
     { label: '거래 수', state: trades.length >= 30 ? 'pass' : trades.length >= 10 ? 'warn' : 'fail', detail: trades.length + '회 (30회 이상 권장)' },
     { label: '학습·검증 구간', state: train > 0 && test > 0 ? 'pass' : test > 0 ? 'warn' : 'fail',
-      detail: '학습 ' + (train > 0 ? '수익' : '손실') + ' · 검증(최근 ' + Math.round(testShare * 100) + '%) ' + (test > 0 ? '수익' : '손실') },
+      detail: '학습 ' + word(train) + ' · 검증(최근 ' + Math.round(testShare * 100) + '%) ' + word(test) },
     { label: '최대 낙폭', state: m.maxDrawdownPct > -20 ? 'pass' : m.maxDrawdownPct > -35 ? 'warn' : 'fail', detail: m.maxDrawdownPct + '%' },
     { label: '수익 쏠림', state: share <= 0.35 ? 'pass' : share <= 0.6 ? 'warn' : 'fail', detail: '가장 큰 거래가 수익의 ' + Math.round(share * 100) + '%' },
     { label: '구간 안정성', state: positive >= 3 ? 'pass' : positive === 2 ? 'warn' : 'fail', detail: '4구간 중 ' + positive + '구간 수익' },

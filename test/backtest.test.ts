@@ -108,3 +108,31 @@ test('전략 보관함: 버전, 백테스트 저장, 다른 종목 비교', { sk
     await pool.end();
   }
 });
+
+test('예시 전략 템플릿은 모두 유효한 규칙이고, 모델 초안은 규칙으로 옮겨 문제를 확인 질문으로 남긴다', async () => {
+  const { parseStrategy, templates } = await import('../src/strategy-parse.ts');
+  for (const t of templates) for (const m of ['KR', 'US'] as const) assert.deepEqual(validateRules(t.rules(m)).problems, [], t.label);
+  const offline = await parseStrategy({ prompt: 'RSI 과매도에서 반등하면 사자', market: 'US' }, null, false);
+  assert.equal(offline.model, 'template'); assert.equal(offline.rules.market, 'US');
+  await assert.rejects(parseStrategy({ prompt: 'PER 10 이하' }, null, true), /예시 전략/);
+  const none = { value: null, period: null, k: null };
+  const draft = { name: '이평 돌파', entryMatch: 'all', exitMatch: 'any', summary: '20일선 돌파',
+    entry: [{ left: { ind: 'close', ...none }, op: 'crossAbove', right: { ind: 'sma', ...none, period: 20 } }],
+    exit: [{ left: { ind: 'rsi', ...none, period: 0 }, op: '>', right: { ind: 'value', ...none, value: 70 } }],
+    stopLossPct: 5, takeProfitPct: null, maxHoldDays: null, positionPct: null, questions: ['확인 필요: 손절 5%로 가정'] };
+  let sent: { text?: { format?: { strict?: boolean } } } = {};
+  const fetcher = (async (_url: string, init: RequestInit) => {
+    sent = JSON.parse(String(init.body));
+    return new Response(JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(draft) }] }] }));
+  }) as typeof fetch;
+  const out = await parseStrategy({ prompt: '20일선 돌파하면 사고 RSI 70 넘으면 판다', market: 'KR' }, { apiKey: 'k', model: 'm' }, false, fetcher);
+  assert.equal(sent.text?.format?.strict, true);
+  assert.deepEqual(out.rules.entry, { all: [{ left: { ind: 'close' }, op: 'crossAbove', right: { ind: 'sma', period: 20 } }] });
+  assert.deepEqual(out.rules.exit.any?.[0].right, { value: 70 });
+  assert.ok(out.questions.some((q) => q.includes('손절')) && out.questions.some((q) => q.includes('period')), 'invalid RSI period is reported back');
+});
+
+test('예시 칩의 문장은 그대로 자기 템플릿으로 변환된다', async () => {
+  const { parseStrategy, templates } = await import('../src/strategy-parse.ts');
+  for (const t of templates) assert.equal((await parseStrategy({ prompt: t.prompt }, null, true)).name, t.name);
+});

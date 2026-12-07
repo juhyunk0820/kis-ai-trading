@@ -17,6 +17,7 @@ import type { Market } from './kis/types.ts';
 import { askModel, objectSchema, textField, type ModelKey } from './model.ts';
 import { riskFlags, type RiskFlag } from './dart.ts';
 import { decisionOutcomes, summarizeFeedback } from './feedback.ts';
+import { aiGate, gateInstruction, gatePicks } from './ai-gate.ts';
 import { signalDigest } from './scorecards.ts';
 
 type Pick = { ref: string; side: 'buy' | 'sell'; quantity: number; limitPct: number; reason: string };
@@ -173,6 +174,9 @@ async function prepareInputs(
     'SELECT max(version)::int AS version FROM strategy_revisions WHERE market=$1', [market])).rows[0]?.version ?? null;
   const feedback = summarizeFeedback(await decisionOutcomes(client, market, day), version);
   const signalFeedback = await signalDigest(client, market);
+  // The server's own rule on the AI's buys; the model hears of it only when it is not open.
+  const gate = aiGate(feedback);
+  const gated = gate.status === 'reduced' || gate.status === 'stopped';
   const inputs = rows.map((r, i) => ({
     ref: 'S' + (i + 1),
     company: r.name,
@@ -199,8 +203,11 @@ async function prepareInputs(
       (feedback ? '\nfeedback은 지난 장전 판단의 사후 성과다. 성과가 나빴던 방향·유형은 근거를 더 엄격히 보고, 표본이 적으면 과신하지 마라.' : '') +
       (feedback || signalFeedback ? '\nfeedbackUsed에는 feedback·signalFeedback에서 이번 판단에 실제로 반영한 점을 한두 문장으로 쓰고, 반영한 것이 없으면 빈 문자열로 둔다.' : '') +
       (signalFeedback ? '\nsignalFeedback은 규칙 전략 시그널의 성적표와 오너가 시그널을 거절한 이유다. 오너가 자주 거절하는 이유(예: 비싸서)에 해당하는 후보는 근거를 더 분명히 하라.' : '') +
-      (risks.size ? '\nbuyAllowed가 false인 후보는 위험 공시·거래소 지정 종목이다. 서버가 매수를 막으므로 매도 여부만 판단하라.' : ''),
-    input: { market, day, coverage, inputs, news, articles, ...(feedback ? { feedback } : {}), ...(signalFeedback ? { signalFeedback } : {}) },
+      (risks.size ? '\nbuyAllowed가 false인 후보는 위험 공시·거래소 지정 종목이다. 서버가 매수를 막으므로 매도 여부만 판단하라.' : '') +
+      gateInstruction(gate),
+    input: { market, day, coverage, inputs, news, articles, ...(feedback ? { feedback } : {}), ...(signalFeedback ? { signalFeedback } : {}),
+      ...(gated ? { aiGate: { status: gate.status, reason: gate.reason } } : {}) },
+    gate,
     riskRule: market === 'KR' ? { heldSymbols: risks.size, disclosuresFetchedAt: (await client.query(
       'SELECT max(fetched_at) AS at FROM disclosure_days')).rows[0]?.at ?? null } : null,
   };
@@ -276,7 +283,7 @@ async function modelDecisions(prepared: Prepared, key: ModelKey, fetcher: typeof
   // With no feedback in the input there is nothing to report, whatever the model wrote.
   const given = 'feedback' in prepared.input || 'signalFeedback' in prepared.input;
   const note = given && typeof response?.feedbackUsed === 'string' ? response.feedbackUsed.trim().slice(0, 500) : '';
-  return { decisions: pricedDecisions(prepared, response?.picks), feedbackUsed: note };
+  return { decisions: gatePicks(pricedDecisions(prepared, response?.picks), prepared.gate), feedbackUsed: note };
 }
 function pricedDecisions(prepared: Prepared, raw: unknown) {
   const refs = new Map(prepared.rows.map((r, i) => ['S' + (i + 1), r]));
@@ -300,9 +307,9 @@ export async function testStrategyDecision(
   const simulated = mode === 'fixture';
   let model = 'fixture',
     feedbackUsed = '',
-    decisions: ReturnType<typeof pricedDecisions>;
+    decisions: Awaited<ReturnType<typeof modelDecisions>>['decisions'];
   if (simulated) {
-    decisions = pricedDecisions(prepared, [
+    decisions = gatePicks(pricedDecisions(prepared, [
       {
         ref: prepared.input.inputs[0].ref,
         side: 'buy',
@@ -310,7 +317,7 @@ export async function testStrategyDecision(
         limitPct: 0,
         reason: '합성 테스트용 고정 응답입니다. 첫 후보의 주문 형식과 지정가 계산을 검증했습니다.',
       },
-    ]);
+    ]), prepared.gate);
   } else {
     if (!key) throw new StrategyError(409, '먼저 해당 계좌 환경의 OpenAI 모델과 API 키를 등록하세요.');
     model = key.model;
@@ -322,11 +329,13 @@ export async function testStrategyDecision(
     model,
     simulated,
     feedbackUsed,
-    picks: decisions.map(({ pick, row, price }) => ({
+    aiGate: { status: prepared.gate.status, reason: prepared.gate.reason },
+    picks: decisions.map(({ pick, row, price, gate }) => ({
       ...pick,
       symbol: row.symbol,
       company: row.name,
       price,
+      ...(gate ? { gate } : {}),
     })),
   };
 }
@@ -373,11 +382,12 @@ export async function planSession(key: ModelKey, market: Market, day: string, fe
             model: key.model,
             strategyVersion: work.version,
             feedbackUsed,
+            aiGate: { status: work.gate.status, reason: work.gate.reason },
           }),
         ],
       );
       if (!claim.rowCount) return;
-      for (const { pick, row, price } of picks) {
+      for (const { pick, row, price, gate } of picks) {
         const id =
           'D-' + createHash('sha256').update([market, day, row.symbol].join(':')).digest('hex').slice(0, 16);
         const evidence = [
@@ -386,8 +396,8 @@ export async function planSession(key: ModelKey, market: Market, day: string, fe
           ...work.input.articles.filter(a => !a.symbols.length || a.symbols.includes(row.symbol)).map(a => a.id),
         ];
         await c.query(
-          `INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,strategy_version,feedback_note)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+          `INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,strategy_version,feedback_note,ai_gate)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
           [
             id,
             market,
@@ -402,6 +412,7 @@ export async function planSession(key: ModelKey, market: Market, day: string, fe
             JSON.stringify(evidence),
             work.version,
             feedbackUsed || null,
+            gate,
           ],
         );
       }

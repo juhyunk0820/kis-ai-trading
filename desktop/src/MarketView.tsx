@@ -13,6 +13,10 @@ type SourceLink={title:string;url:string;date?:string|null};
 type Sources={filings:SourceLink[];statements:SourceLink[];links:SourceLink[];news?:SourceLink[];
   metrics:{label:string;value:string}[];source:string;unit:string|null;period:string|null;notice:string|null};
 type Props={data:Snapshot;session:Session;busy?:boolean;onApprove:(candidate:Candidate)=>void;onExpired:()=>void};
+const gateNotes:Record<string,string>={
+  reduced:"AI 재량 매수 축소 · 최근 매수 성과가 기준 미달이라 수량을 절반으로 줄였습니다.",
+  stopped:"AI 재량 매수 정지 · 주문하지 않고 성과 채점용으로만 기록합니다.",
+};
 const fmt=(n:number|null|undefined)=>n!=null && Number.isFinite(n)?n.toLocaleString("ko-KR",{maximumFractionDigits:4}):"—";
 const clock=(t?:string|null)=>t && Number.isFinite(Date.parse(t))?new Date(t).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false})+" KST":"확인 전";
 function Hint({children}:{children:React.ReactNode}) {return <Text style={styles.hint}>{children}</Text>;}
@@ -151,7 +155,8 @@ export function MarketView({data,session,busy=false,onApprove,onExpired}:Props) 
       <Hint>{c.tradingDate} · {c.side==="buy"?"매수":c.side==="sell"?"매도":c.side}{c.strategyVersion!=null?" · 적용 전략 v"+c.strategyVersion:""}</Hint>
       <Text style={styles.text}>{c.reason}</Text>
       {c.feedbackNote?<Hint>반영한 피드백 · {c.feedbackNote}</Hint>:null}
-      {data.mode==="live" && data.liveEnabled && c.id && ["buy","sell"].includes(c.side) && c.price!=null && c.price>0 && Number.isInteger(c.quantity) && c.quantity>0 ?
+      {c.aiGate&&gateNotes[c.aiGate]?<Hint>{gateNotes[c.aiGate]}</Hint>:null}
+      {data.mode==="live" && data.liveEnabled && c.id && ["buy","sell"].includes(c.side) && c.price!=null && c.price>0 && Number.isInteger(c.quantity) && c.quantity>0 && !(c.side==="buy" && c.aiGate==="stopped") ?
         <Button secondary disabled={busy} onPress={()=>onApprove(c)}>실전 주문 조건 검토</Button>:null}</View>):<Hint>이 시장에 저장된 장전 판단이 없습니다.</Hint>}
       {candidates.length>count?<Button secondary onPress={()=>setCount(n=>n+12)}>이전 판단 더 보기</Button>:null}
     </Box>

@@ -35,6 +35,29 @@ try {
   const stored = await readRun(db, run.id);
   assert.equal(stored.metrics.totalReturnPct, run.metrics.totalReturnPct);
   assert.equal(stored.equity.length, 200);
+  assert.equal(stored.aiCommentary, null);
+
+  // 백테스트 AI 해설: the model reads a digest (no equity curve) and the answer is kept with the run.
+  const { commentRun } = await import('../../src/backtest-commentary.ts');
+  await assert.rejects(commentRun(db, run.id, { key: null, simulated: false }), /OpenAI 키/);
+  let sent;
+  const answer = { summary: ' 표본이 적어 결론은 이릅니다. ', strengths: ['검증 구간 수익', '', '낙폭 작음', '셋', '넷'], weaknesses: [], tryNext: ['손절 10%→7%'] };
+  const fetcher = async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(answer) }] }] });
+  };
+  const ai = await commentRun(db, run.id, { key: { apiKey: 'k', model: 'm' }, simulated: false, fetcher });
+  const input = JSON.parse(sent.input);
+  assert.equal(input.metrics.totalReturnPct, run.metrics.totalReturnPct);
+  assert.ok(!('equity' in input) && input.recentTrades.length <= 20);
+  assert.equal(sent.text.format.name, 'backtest_commentary');
+  assert.equal(ai.summary, '표본이 적어 결론은 이릅니다.');
+  assert.deepEqual(ai.strengths, ['검증 구간 수익', '낙폭 작음', '셋'], 'blank items dropped, at most three');
+  assert.equal(ai.model, 'm');
+  const reread = await readRun(db, run.id);
+  assert.equal(reread.aiCommentary.summary, ai.summary); assert.ok(reread.aiCommentary.createdAt);
+  assert.equal((await commentRun(db, run.id, { key: null, simulated: true })).model, 'example');
+  await assert.rejects(commentRun(db, '999999', { key: null, simulated: true }), /찾을 수 없/);
 
   await assert.rejects(transaction((c) => updateStrategy(c, s.id, { rules: { ...rules, stopLossPct: 5 }, expectedVersion: 2 })), /다른 곳/);
   const v2 = await transaction((c) => updateStrategy(c, s.id, { rules: { ...rules, stopLossPct: 5 }, expectedVersion: 1, pinned: true }));

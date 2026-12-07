@@ -81,6 +81,10 @@ const go = (key, title) =>
   esc(title) +
   "</button>";
 const note = (text) => '<p class="meta">' + esc(text) + "</p>";
+const gateNotes = {
+  reduced: "AI 재량 매수 축소 · 최근 매수 성과가 기준 미달이라 수량을 절반으로 줄였습니다.",
+  stopped: "AI 재량 매수 정지 · 주문하지 않고 성과 채점용으로만 기록합니다.",
+};
 const panel = (title, body, action = "") =>
   '<section class="panel"><div class="panel-head"><h2>' +
   esc(title) +
@@ -174,7 +178,7 @@ function feedback(message, error = false) {
 }
 async function request(path, body, credential = session) {
   const ac = new AbortController(),
-    timeout = setTimeout(() => ac.abort(), path === "/api/ax" || path.endsWith("/confirm") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
+    timeout = setTimeout(() => ac.abort(), path === "/api/ax" || path.endsWith("/confirm") || path.endsWith("/commentary") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
   try {
     const headers = { Accept: "application/json" };
     if (credential) headers.Authorization = "Bearer " + credential;
@@ -922,6 +926,7 @@ function details(kind, id) {
       esc(rec.reason) +
       "</p>" +
       (rec.feedbackNote ? note("반영한 피드백 · " + rec.feedbackNote) : "") +
+      (gateNotes[rec.aiGate] ? note(gateNotes[rec.aiGate]) : "") +
       refList(rec.evidence);
     if (
       s.mode === "live" &&
@@ -929,7 +934,8 @@ function details(kind, id) {
       rec.price > 0 &&
       Number.isInteger(rec.quantity) &&
       rec.quantity > 0 &&
-      ["buy", "sell"].includes(rec.side)
+      ["buy", "sell"].includes(rec.side) &&
+      !(rec.side === "buy" && rec.aiGate === "stopped")
     )
       html += form("approve", password(), "표시된 실전 주문 승인");
     dialog(rec.name + " 장전 판단", html, { kind, id, candidate: { ...rec } });

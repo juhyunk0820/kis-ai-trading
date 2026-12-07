@@ -53,7 +53,8 @@ export function feedbackLine(f: FeedbackSummary | undefined): string {
 }
 export type DecisionTest = {
   market: StrategyMarket; day: string; model: string; simulated: boolean; feedbackUsed?: string;
-  picks: {ref: string; symbol: string; company: string; side: "buy" | "sell"; quantity: number; limitPct: number; price: number; reason: string}[];
+  aiGate?: { status: "insufficient" | "ok" | "reduced" | "stopped"; reason: string };
+  picks: {ref: string; symbol: string; company: string; side: "buy" | "sell"; quantity: number; limitPct: number; price: number; reason: string; gate?: "reduced" | "stopped" | null}[];
 };
 export type RuleForm = Omit<Rule, "value"> & {id: string; value: string};
 export type StrategyForm = Omit<Strategy, "rules" | "limit" | "maxAgeDays" | "minChangePct" | "maxChangePct" | "minVolume"> & {

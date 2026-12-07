@@ -26,6 +26,7 @@ import { listGurus, readGuru } from './gurus.ts';
 import { disclosureBoard } from './disclosure-board.ts';
 import { strategyScorecards } from './scorecards.ts';
 import { decideProposal, isoWeek, listProposals, reviewStrategy } from './weekly-review.ts';
+import { commentRun, explainRun, type RunCard } from './backtest-commentary.ts';
 import { financialHealth } from './financials.ts';
 
 const peers = new Map<WebSocket, string>();
@@ -84,7 +85,7 @@ export class InputError extends Error {
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
-  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/chat.js', '/chat.css', '/allocation.js', '/tape.js', '/overview.js']);
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/allocation.js', '/tape.js', '/overview.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
   const method = req.method;
@@ -236,17 +237,32 @@ const server = http.createServer(async (req, res) => {
         throw e;
       }
     }
+    // 백테스트 AI 해설: the model reads the stored card on the owner's request.
+    const commentaryRoute = /^\/api\/backtests\/(\d{1,18})\/commentary$/.exec(path ?? '');
+    if (commentaryRoute) {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
+      if (method !== 'POST') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      try {
+        const out = await commentRun(db, commentaryRoute[1], {key: (await credentials()).openai ?? null, simulated: mode === 'fixture'});
+        await audit('backtest.commentary', commentaryRoute[1]);
+        return reply(res, 200, out);
+      } catch (e) {
+        if (e instanceof ModelRequestError) return reply(res, e.upstreamStatus === 429 ? 429 : 502, {error: e.message});
+        throw e;
+      }
+    }
+    const explained = <T extends object>(run: T) => ({...run, explanation: explainRun(run as unknown as RunCard)});
     const labRoute = /^\/api\/(strategies|backtests)(?:\/(\d{1,18}))?$/.exec(path ?? '');
     if (labRoute) {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
       const [, kind, id] = labRoute;
       if (kind === 'strategies' && !id && method === 'GET') return reply(res, 200, {items: await listStrategies(db)});
       if (kind === 'strategies' && id && method === 'GET') return reply(res, 200, {...await readStrategy(db, id), scorecards: await strategyScorecards(db, id), proposals: await listProposals(db, id)});
-      if (kind === 'backtests' && id && method === 'GET') return reply(res, 200, await readRun(db, id));
+      if (kind === 'backtests' && id && method === 'GET') return reply(res, 200, explained(await readRun(db, id)));
       const allowed = kind === 'strategies' ? (id ? ['PUT', 'POST'] : ['POST']) : (id ? [] : ['POST']);
       if (!allowed.includes(method ?? '')) return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
       const input = await body(req, 64 * 1024);
-      const result = kind === 'backtests' ? await transaction((c) => runBacktest(c, input))
+      const result = kind === 'backtests' ? explained(await transaction((c) => runBacktest(c, input)))
         : await transaction((c) => (id ? updateStrategy(c, id, input) : createStrategy(c, input)));
       // Switching a strategy on (or changing its symbols) proposes signals from the newest closed bar right away.
       if (kind === 'strategies' && id && 'status' in result && result.status === 'signal')

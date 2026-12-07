@@ -42,6 +42,7 @@ export type Candidate = {
   tradingDate: string;
   strategyVersion?: number | null;
   feedbackNote?: string | null;
+  aiGate?: "reduced" | "stopped" | null;
 };
 export type Report = {
   id: string; title: string; body: string; asOf: string;
@@ -128,7 +129,7 @@ export async function request<T>(
   const abort = new AbortController();
   const timeout = setTimeout(
     () => abort.abort(),
-    path === "/api/ax" || path.endsWith("/confirm") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : path.endsWith("/sources") ? 25000 : 15000,
+    path === "/api/ax" || path.endsWith("/confirm") || path.endsWith("/commentary") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : path.endsWith("/sources") ? 25000 : 15000,
   );
   try {
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -152,7 +153,7 @@ export async function request<T>(
         errorText = "서버에서 이 요청을 허용하지 않았습니다. 접속 주소와 권한을 확인하세요.";
       else if (res.status === 429)
         errorText = "호출 제한에 도달했습니다. 잠시 후 다시 시도하세요.";
-      if ((path.startsWith("/api/strategy/") || path.startsWith("/api/chat-actions/") || path.startsWith("/api/threads") || path === "/api/ax") && res.status !== 401) {
+      if ((path.startsWith("/api/strategy/") || path.startsWith("/api/strategies") || path.startsWith("/api/backtests") || path.startsWith("/api/chat-actions/") || path.startsWith("/api/threads") || path === "/api/ax") && res.status !== 401) {
         const details = await res.json().catch(() => null) as {error?: unknown} | null;
         if (typeof details?.error === "string" && details.error.trim()) errorText = details.error;
       }

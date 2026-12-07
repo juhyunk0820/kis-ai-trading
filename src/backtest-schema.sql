@@ -36,3 +36,6 @@ CREATE TABLE IF NOT EXISTS backtest_runs (
   FOREIGN KEY (strategy_id, version) REFERENCES strategy_versions(strategy_id, version)
 );
 CREATE INDEX IF NOT EXISTS backtest_runs_strategy ON backtest_runs(strategy_id, created_at DESC);
+-- 백테스트 AI 해설 (src/backtest-commentary.ts), written on the owner's request.
+ALTER TABLE backtest_runs ADD COLUMN IF NOT EXISTS ai_commentary jsonb;
+ALTER TABLE backtest_runs ADD COLUMN IF NOT EXISTS ai_commentary_at timestamptz;

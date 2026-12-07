@@ -77,10 +77,13 @@ export async function runAction(
     const {
       rows: [candidate],
     } = await db.query(
-      'SELECT c.market,c.trading_date::text AS day,s.live_enabled FROM candidates c CROSS JOIN settings s WHERE c.id=$1',
+      `SELECT c.market,c.trading_date::text AS day,s.live_enabled,(c.origin='strategy' AND c.side='buy' AND c.ai_gate='stopped') AS gated
+       FROM candidates c CROSS JOIN settings s WHERE c.id=$1`,
       [input.candidateId],
     );
     if (!candidate || !candidate.live_enabled) return error(409, '활성화된 실전 후보를 확인하세요.');
+    // tradeSession never sends these; an approval would do nothing.
+    if (candidate.gated) return error(409, 'AI 재량 매수 정지로 기록만 남긴 후보라 승인할 수 없습니다.');
     const session = marketClock(candidate.market, new Date());
     if (candidate.day !== session.date || !['pre', 'open'].includes(session.phase))
       return error(409, '이 후보의 승인 가능 시간이 지났습니다.');

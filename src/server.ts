@@ -25,6 +25,7 @@ import { chartPage, ChartInputError } from './chart.ts';
 import { listGurus, readGuru } from './gurus.ts';
 import { disclosureBoard } from './disclosure-board.ts';
 import { strategyScorecards } from './scorecards.ts';
+import { decideProposal, isoWeek, listProposals, reviewStrategy } from './weekly-review.ts';
 import { financialHealth } from './financials.ts';
 
 const peers = new Map<WebSocket, string>();
@@ -209,12 +210,38 @@ const server = http.createServer(async (req, res) => {
         throw e;
       }
     }
+    // 주간 리뷰: proposals are only stored; approving one makes a new version.
+    const reviewRoute = /^\/api\/strategies\/(?:proposals(?:\/(\d{1,18}))?|(\d{1,18})\/review)$/.exec(path ?? '');
+    if (reviewRoute) {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
+      const [, proposalId, strategyId] = reviewRoute;
+      if (!proposalId && !strategyId) {
+        if (method !== 'GET') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+        return reply(res, 200, {items: await listProposals(db)});
+      }
+      if (method !== 'POST') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      if (proposalId) {
+        const input = await body(req, 4 * 1024) as {decision?: unknown};
+        const result = await transaction((c) => decideProposal(c, proposalId, input.decision));
+        changed();
+        return reply(res, 200, result);
+      }
+      try {
+        const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+        const id = await reviewStrategy(db, strategyId!, isoWeek(day), {key: (await credentials()).openai ?? null, simulated: mode === 'fixture', trigger: 'owner'});
+        changed();
+        return reply(res, 200, {proposalId: id, message: id ? '수정 제안을 만들었습니다.' : '지금 성적으로는 바꿀 점이 없다는 결과입니다.'});
+      } catch (e) {
+        if (e instanceof ModelRequestError) return reply(res, e.upstreamStatus === 429 ? 429 : 502, {error: e.message});
+        throw e;
+      }
+    }
     const labRoute = /^\/api\/(strategies|backtests)(?:\/(\d{1,18}))?$/.exec(path ?? '');
     if (labRoute) {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
       const [, kind, id] = labRoute;
       if (kind === 'strategies' && !id && method === 'GET') return reply(res, 200, {items: await listStrategies(db)});
-      if (kind === 'strategies' && id && method === 'GET') return reply(res, 200, {...await readStrategy(db, id), scorecards: await strategyScorecards(db, id)});
+      if (kind === 'strategies' && id && method === 'GET') return reply(res, 200, {...await readStrategy(db, id), scorecards: await strategyScorecards(db, id), proposals: await listProposals(db, id)});
       if (kind === 'backtests' && id && method === 'GET') return reply(res, 200, await readRun(db, id));
       const allowed = kind === 'strategies' ? (id ? ['PUT', 'POST'] : ['POST']) : (id ? [] : ['POST']);
       if (!allowed.includes(method ?? '')) return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});

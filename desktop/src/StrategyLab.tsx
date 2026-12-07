@@ -5,11 +5,11 @@ import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
 import { groupLines, pct, sample, type Rules } from "./strategy-lab-text";
 import { parseSymbols } from "./signals-text";
-import { compareRows, decisionLine, scoreKpis, scoreNames, type ScoreCard, type ScoreStatus } from "./scorecard-text";
+import { compareRows, decisionLine, proposalNames, proposalRows, proposalTitle, scoreKpis, scoreNames, type Proposal, type ScoreCard, type ScoreStatus } from "./scorecard-text";
 
 // 전략 만들기 and 전략 보관함, matching web/lab.js. The server engine computes every number.
 type Draft = { id?: string; version?: number; saved?: string; name: string; rules: Rules; prompt: string; questions: string[]; model?: string; status?: string; signalSymbols?: string[];
-  scorecards?: ScoreCard[]; pausedReason?: string | null };
+  scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[] };
 type Check = { label: string; state: "pass" | "warn" | "fail"; detail: string };
 type Run = {
   id: string; symbol: string; name: string; market: "KR" | "US"; version: number; from: string; to: string; bars: number;
@@ -21,7 +21,7 @@ type Run = {
   assumptions: { capital: number; costs: { buyPct: number; sellPct: number; sellTaxPct: number; slippagePct: number } };
 };
 type Item = { id: string; name: string; market: "KR" | "US"; status: string; pinned: boolean; version: number; runId: string | null; grade: string | null;
-  scoreStatus?: ScoreStatus | null; pausedReason?: string | null;
+  scoreStatus?: ScoreStatus | null; pausedReason?: string | null; pendingProposals?: number;
   summary: { name?: string; totalReturnPct: number; maxDrawdownPct: number; trades: number } | null };
 const statusNames: Record<string, string> = { draft: "초안", verified: "검증됨", signal: "시그널 켜짐", paused: "정지", archived: "보관" };
 const reasonNames: Record<string, string> = { signal: "매도 조건", stop: "손절", target: "익절", time: "보유 기간", end: "기간 끝" };
@@ -40,6 +40,7 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
   const [items, setItems] = useState<Item[] | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [reviewNote, setReviewNote] = useState("");
   const expiry = useRef(onExpired); expiry.current = onExpired;
   const call = useCallback(async <T,>(path: string, body?: unknown) => {
     try { return await request<T>(session.base, path, session.token, body); }
@@ -73,14 +74,32 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
   });
   const open = (item: Item) => act("open", async () => {
     const s = await call<{ id: string; version: number; name: string; rules: Rules; prompt: string; market: "KR" | "US"; status: string; signalSymbols: string[];
-      scorecards?: ScoreCard[]; pausedReason?: string | null }>("/api/strategies/" + item.id);
+      scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[] }>("/api/strategies/" + item.id);
     setDraft({ id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status, signalSymbols: s.signalSymbols,
-      scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null });
+      scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [] });
+    setReviewNote("");
     setSignalText(s.signalSymbols.join(", "));
     setPrompt(s.prompt); setMarket(s.market);
     const r = item.runId ? await call<Run>("/api/backtests/" + item.runId) : null;
     setRun(r); setSymbol(r?.symbol ?? "");
     onOpen();
+  });
+  async function reloadDraft(d: Draft) {
+    const s = await call<{ version: number; rules: Rules; prompt: string; status: string; scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[] }>("/api/strategies/" + d.id);
+    setDraft({ ...d, version: s.version, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), status: s.status,
+      scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [] });
+    setPrompt(s.prompt);
+  }
+  const askReview = () => act("review", async () => {
+    if (!draft?.id) return;
+    const r = await call<{ message: string }>("/api/strategies/" + draft.id + "/review", {});
+    await reloadDraft(draft); setReviewNote(r.message);
+  });
+  const decide = (id: string, decision: "approve" | "reject") => act("proposal", async () => {
+    if (!draft?.id) return;
+    const r = await call<{ status: string; version?: number }>("/api/strategies/proposals/" + id, { decision });
+    await reloadDraft(draft);
+    setReviewNote(r.status === "approved" ? "v" + r.version + " 버전을 만들었습니다. 새 버전으로 백테스트를 다시 실행해 확인하세요." : "제안을 거절했습니다.");
   });
   const switchSignals = (on: boolean) => act("signal", async () => {
     if (!draft?.id) return;
@@ -101,6 +120,7 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
             <View style={s.split}><Text style={s.cardTitle}>{i.pinned ? "📌 " : ""}{i.name}</Text>{i.grade ? <Text style={[s.badge, gradeTone(i.grade)]}>{i.grade}</Text> : null}</View>
             <View style={s.row}><Text style={s.muted}>{(i.market === "KR" ? "국내" : "미국") + " · v" + i.version + " · " + (statusNames[i.status] ?? i.status)}</Text>
               {i.scoreStatus ? <Text style={[s.scoreChip, scoreTone(i.scoreStatus)]}>{scoreNames[i.scoreStatus]}</Text> : null}</View>
+            {i.pendingProposals ? <Text style={[s.scoreChip, scoreTone("watch"), { alignSelf: "flex-start" }]}>수정 제안 {i.pendingProposals}건</Text> : null}
             {i.pausedReason ? <Text style={[s.muted, { color: theme.up }]}>{i.pausedReason}</Text> : null}
             {i.summary ? <Text style={s.text}>{i.summary.name} <Text style={{ color: tone(i.summary.totalReturnPct) }}>{pct(i.summary.totalReturnPct)}</Text>
               <Text style={s.muted}> · 낙폭 {pct(i.summary.maxDrawdownPct)} · {i.summary.trades}회</Text></Text> : <Text style={s.muted}>아직 백테스트 전</Text>}
@@ -160,6 +180,24 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
         </View>
       </Box>}
       {draft?.id && <Scorecard card={draft.scorecards?.[0]} pausedReason={draft.pausedReason ?? null} />}
+      {draft?.id && <Box title="⑦ 주간 리뷰 · 매주 마지막 거래일 장 마감 뒤 · 승인해야 적용">
+        <View style={s.row}><Button secondary disabled={!!busy} onPress={() => void askReview()}>{busy === "review" ? "리뷰 중…" : "지금 리뷰 받기"}</Button>
+          {reviewNote ? <Text style={[s.muted, s.flex]}>{reviewNote}</Text> : null}</View>
+        {!draft.proposals?.length ? <Text style={s.muted}>아직 제안이 없습니다. 성적표가 표본 부족을 벗어난 전략만 정기 리뷰합니다.</Text> :
+          draft.proposals.slice(0, 3).map((p) => (
+            <View key={p.id} style={[s.proposal, p.status === "pending" && { borderColor: theme.focus }, (p.status === "stale" || p.status === "rejected") && s.dim]}>
+              <View style={s.split}><Text style={s.cardTitle}>{proposalTitle(p)}</Text><Text style={[s.scoreChip, { color: theme.text, borderColor: theme.border }]}>{proposalNames[p.status]}</Text></View>
+              {p.changes.map((c) => <Text key={c} style={s.text}>• {c}</Text>)}
+              <Text style={s.muted}>{p.rationale}</Text>
+              <View style={s.line}><Text style={[s.flexText, s.muted]}>같은 조건 백테스트 · {p.symbol}</Text><Text style={s.cellMuted}>현재 v{p.baseVersion}</Text><Text style={s.cellMuted}>수정안</Text></View>
+              {proposalRows(p).map(([label, a, b, ta, tb]) => <View key={label} style={s.line}><Text style={s.flexText}>{label}</Text>
+                <Text style={[s.cell, ta != null && { color: tone(ta) }]}>{a}</Text><Text style={[s.cell, tb != null && { color: tone(tb) }]}>{b}</Text></View>)}
+              {p.status === "pending" ? <View style={s.row}>
+                <Button disabled={!!busy} onPress={() => void decide(p.id, "approve")}>{"승인하고 v" + (p.baseVersion + 1) + " 만들기"}</Button>
+                <Button secondary disabled={!!busy} onPress={() => void decide(p.id, "reject")}>거절</Button></View>
+                : p.status === "approved" ? <Text style={s.muted}>v{p.newVersion}으로 저장했습니다. 이전 버전과 기록은 남아 있습니다.</Text> : null}
+            </View>))}
+      </Box>}
     </>
   );
 }
@@ -239,6 +277,7 @@ const s = StyleSheet.create({
   limit: { gap: 4 },
   chip: { borderWidth: 1, borderColor: theme.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4 },
   chipText: { color: theme.text, fontSize: 12 },
+  proposal: { borderWidth: 1, borderColor: theme.border, borderRadius: 8, padding: 12, marginTop: 10, gap: 4 },
   scoreChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 2, fontSize: 11 },
   label: { color: theme.text, fontWeight: "700", marginTop: 12, marginBottom: 4 },
   text: { color: theme.text, fontSize: 13, lineHeight: 20 },

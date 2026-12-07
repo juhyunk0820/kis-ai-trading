@@ -79,7 +79,8 @@ export async function readStrategy(c: Client, id: string) {
 export async function listStrategies(c: Client) {
   const { rows } = await c.query(
     `SELECT s.id::text,s.name,s.market,s.source,s.status,s.pinned,s.signal_symbols AS "signalSymbols",s.paused_reason AS "pausedReason",s.updated_at AS "updatedAt",v.version,v.rules,
-       r.id::text AS "runId",r.symbol,r.grade,r.score,r.summary,r.created_at AS "testedAt",k.status AS "scoreStatus"
+       r.id::text AS "runId",r.symbol,r.grade,r.score,r.summary,r.created_at AS "testedAt",k.status AS "scoreStatus",
+       (SELECT count(*)::int FROM strategy_proposals p WHERE p.strategy_id=s.id AND p.status='pending') AS "pendingProposals"
      FROM strategies s
      CROSS JOIN LATERAL (SELECT version,rules FROM strategy_versions WHERE strategy_id=s.id ORDER BY version DESC LIMIT 1) v
      LEFT JOIN LATERAL (SELECT * FROM backtest_runs WHERE strategy_id=s.id ORDER BY created_at DESC LIMIT 1) r ON true

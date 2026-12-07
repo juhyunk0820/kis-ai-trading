@@ -1213,3 +1213,9 @@ select {
 .score-chip.score-watch { color: var(--warn); border-color: var(--warn); }
 .score-chip.score-stop { color: var(--up); border-color: var(--up); }
 .score-chip.score-insufficient { color: var(--muted, #9fb3c8); }
+
+/* 주간 리뷰 제안 */
+.proposal { border: 1px solid var(--line, #2c4260); border-radius: 8px; padding: 12px 14px; margin-top: 10px; }
+.proposal ul { margin: 8px 0 4px; padding-left: 18px; }
+.proposal-pending { border-color: var(--warn); }
+.proposal-stale, .proposal-rejected { opacity: .65; }

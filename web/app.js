@@ -5,6 +5,8 @@ const titles = {
   portfolio: "포트폴리오",
   assets: "보유 자산",
   markets: "시장·후보",
+  lab: "전략 만들기",
+  library: "전략 보관함",
   strategy: "전략 설정",
   journal: "거래 일지",
   ax: "AX·보고서",
@@ -197,6 +199,7 @@ function signOut() {
   session = "";
   snapshot = null;
   strategyEditor.reset();
+  labView.reset();
   marketView.reset();
   archiveView.reset();
   byId("archive").hidden = true;
@@ -306,7 +309,7 @@ async function refresh() {
       if (id !== epoch) return;
       const prev = snapshot;
       snapshot = value;
-      if (page === "strategy" && value.canManageStrategy !== true) navigate("home");
+      if (ownerPages.has(page) && value.canManageStrategy !== true) navigate("home");
       if (prev?.canManageStrategy !== value.canManageStrategy) drawMenu();
       drawData();
       if (
@@ -327,15 +330,16 @@ async function refresh() {
   }
 }
 // Renewal IA: pages are grouped under the six top-level menus. 시그널 arrives with the signals screen.
+const ownerPages = new Set(["strategy", "lab", "library"]);
 const menuGroups = [
   ["홈", ["home"]],
-  ["전략", ["strategy"]],
+  ["전략", ["lab", "library", "strategy"]],
   ["시장", ["markets"]],
   ["내 투자", ["portfolio", "assets", "journal", "ax"]],
   ["설정", ["account"]],
 ];
 function drawMenu() {
-  const allowed = (key) => key !== "strategy" || snapshot?.canManageStrategy === true;
+  const allowed = (key) => !ownerPages.has(key) || snapshot?.canManageStrategy === true;
   byId("menu").innerHTML = menuGroups
     .map(([group, keys]) => {
       const items = keys.filter(allowed);
@@ -361,7 +365,7 @@ function drawMenu() {
     .join("");
 }
 function navigate(to) {
-  if (!Object.hasOwn(titles, to) || (to === "strategy" && snapshot?.canManageStrategy !== true)) return;
+  if (!Object.hasOwn(titles, to) || (ownerPages.has(to) && snapshot?.canManageStrategy !== true)) return;
   if (page === "markets" && to !== page) marketView.leave();
   page = to;
   byId("marketIndices").hidden = page !== "markets";
@@ -370,9 +374,11 @@ function navigate(to) {
   byId("heading").textContent = titles[page];
   drawMenu();
   byId("strategy").hidden = page !== "strategy";
-  byId("data").hidden = page === "strategy";
-  byId("actions").hidden = page === "strategy";
+  byId("lab").hidden = page !== "lab" && page !== "library";
+  byId("data").hidden = ownerPages.has(page);
+  byId("actions").hidden = ownerPages.has(page);
   if (page === "strategy") strategyEditor.open();
+  if (page === "lab" || page === "library") void labView.open(page);
   drawData();
   drawActions();
 }
@@ -639,7 +645,7 @@ function drawData() {
   const s = snapshot;
   byId("status").textContent = modes[s.mode];
   byId("stamp").textContent = "평가 기준 " + clock(s.asOf);
-  if (page === "strategy") return;
+  if (ownerPages.has(page)) return;
   tapeView.draw(byId("tape"), s.tape);
   if (page === "markets") {
     const quotes = tapeView.section(s.tape);

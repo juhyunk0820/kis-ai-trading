@@ -3,7 +3,7 @@ const marketView = (() => {
   let market = "KR", selected = "", search = "", matches = null, resultPage = 0, candidateCount = 6;
   let detail = null, book = null, sources = null, searchMessage = "", detailMessage = "", serial = 0, searchSerial = 0;
   let pager=null, bookWatch=null, chartTimer, chartPhase, selectedBar=null, bookError="", drag=null;
-  let drawing=null, chartResize=null, hoverPoint=null;
+  let drawing=null, chartResize=null, hoverPoint=null, stopMotion=()=>{};
   const ticker = (symbol, label) => '<button class="market-symbol" type="button" data-market-symbol="' + esc(symbol) + '">' + esc(label) + "</button>";
   const external = (item) => {
     let url;
@@ -99,9 +99,18 @@ const marketView = (() => {
       if(width>=8 && (drawing?.bars!==bars || drawing.interval!==st.interval || drawing.plot.width!==width || drawing.node!==el)){
         const oldTime=drawing?.interval===st.interval ? drawing.bars[selectedBar]?.at : null;
         const plot=stockChart.plot(bars,width,height,null,st.interval);
-        drawing={plot,bars,interval:st.interval,node:el};
+        // A new symbol or interval enters from the left; new data on the same chart rescales smoothly; a resize redraws at once.
+        const kind=!drawing||drawing.interval!==st.interval||drawing.symbol!==selected?"enter":drawing.bars===bars?"none":
+          drawing.plot.width!==width?"none":"update";
+        const previous=drawing?.plot && drawing.plot.width===width ? drawing.plot : null;
+        drawing={plot,bars,interval:st.interval,node:el,symbol:selected};
         el.setAttribute("aria-label",stockChart.intervals[st.interval]+'봉 '+bars.length+'개. 방향키로 봉 조회');
-        patch("chartSurface",plot.svg);
+        stopMotion();
+        const surface=byId("chartSurface");
+        stopMotion=stockChart.animate(previous,plot,kind,motion=>{
+          if(!motion){patch("chartSurface",plot.svg);return;}
+          surface.innerHTML=stockChart.plot(bars,width,height,null,st.interval,undefined,motion).svg;surface._marketMarkup=null;
+        });
         patch("chartAxis",plot.guides.map(g=>'<span>'+esc(g.label)+'</span>').join(""));
         const ticks=plot.ticks.map(i=>{
           const x=plot.points[i].x,label=stockChart.timeLabel(bars[i].at,st.interval,market);
@@ -190,7 +199,7 @@ const marketView = (() => {
   }
   function refreshView() { if(page==="markets" && snapshot) draw(byId("data"),snapshot); }
   function stopDetail(){
-    ++serial;clearTimeout(chartTimer);pager?.dispose();pager=null;bookWatch?.dispose();bookWatch=null;
+    ++serial;clearTimeout(chartTimer);stopMotion();pager?.dispose();pager=null;bookWatch?.dispose();bookWatch=null;
     chartResize?.disconnect();chartResize=null;drawing=null;drag=null;hoverPoint=null;
     selected="";selectedBar=null;bookError="";chartPhase=undefined;detail=book=sources=null;detailMessage="";
   }

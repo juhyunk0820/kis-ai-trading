@@ -73,3 +73,38 @@ test("the book resumes after a transient empty read and ignores inflight data af
   assert.equal(values.at(-1)[0].asks[0].price,10);assert.ok(values.at(-1)[1]);assert.equal(delays.at(-1),3000);
   pushTimer();watcher.dispose();pending({asOf:"late",asks:[],bids:[]});await new Promise(setImmediate);assert.equal(values.length,2);
 });
+
+test("chart motion overrides the price range and reveals bars from the left", () => {
+  const bars = [100, 104, 102, 108].map((close, i) => ({ at: "2026-12-0" + (i + 1) + "T00:00:00Z", open: null, high: null, low: null, close, volume: null }));
+  const full = chart.plot(bars, 300, 120, null, "1d");
+  assert.ok(full.top > 108 && full.bottom < 100);
+  assert.doesNotMatch(full.svg, /chartReveal/);
+  const half = chart.plot(bars, 300, 120, null, "1d", undefined, { top: 200, bottom: 0, reveal: 0.5 });
+  const clipWidth = Number(/<clipPath id="chartReveal"><rect width="([\d.]+)"/.exec(half.svg)[1]);
+  const span = [full.points[0].x - full.step / 2, full.points.at(-1).x + full.step / 2];
+  assert.ok(Math.abs(clipWidth - (span[0] + (span[1] - span[0]) / 2)) < 0.01, "half of the occupied span is shown");
+  assert.equal(half.points[0].y, 60, "close 100 sits mid-height on a 0..200 range");
+  assert.deepEqual(half.guides.map((g) => g.label), full.guides.map((g) => g.label), "labels stay on the final scale");
+});
+
+test("chart animation ends on the exact final chart and stops when reduced motion is set", async () => {
+  const bars = [{ at: "2026-12-01T00:00:00Z", open: null, high: null, low: null, close: 10, volume: null }];
+  const next = chart.plot(bars, 100, 50, null, "1d");
+  const frames = [];
+  let reduced = false;
+  const moving = runInNewContext(script, { setTimeout, clearTimeout, Intl, Date, Error,
+    requestAnimationFrame: (fn) => setTimeout(() => fn(performance.now()), 5), matchMedia: () => ({ matches: reduced }) });
+  {
+    await new Promise((done) => moving.animate({ top: 50, bottom: 0 }, next, "enter", (m) => { frames.push(m); if (!m) done(); }, 40));
+    assert.ok(frames.length > 2);
+    assert.equal(frames.at(-1), null);
+    assert.ok(frames[0].reveal < 0.5 && frames[0].top > next.top);
+    const calls = [];
+    moving.animate(null, next, "update", (m) => calls.push(m));
+    assert.deepEqual(calls, [null], "an update without a previous chart draws at once");
+    reduced = true;
+    const still = [];
+    moving.animate({ top: 50, bottom: 0 }, next, "enter", (m) => still.push(m));
+    assert.deepEqual(still, [null]);
+  }
+});

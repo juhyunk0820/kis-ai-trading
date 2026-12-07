@@ -53,7 +53,8 @@ try {
     { ...expectedPick, company: '합성 테스트 회사', symbol: 'TEST', price: 100 },
   ]);
   assert.equal(result.feedbackUsed, '', 'an answer without feedbackUsed shows nothing');
-  assert.equal((await testStrategyDecision('US', draft, key, reply([expectedPick], '  매도 판단 성과가 나빠 매수만 골랐다. '))).feedbackUsed, '매도 판단 성과가 나빠 매수만 골랐다.');
+  assert.equal((await testStrategyDecision('US', draft, key, reply([expectedPick], '지어낸 반영 내용'))).feedbackUsed, '', 'no feedback in the input, nothing to report');
+  assert.doesNotMatch(preview.instructions, /feedbackUsed/);
   assert.deepEqual((await testStrategyDecision('US', draft, key, reply([]))).picks, []);
   await assert.rejects(
     testStrategyDecision('US', draft, key, reply([{ ...expectedPick, ref: 'OUTSIDE' }])),

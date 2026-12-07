@@ -2,8 +2,7 @@
 const marketView = (() => {
   let market = "KR", selected = "", search = "", matches = null, resultPage = 0, candidateCount = 6;
   let detail = null, book = null, sources = null, health = null, searchMessage = "", detailMessage = "", serial = 0, searchSerial = 0;
-  let pager=null, bookWatch=null, chartTimer, chartPhase, selectedBar=null, bookError="", drag=null;
-  let drawing=null, chartResize=null, hoverPoint=null, stopMotion=()=>{};
+  let chartView=null, chartStatus=null, bookWatch=null, chartPhase, bookError="";
   const overviews={};
   const ticker = (symbol, label) => '<button class="market-symbol" type="button" data-market-symbol="' + esc(symbol) + '">' + esc(label) + "</button>";
   const external = (item) => {
@@ -50,91 +49,23 @@ const marketView = (() => {
   }
   function chartShell() {
     return '<div class="chart-toolbar"><h4>가격 차트</h4><div id="chartIntervals" class="controls chart-intervals" role="group" aria-label="봉 간격">'+
-      Object.entries(stockChart.intervals).map(([id,label])=>'<button type="button" data-chart-interval="'+id+'">'+label+'</button>').join("")+
-      '</div></div><p id="chartPoint" class="chart-point"></p><div id="chartDrawing"></div>'+
-      '<div class="controls chart-nav"><button type="button" data-chart-action="older">← 이전 구간</button>'+
-      '<button type="button" data-chart-action="newer">다음 구간 →</button><button type="button" data-chart-action="latest">최신 구간</button></div>'+
-      '<p class="meta" id="chartNotice" role="status"></p>';
-  }
-  const chartMarkup='<div class="chart-grid"><div id="pricePlot" role="img" tabindex="0" aria-describedby="chartPoint">'+
-    '<div id="chartSurface"></div><div id="chartCross" aria-hidden="true" hidden><i></i><b></b><em></em></div>'+
-    '<div id="barTip" aria-hidden="true" hidden><strong></strong><dl></dl></div></div><div id="chartAxis" aria-hidden="true" class="chart-axis"></div>'+
-    '<div id="chartDates" class="chart-dates" aria-hidden="true"></div></div>';
-  const priceFormat=new Intl.NumberFormat("ko-KR",{maximumFractionDigits:4});
-  const priceText=value=>Number.isFinite(value)?priceFormat.format(value):"—";
-  function pointDetails(index){
-    const bar=drawing.bars[index],interval=drawing.interval;
-    const date=stockChart.timeLabel(bar.at,interval,market,true)+(stockChart.minutes[interval]?(market==="US"?" 뉴욕":" KST"):"");
-    return {date,unit:market==="KR"?"KRW":"USD",fields:[["시가",priceText(bar.open)],["고가",priceText(bar.high)],
-      ["저가",priceText(bar.low)],["종가",priceText(bar.close)],["거래량",Number.isFinite(bar.volume)?priceText(bar.volume)+"주":"—"]]};
-  }
-  function inspectBar(index, force=false){
-    if(!drawing||(!force&&selectedBar===index))return;
-    selectedBar=index;
-    const active=index!==null,latest=drawing.bars.length-1,plot=drawing.plot;
-    const {date,unit,fields}=pointDetails(active?index:latest);
-    const cross=byId("chartCross"),tip=byId("barTip");
-    cross.hidden=tip.hidden=!active;
-    byId("chartPoint").textContent=(active?"선택 봉":"최근 봉")+" · "+date+" · "+
-      fields.map(([k,v])=>k+" "+v+(k==="종가"?" "+unit:"")).join(" · ");
-    if(!active)return;
-    const {x,y}=plot.points[index];
-    cross.style.setProperty("--cx",x+"px");cross.style.setProperty("--cy",y+"px");
-    tip.firstElementChild.textContent=date+" · "+unit;
-    tip.lastElementChild.innerHTML=fields.map(([k,v])=>"<dt>"+k+"</dt><dd>"+esc(v)+"</dd>").join("");
-    const tipWidth=tip.offsetWidth;
-    tip.style.left=Math.max(2,Math.min(plot.width-tipWidth-2,x+tipWidth+14>plot.width?x-tipWidth-12:x+12))+"px";
-    tip.style.top=Math.max(2,Math.min(plot.height-tip.offsetHeight-2,y-tip.offsetHeight/2))+"px";
+      Object.entries(priceChart.intervals).map(([id,label])=>'<button type="button" data-chart-interval="'+id+'">'+label+'</button>').join("")+
+      '</div><small class="chart-hint">끌어서 이동 · 휠로 확대/축소 · 방향키 이동</small></div>'+
+      '<div id="priceChart" aria-label="가격 차트. 끌기·휠·방향키로 이동과 확대"></div><p class="meta" id="chartNotice" role="status"></p>';
   }
   function showChart(){
-    if(!pager || !byId("chartDrawing"))return;
-    const st=pager.state(), bars=st.page?.bars??[], host=byId("chartDrawing");
-    for(const el of byId("chartIntervals").children)el.setAttribute("aria-pressed",String(el.dataset.chartInterval===st.interval));
-    for(const el of document.querySelectorAll("[data-chart-action]")){
-      const action=el.dataset.chartAction;
-      el.disabled=(st.loading && !st.page) || (action==="older"&&!st.older) || (action==="newer"&&!st.newer);
+    const intervalsEl=byId("chartIntervals");
+    if(!chartView || !intervalsEl)return;
+    const st=chartStatus??{interval:chartView.interval()};
+    for(const el of intervalsEl.children)el.setAttribute("aria-pressed",String(el.dataset.chartInterval===st.interval));
+    const notice=byId("chartNotice"),text=[st.loading?"차트 조회 중":"",st.error,st.source,st.notice,
+      st.hasCloses?"시가·고가·저가가 없는 구간은 종가선으로 표시합니다.":""].filter(Boolean).join(" · ");
+    if(notice.dataset.text!==text){
+      notice.dataset.text=text;
+      // Lightweight Charts licence: attribution notice with a link to TradingView on the page that shows the chart.
+      notice.replaceChildren(text?text+" · ":"",Object.assign(document.createElement("a"),{href:"https://www.tradingview.com/",target:"_blank",rel:"noopener noreferrer",
+        textContent:"Charting by TradingView Lightweight Charts™"}));
     }
-    if(bars.length){
-      patch("chartDrawing",chartMarkup);
-      const el=byId("pricePlot"),width=el.clientWidth,height=width>=840?244:174;
-      if(width>=8 && (drawing?.bars!==bars || drawing.interval!==st.interval || drawing.plot.width!==width || drawing.node!==el)){
-        const oldTime=drawing?.interval===st.interval ? drawing.bars[selectedBar]?.at : null;
-        const plot=stockChart.plot(bars,width,height,null,st.interval);
-        // A new symbol or interval enters from the left; new data on the same chart rescales smoothly; a resize redraws at once.
-        const kind=!drawing||drawing.interval!==st.interval||drawing.symbol!==selected?"enter":drawing.bars===bars?"none":
-          drawing.plot.width!==width?"none":"update";
-        const previous=drawing?.plot && drawing.plot.width===width ? drawing.plot : null;
-        drawing={plot,bars,interval:st.interval,node:el,symbol:selected};
-        el.setAttribute("aria-label",stockChart.intervals[st.interval]+'봉 '+bars.length+'개. 방향키로 봉 조회');
-        stopMotion();
-        const surface=byId("chartSurface");
-        stopMotion=stockChart.animate(previous,plot,kind,motion=>{
-          if(!motion){patch("chartSurface",plot.svg);return;}
-          surface.innerHTML=stockChart.plot(bars,width,height,null,st.interval,undefined,motion).svg;surface._marketMarkup=null;
-        });
-        patch("chartAxis",plot.guides.map(g=>'<span>'+esc(g.label)+'</span>').join(""));
-        const label=i=>stockChart.timeLabel(bars[i].at,st.interval,market);
-        const ticks=stockChart.placeTicks(plot.ticks,plot.points,width,i=>label(i).length*7+4).map(t=>{
-          const x=t.align==="start"?t.left:t.align==="end"?t.left+t.width:t.left+t.width/2;
-          return '<text x="'+x.toFixed(2)+'" y="15" text-anchor="'+t.align+'">'+esc(label(t.index))+'</text>';
-        }).join("");
-        patch("chartDates",'<svg width="100%" height="20" viewBox="0 0 '+width+' 20">'+ticks+'</svg>');
-        const current=oldTime?bars.findIndex(b=>b.at===oldTime):-1;
-        inspectBar(hoverPoint?pointerIndex(hoverPoint):current>=0?current:null,true);
-      }
-    }else{
-      drawing=null;selectedBar=null;
-      patch("chartDrawing",note(st.loading || st.page?.refreshAfterMs?"차트 조회 중":st.error?"차트 조회 대기":"이 구간의 관측 자료가 없습니다."));
-      byId("chartPoint").textContent="";
-    }
-    byId("chartNotice").textContent=[st.error,st.page?.source,st.page?.notice].filter(Boolean).join(" · ");
-  }
-  function scheduleChart() {
-    clearTimeout(chartTimer);
-    if(!pager||document.hidden||!selected)return;
-    const s=pager.state();
-    if(!s.loading&&!s.newer && marketIsOpen()!==false)
-      chartTimer=setTimeout(()=>{if(!document.hidden && pager && !pager.state().newer)void pager.retry();},stockChart.minutes[s.interval]?30000:75000);
   }
   function marketIsOpen() {
     const phase=snapshot?.state?.find(x=>x.key==="session-"+market)?.value?.phase;
@@ -189,9 +120,7 @@ const marketView = (() => {
       root.innerHTML='<section class="panel"><div class="panel-head"><h2 id="marketStockTitle"></h2><button type="button" data-market-close>상세 닫기</button></div>'+
         '<div id="marketStockSummary"></div>'+chartShell()+'<div class="panel-head"><h4>호가</h4><button type="button" data-book-refresh>호가 새로고침</button></div>'+
         '<div id="marketBook"></div><div id="marketHealth"></div><div id="marketSources"></div></section>';
-      chartResize?.disconnect();
-      chartResize=new ResizeObserver(()=>{if(pager)showChart();});
-      chartResize.observe(byId("chartDrawing"));
+      mountChart();
     }
     const q=s.quotes.find(q=>q.market===market && q.symbol===selected) || detail?.quote;
     byId("marketStockTitle").textContent=detail?.name || stocks(s).find(x=>x.symbol===selected)?.name || selected;
@@ -199,7 +128,7 @@ const marketView = (() => {
       (q?note(q.quality+" · "+clock(q.sourceTime||q.asOf)):"")+(detailMessage?note(detailMessage):""));
     showChart();patch("marketBook",bookMarkup());patch("marketHealth",healthMarkup());patch("marketSources",sourcesMarkup());
     const phase=marketIsOpen();
-    if(phase!==chartPhase){chartPhase=phase;if(phase && !document.hidden)void bookWatch?.refresh();scheduleChart();}
+    if(phase!==chartPhase){chartPhase=phase;if(phase && !document.hidden)void bookWatch?.refresh();}
   }
   function draw(root,s) {
     if (!root.querySelector("#marketList")) {
@@ -227,18 +156,28 @@ const marketView = (() => {
   }
   function refreshView() { if(page==="markets" && snapshot) draw(byId("data"),snapshot); }
   function stopDetail(){
-    ++serial;clearTimeout(chartTimer);stopMotion();pager?.dispose();pager=null;bookWatch?.dispose();bookWatch=null;
-    chartResize?.disconnect();chartResize=null;drawing=null;drag=null;hoverPoint=null;
-    selected="";selectedBar=null;bookError="";chartPhase=undefined;detail=book=sources=health=null;detailMessage="";
+    ++serial;chartView?.dispose();chartView=null;chartStatus=null;bookWatch?.dispose();bookWatch=null;
+    selected="";bookError="";chartPhase=undefined;detail=book=sources=health=null;detailMessage="";
   }
   function leave(){stopDetail();++searchSerial;searchMessage="";}
   function reset(){leave();market="KR";matches=null;search="";resultPage=0;candidateCount=6;}
+  function mountChart(){
+    const host=byId("priceChart");
+    if(!host||!selected)return;
+    const path="/api/market/"+market+"/"+encodeURIComponent(selected);
+    chartView?.dispose();
+    try{
+      chartView=priceChart.create(host,{market,interval:"1d",isOpen:marketIsOpen,
+        load:(interval,before)=>request(path+"/chart?interval="+interval+(before?"&before="+encodeURIComponent(before):"")),
+        onStatus:st=>{chartStatus=st;showChart();}});
+      chartView.active(!document.hidden);
+    }catch(e){chartView=null;host.replaceChildren();host.append(Object.assign(document.createElement("p"),{className:"meta",textContent:e.message}));}
+  }
   function openSymbol(symbol) {
     stopDetail();
     const id=serial,path="/api/market/"+market+"/"+encodeURIComponent(symbol);
     selected=symbol;
-    pager=stockChart.createPager((interval,before)=>request(path+"/chart?interval="+interval+(before?"&before="+encodeURIComponent(before):"")),()=>{showChart();scheduleChart();});
-    refreshView();void pager.select("1d");
+    refreshView();
     byId("marketSelected")?.scrollIntoView({block:"nearest"});
     bookWatch=stockChart.watchBook(()=>request(path+"/book"),(value,error)=>{
       if(id===serial){book=value;bookError=error;patch("marketBook",bookMarkup());}
@@ -268,57 +207,16 @@ const marketView = (() => {
     } else if(el.dataset.marketSymbol)openSymbol(el.dataset.marketSymbol);
     else if("marketClose" in el.dataset){stopDetail();refreshView();}
     else if("bookRefresh" in el.dataset && selected)void bookWatch?.refresh();
-    else if(el.dataset.chartInterval && pager){hoverPoint=null;inspectBar(null);void pager.select(el.dataset.chartInterval);}
-    else if(el.dataset.chartAction && pager){hoverPoint=null;inspectBar(null);void pager[el.dataset.chartAction]();}
+    else if(el.dataset.chartInterval && chartView){void chartView.select(el.dataset.chartInterval);}
     else if("marketClear" in el.dataset){++searchSerial;search="";matches=null;searchMessage="";resultPage=0;byId("marketTerm").value="";refreshView();}
     else if("marketStep" in el.dataset){resultPage=Math.max(0,resultPage+Number(el.dataset.marketStep));refreshView();}
     else if("marketMore" in el.dataset){candidateCount+=12;refreshView();}
   });
   document.addEventListener("visibilitychange",()=>{
     if(!selected||page!=="markets")return;
-    bookWatch?.active(!document.hidden);pager?.active(!document.hidden);scheduleChart();
+    bookWatch?.active(!document.hidden);chartView?.active(!document.hidden);
   });
-  window.addEventListener("online",()=>{if(selected&&!document.hidden){void bookWatch?.refresh();if(pager&&!pager.state().loading)void pager.retry();}});
-  function pointerIndex(point){
-    const box=drawing.node.getBoundingClientRect();
-    if(point.y<box.top || point.y>box.bottom || !box.width)return null;
-    return drawing.plot.indexAt((point.x-box.left)*drawing.plot.width/box.width);
-  }
-  function inspectPointer(e){
-    if(!drawing || !drawing.node.contains(e.target))return;
-    const point={x:e.clientX,y:e.clientY};
-    hoverPoint=e.pointerType==="touch"?null:point;
-    inspectBar(pointerIndex(point));
-  }
-  document.addEventListener("pointermove",e=>{if(!drag && e.pointerType!=="touch")inspectPointer(e);});
-  document.addEventListener("pointerout",e=>{
-    if(!drag && drawing?.node.contains(e.target) && !drawing.node.contains(e.relatedTarget)){hoverPoint=null;inspectBar(null);}
-  });
-  document.addEventListener("focusout",e=>{if(e.target===drawing?.node){hoverPoint=null;inspectBar(null);}});
-  document.addEventListener("pointerdown",e=>{
-    const el=e.target.closest("#pricePlot");if(!el||!pager||e.button!==0)return;
-    hoverPoint=null;drag={start:e.clientX,id:e.pointerId,market,symbol:selected};
-    el.setPointerCapture(e.pointerId);
-  });
-  document.addEventListener("pointerup",e=>{
-    if(!drag||drag.id!==e.pointerId)return;
-    const d=drag;drag=null;
-    const plot=byId("pricePlot");
-    if(!plot||!pager||d.market!==market||d.symbol!==selected)return;
-    const box=plot.getBoundingClientRect(), shift=e.clientX-d.start;
-    if(Math.abs(shift)>Math.max(36,box.width*.12)){
-      inspectBar(null);
-      if(shift>0)void pager.older();else void pager.newer();
-    }else{
-      inspectPointer(e);
-    }
-  });
-  document.addEventListener("pointercancel",()=>{drag=null;inspectBar(null);});
-  document.addEventListener("keydown",e=>{
-    if(e.target.id!=="pricePlot"||!drawing||!["ArrowLeft","ArrowRight","Home","End","Escape"].includes(e.key))return;
-    e.preventDefault();hoverPoint=null;const end=drawing.bars.length-1;
-    inspectBar(e.key==="Escape"?null:e.key==="Home"?0:e.key==="End"?end:Math.max(0,Math.min(end,(selectedBar??end)+(e.key==="ArrowRight"?1:-1))));
-  });
+  window.addEventListener("online",()=>{if(selected&&!document.hidden){void bookWatch?.refresh();void chartView?.refresh();}});
   function show(m,symbol){
     if(m!=="KR"&&m!=="US")return;
     if(m!==market){leave();market=m;search="";matches=null;resultPage=0;candidateCount=6;const term=byId("marketTerm");if(term)term.value="";}

@@ -1,6 +1,33 @@
 import { transaction } from './db.ts';
 import { mode } from './config.ts';
+import type { PoolClient } from 'pg';
+import { storeFiling } from './gurus.ts';
 export const fixtureAt = '2026-12-03T01:24:00.000Z';
+// 구루 화면 예시: invented investors (never real names) with real US CUSIPs, two quarters each.
+async function seedGurus(c: Pick<PoolClient, 'query'>) {
+  const names: Record<string, [string, string]> = { '037833100': ['APPLE INC', 'AAPL'], '594918104': ['MICROSOFT CORP', 'MSFT'], '67066G104': ['NVIDIA CORPORATION', 'NVDA'],
+    '191216100': ['COCA COLA CO', 'KO'], '023135106': ['AMAZON COM INC', 'AMZN'], '02079K305': ['ALPHABET INC', 'GOOGL'] };
+  for (const [cusip, [name, ticker]] of Object.entries(names))
+    await c.query('INSERT INTO cusip_map(cusip,ticker,name) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [cusip, ticker, name]);
+  const row = (cusip: string, shares: number, price: number, putCall: '' | 'put' | 'call' = '') => ({ cusip, putCall, issuer: names[cusip][0], title: 'COM', shares, value: shares * price });
+  const seeds: [string, string, string, 'investor' | 'company' | 'fund', ReturnType<typeof row>[], ReturnType<typeof row>[]][] = [
+    ['demo-0000001', '예시 가치투자자', 'Example Value Partners', 'investor',
+      [row('037833100', 400000, 210), row('191216100', 900000, 62), row('023135106', 50000, 180)],
+      [row('037833100', 300000, 230), row('191216100', 900000, 70), row('594918104', 40000, 510), row('037833100', 20000, 12, 'call')]],
+    ['demo-0000002', '예시 성장투자자', 'Example Growth Capital', 'investor',
+      [row('67066G104', 300000, 120), row('02079K305', 100000, 170)],
+      [row('67066G104', 450000, 180), row('594918104', 80000, 510), row('037833100', 60000, 230)]],
+    ['demo-0000003', '예시 연기금', 'Example Pension Fund', 'fund', [row('037833100', 2000000, 210)], [row('037833100', 2100000, 230), row('594918104', 900000, 510)]],
+  ];
+  for (const [cik, name, manager, grp, before, after] of seeds) {
+    const { rows: [inv] } = await c.query<{ id: string }>(
+      `INSERT INTO guru_investors(cik,name,manager,grp,intro,sec_name,checked_at) VALUES($1,$2,$3,$4,'합성 예시 자료 · 실제 투자자가 아닙니다',$3,$5) RETURNING id::text`,
+      [cik, name, manager, grp, fixtureAt]);
+    await storeFiling(c, inv.id, { accession: cik + '-26-1', period: '2026-06-30', filed: '2026-08-14', url: 'https://www.sec.gov/' }, before);
+    await storeFiling(c, inv.id, { accession: cik + '-26-2', period: '2026-09-30', filed: '2026-11-14', url: 'https://www.sec.gov/' }, after);
+  }
+}
+
 export async function seedFixture() {
   if (mode !== 'fixture') throw Error('샘플 데이터는 fixture 환경 전용입니다.');
   await transaction(async (c) => {
@@ -22,6 +49,7 @@ export async function seedFixture() {
           VALUES($1,$2,'2026-12-01',$3,$5),($1,$2,'2026-12-02',$4,$5) ON CONFLICT DO NOTHING`,[market,symbol,previous,close,volume]);
       }
     }
+    if ((await c.query("INSERT INTO worker_state(key,value) VALUES('guru-fixture-seeded','true') ON CONFLICT DO NOTHING RETURNING key")).rowCount) await seedGurus(c);
     const batchSeed = await c.query("INSERT INTO worker_state(key,value) VALUES('ax-batch-fixture','true') ON CONFLICT DO NOTHING RETURNING key");
     if (batchSeed.rowCount) {
       await c.query("INSERT INTO instruments(market,symbol,exchange,name,english_name) VALUES('US','AMD','NASD','AMD','Advanced Micro Devices') ON CONFLICT DO NOTHING");

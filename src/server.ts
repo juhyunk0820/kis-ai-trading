@@ -22,6 +22,7 @@ import { newsForInstrument } from './company-news.ts';
 import { readThreads } from './chat-threads.ts';
 import { changeChatAction } from './chat-actions.ts';
 import { chartPage, ChartInputError } from './chart.ts';
+import { listGurus, readGuru } from './gurus.ts';
 
 const peers = new Map<WebSocket, string>();
 let notification: NodeJS.Timeout | undefined;
@@ -78,7 +79,7 @@ export class InputError extends Error {
 }
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
-const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
+const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/gurus.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
   '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/chat.js', '/chat.css', '/allocation.js', '/tape.js', '/overview.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
@@ -161,6 +162,13 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && path && /^\/api\/news\/SBH-[a-f0-9]{12,64}$/.test(path)) {
       const article = await db.query('SELECT id,title,summary,source_url AS url,as_of AS "asOf" FROM research WHERE id=$1', [path.slice('/api/news/'.length)]);
       return reply(res, article.rowCount ? 200 : 404, article.rows[0] ?? {error:'보관된 기사를 찾을 수 없습니다.'});
+    }
+    if (path === '/api/gurus' || path?.startsWith('/api/gurus/')) {
+      if (method !== 'GET') return reply(res, 405, {error:'구루 포트폴리오 조회 전용입니다.'});
+      if (path === '/api/gurus') return reply(res, 200, await listGurus(db));
+      const id = /^\/api\/gurus\/(\d{1,18})$/.exec(path)?.[1];
+      const guru = id ? await readGuru(db, id) : null;
+      return reply(res, guru ? 200 : 404, guru ?? {error:'투자자를 찾을 수 없습니다.'});
     }
     if (path === '/api/signals' && method === 'GET') {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'시그널은 오너 로그인이 필요합니다.'});

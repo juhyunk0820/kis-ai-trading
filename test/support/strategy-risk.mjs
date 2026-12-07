@@ -65,9 +65,11 @@ try {
     { ref: ref('000003'), side: 'buy', quantity: 1, limitPct: 0, reason: '허용' },
   ];
   const result = await testStrategyDecision('KR', settings, { model: 'm', apiKey: 'k' }, async () => Response.json({
-    status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ picks }) }] }],
+    status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ picks, feedbackUsed: ' 지난 매수 성과를 보고 근거를 더 엄격히 봤다. ' }) }] }],
   }));
   assert.deepEqual(result.picks.map(p => p.symbol), ['000003']);
+  assert.equal(result.feedbackUsed, '지난 매수 성과를 보고 근거를 더 엄격히 봤다.');
+  assert.match(preview.instructions, /feedbackUsed/);
 
   // An intraday filing reaches the order-time check.
   await saveDisclosures('20261204', [filing('20261204000001', '000003', '조회공시요구(현저한시황변동)', '2026-12-04')]);

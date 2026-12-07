@@ -43,7 +43,7 @@ Windows x64 앱은 Windows App SDK 1.8 런타임 및 Microsoft Visual C++ 런타
 - [기능·화면 설계서](design/architecture.html)
 - [현재 구현의 코드 그래프](design/code-graph.json) · 서버·데스크톱·웹·테스트에서 Graphify CLI로 추출한 함수와 의존 관계. SQL 스키마와 동적 호출은 설계도와 통합 테스트로 함께 확인한다.
 - [Graphify 기능 관계도](design/graph.html) · [편집 가능한 방향성 그래프](design/graph.json)
-- [Windows·Android 비교 이미지](design/previews/overview.png)
+- [Windows·Android 비교 이미지](design/previews/overview.png) · 초기 화면 시안이다. Android 앱은 아직 구현 범위가 아니다.
 
 ## Graphify로 따라가는 기능
 
@@ -69,4 +69,4 @@ graphify explain "계좌 평가" --graph design/graph.json
 graphify explain "sendIntent" --graph design/code-graph.json
 ```
 
-Graphify 클라우드 플러그인에서 새 프로젝트 자체를 검색하려면 추후 이 독립 저장소를 GitHub와 Graphify에 연결하고 인덱스를 생성한다. 현재 계정 플랜에서 문서 인덱싱 대상은 루트 README다. 이 문서는 설계 경로를 보관하며, 실제 코드가 생기면 구현 심벌과 테스트를 그 시점의 커밋에서 별도로 조회한다.
+Graphify 클라우드 플러그인에서 이 저장소 자체를 검색하려면 저장소를 Graphify에 연결하고 인덱스를 생성한다. 현재 계정 플랜에서 문서 인덱싱 대상은 루트 README다. 서버·데스크톱·웹 코드는 이미 구현되어 있으므로, 구현 심벌과 테스트는 `design/code-graph.json`이나 연결된 인덱스에서 해당 커밋을 기준으로 조회한다. `design/graph.json`의 기능 관계도는 설계 시점의 경로이며 실제 호출 관계와 다를 수 있다.

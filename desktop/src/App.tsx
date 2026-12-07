@@ -19,7 +19,8 @@ import type {
 import { defaultServerAddress, HttpError, request, serverAddress, signIn, watch } from "./connection";
 
 import { Button, Box } from "./controls";
-import { MarketView, IndexTape } from "./MarketView";
+import { MarketView } from "./MarketView";
+import { MarketQuotes, TapeStrip } from "./MarketTape";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
 import { ArchiveView } from "./ArchiveView";
@@ -514,7 +515,6 @@ function Dashboard({
     performance.filter((point) => point.valueKrw != null).length >= 2;
   const home = data && (
     <>
-      <IndexTape quotes={data.quotes} />
       <AutomationStatus status={data.automation} />
       <View style={[s.duo, compact && s.stacked]}>
         <View style={[s.feature, s.flex]}>
@@ -629,7 +629,7 @@ function Dashboard({
           contentContainerStyle={[s.main, compact && s.compactMain]}
           keyboardShouldPersistTaps="handled"
         >
-          {page === "시장·후보" && data && <IndexTape quotes={data.quotes} />}
+          {page === "시장·후보" && data && <MarketQuotes tape={data.tape} />}
           <Text accessibilityRole="header" style={s.heading}>
             {page}
           </Text>
@@ -660,6 +660,7 @@ function Dashboard({
                   계좌 연결 대기 · 운영·계좌에서 상태를 확인하세요.
                 </Text>
               ) : null}
+              <TapeStrip tape={data.tape} />
               {page === "운용 데스크" && home}
               {openedStrategy && data.canManageStrategy === true && (
                 <View style={page === "전략 설정" ? undefined : {display: "none"}}>

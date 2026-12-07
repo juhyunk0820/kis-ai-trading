@@ -16,12 +16,6 @@ const fmt=(n:number|null|undefined)=>n!=null && Number.isFinite(n)?n.toLocaleStr
 const clock=(t?:string|null)=>t && Number.isFinite(Date.parse(t))?new Date(t).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false})+" KST":"확인 전";
 function Hint({children}:{children:React.ReactNode}) {return <Text style={styles.hint}>{children}</Text>;}
 function Sub({children}:{children:string}) {return <Text accessibilityRole="header" style={styles.sub}>{children}</Text>;}
-export function IndexTape({quotes}:{quotes:Quote[]}) {
-  const indices=quotes.filter(q=>q.currency==="POINT");
-  return <View style={styles.tape} accessibilityLabel="주요 지수">{indices.length ? indices.map(q=>
-    <View style={styles.index} key={q.symbol}><Text style={styles.light}>{q.name}</Text><Text style={styles.indexPrice}>{fmt(q.price)}</Text><Text style={styles.light}>{q.quality}</Text></View>)
-    :<Text style={styles.light}>주요 지수 수신 대기</Text>}</View>;
-}
 function Links({items,onError}:{items:SourceLink[];onError:(message:string)=>void}) {
   return <>{items.filter(x=>/^https:\/\//i.test(x.url)).map(x=><Pressable key={x.url} accessibilityRole="link" style={styles.linkRow}
     onPress={()=>{void Linking.openURL(x.url).catch(()=>onError("기본 브라우저에서 원문 링크를 열 수 없습니다."));}}>
@@ -141,8 +135,7 @@ const styles=StyleSheet.create({
   stack:{gap:13},tabs:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},flex:{flex:1},
   between:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"},
   input:{paddingHorizontal:10,paddingVertical:7,minWidth:150,minHeight:36,flex:1,backgroundColor:theme.field,borderWidth:1,borderColor:theme.fieldBorder,borderRadius:5,color:theme.text},
-  tape:{flexDirection:"row",flexWrap:"wrap",gap:8,marginVertical:6},index:{minWidth:100,flexGrow:1,padding:10,borderRadius:5,backgroundColor:theme.button},
-  light:{color:theme.muted,fontSize:13},indexPrice:{color:theme.text,fontSize:19,fontWeight:"700"},
+  light:{color:theme.muted,fontSize:13},
   hint:{fontSize:13,color:theme.muted},text:{fontSize:14,color:theme.text},value:{fontSize:15,color:theme.text,fontWeight:"600"},
   sub:{fontSize:16,color:theme.text,fontWeight:"700",marginTop:10},price:{color:theme.text,fontSize:24,fontWeight:"700"},
   stock:{paddingVertical:8,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:theme.border,flexDirection:"row",alignItems:"center",gap:8},

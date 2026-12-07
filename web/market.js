@@ -281,5 +281,10 @@ const marketView = (() => {
     e.preventDefault();hoverPoint=null;const end=drawing.bars.length-1;
     inspectBar(e.key==="Escape"?null:e.key==="Home"?0:e.key==="End"?end:Math.max(0,Math.min(end,(selectedBar??end)+(e.key==="ArrowRight"?1:-1))));
   });
-  return {draw,leave,reset};
+  function show(m,symbol){
+    if(m!=="KR"&&m!=="US")return;
+    if(m!==market){leave();market=m;search="";matches=null;resultPage=0;candidateCount=6;const term=byId("marketTerm");if(term)term.value="";}
+    openSymbol(symbol);
+  }
+  return {draw,leave,reset,show};
 })();

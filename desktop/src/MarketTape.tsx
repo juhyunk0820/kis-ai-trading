@@ -1,0 +1,108 @@
+import { theme } from "./theme";
+import React, { useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Animated, Easing, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Box } from "./controls";
+import type { MarketTape, TapeItem } from "./connection";
+
+// 시장 시세 띠 and 시장 시세 cards, matching web/tape.js. Up is red and down is blue, as in Korean markets.
+const fmt = (n: number | null | undefined) => (n != null && Number.isFinite(n) ? n.toLocaleString("ko-KR", { maximumFractionDigits: 3 }) : "—");
+const pct = (n: number | null | undefined) => (n == null ? "—" : (n > 0 ? "▲ +" : n < 0 ? "▼ " : "") + n.toFixed(2) + "%");
+const tone = (n: number | null | undefined) => (n == null || n === 0 ? theme.muted : n > 0 ? theme.up : theme.down);
+const price = (i: TapeItem) => fmt(i.price) + (i.currency === "KRW" ? "원" : i.currency === "USD" ? " USD" : "");
+const clock = (t?: string | null) => (t && Number.isFinite(Date.parse(t)) ? new Date(t).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", hour12: false }) + " KST" : "수신 전");
+
+function Run({ items }: { items: TapeItem[] }) {
+  return <View style={s.run}>{items.map((i) => (
+    <View key={i.market + i.symbol} style={s.item}>
+      <Text style={s.name}>{i.name}{i.held ? <Text style={s.held}> 보유</Text> : null}</Text>
+      <Text style={s.price}>{price(i)}</Text>
+      <Text style={[s.change, { color: tone(i.changePct) }]}>{pct(i.changePct)}</Text>
+      {i.live ? <Text style={s.live}>●</Text> : null}
+    </View>
+  ))}</View>;
+}
+
+export function TapeStrip({ tape }: { tape?: MarketTape }) {
+  const items = (tape?.items ?? []).filter((i) => i.price != null);
+  const [width, setWidth] = useState(0);
+  const [still, setStill] = useState(false);
+  const shift = useRef(new Animated.Value(0)).current;
+  const keys = items.map((i) => i.market + i.symbol).join(",");
+  useEffect(() => {
+    let active = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then((v) => { if (active) setStill(v); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (still || width <= 0) return;
+    shift.setValue(0);
+    // About 40px per second regardless of the number of symbols.
+    const loop = Animated.loop(Animated.timing(shift, { toValue: -width, duration: Math.max(20, width / 40) * 1000, easing: Easing.linear, useNativeDriver: false }));
+    loop.start();
+    return () => loop.stop();
+  }, [still, width, keys, shift]);
+  if (!items.length) return <View style={s.tape}><Text style={s.empty}>시장 시세 수신 대기</Text></View>;
+  if (still) return <ScrollView horizontal style={s.tape} accessibilityLabel="시장 시세 띠"><Run items={items} /></ScrollView>;
+  return (
+    <View style={s.tape} accessibilityLabel="시장 시세 띠">
+      <Animated.View style={[s.track, { transform: [{ translateX: shift }] }]}>
+        <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}><Run items={items} /></View>
+        <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><Run items={items} /></View>
+      </Animated.View>
+    </View>
+  );
+}
+
+export function MarketQuotes({ tape }: { tape?: MarketTape }) {
+  const items = tape?.items ?? [];
+  const closes = (label: string, market: "KR" | "US") => {
+    const g = tape?.closes?.[market];
+    return (
+      <View style={s.closeGroup} key={market}>
+        <Text style={s.closeHead}>{label}{g?.day ? " · " + g.day : ""}</Text>
+        {g?.rows.length ? <View style={s.cards}>{g.rows.map((r) => (
+          <View key={r.symbol} style={s.close}>
+            <Text style={s.name}>{r.name}</Text>
+            <Text style={s.price}>{fmt(r.close)}{r.kind === "stock" ? (market === "KR" ? "원" : " USD") : ""} <Text style={[s.change, { color: tone(r.changePct) }]}>{pct(r.changePct)}</Text></Text>
+          </View>
+        ))}</View> : <Text style={s.empty}>확정 종가 수집 대기</Text>}
+      </View>
+    );
+  };
+  return (
+    <Box title="시장 시세">
+      <Text style={s.empty}>{tape?.source ?? "KIS"} · 국내는 실시간 구독, 미국은 조회 주기에 따라 늦을 수 있습니다.</Text>
+      <View style={s.cards}>{items.map((i) => (
+        <View key={i.market + i.symbol} style={[s.card, i.changePct ? { borderTopColor: tone(i.changePct) } : null]}>
+          <Text style={s.name}>{i.name}{i.kind === "stock" ? " · " + i.symbol : ""}</Text>
+          <Text style={s.big}>{i.price == null ? "—" : price(i)}</Text>
+          <Text style={[s.change, { color: tone(i.changePct) }]}>{pct(i.changePct)}</Text>
+          <Text style={s.empty}>{clock(i.asOf)}{i.live ? " · 실시간" : ""}</Text>
+        </View>
+      ))}</View>
+      <Text style={s.closeTitle}>확인한 종가 · 거래소 현지 날짜의 정규장 종가</Text>
+      {closes("국내", "KR")}
+      {closes("미국", "US")}
+    </Box>
+  );
+}
+
+const s = StyleSheet.create({
+  tape: { overflow: "hidden", backgroundColor: theme.nav, borderWidth: 1, borderColor: theme.border, borderRadius: 7, marginBottom: 14 },
+  track: { flexDirection: "row" },
+  run: { flexDirection: "row" },
+  item: { flexDirection: "row", alignItems: "baseline", gap: 8, paddingVertical: 9, paddingHorizontal: 16, borderRightWidth: 1, borderColor: theme.border },
+  name: { color: theme.muted, fontSize: 12 },
+  held: { color: theme.mint, fontSize: 11 },
+  price: { color: theme.text, fontWeight: "700", fontSize: 14 },
+  change: { fontSize: 12 },
+  live: { color: theme.mint, fontSize: 9 },
+  empty: { color: theme.muted, fontSize: 12, padding: 4 },
+  cards: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  card: { minWidth: 150, padding: 10, gap: 3, borderWidth: 1, borderTopWidth: 2, borderColor: theme.border, borderRadius: 7, backgroundColor: theme.nav },
+  big: { color: theme.text, fontSize: 17, fontWeight: "700" },
+  closeTitle: { color: theme.muted, fontSize: 12, marginTop: 12 },
+  closeGroup: { gap: 6, marginTop: 8 },
+  closeHead: { color: theme.text, fontSize: 13, fontWeight: "700" },
+  close: { minWidth: 150, padding: 8, borderWidth: 1, borderColor: theme.border, borderRadius: 6, gap: 2 },
+});

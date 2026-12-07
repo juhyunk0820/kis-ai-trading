@@ -69,6 +69,14 @@ const menus = [
   "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
 ] as const;
 type Page = (typeof menus)[number];
+// Renewal IA: pages are grouped under the six top-level menus. 시그널 arrives with the signals screen.
+const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
+  ["홈", ["운용 데스크"]],
+  ["전략", ["전략 설정"]],
+  ["시장", ["시장·후보"]],
+  ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AX·보고서"]],
+  ["설정", ["운영·계좌"]],
+];
 function Row({
   left,
   right,
@@ -567,23 +575,31 @@ function Dashboard({
       <View style={[s.rail, compact && s.narrowRail]}>
         <Text style={s.brand}>운용 데스크</Text>
         <ScrollView style={s.navScroll} contentContainerStyle={s.navList}>
-          {menus.filter((item) => item !== "전략 설정" || data?.canManageStrategy === true).map((item) => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={item}
-              accessibilityState={{ selected: page === item }}
-              key={item}
-              onFocus={() => setFocusedMenu(item)}
-              onBlur={() => setFocusedMenu(current => current === item ? null : current)}
-              onPress={() => change(item)}
-              onAccessibilityTap={() => change(item)}
-              style={[s.navButton, page === item && s.activeNav, focusedMenu === item && s.focusedNav]}
-            >
-              <Text style={[s.navText, page === item && s.activeNavText]}>
-                {item}
-              </Text>
-            </Pressable>
-          ))}
+          {menuGroups.map(([group, items]) => {
+            const shown = items.filter((item) => item !== "전략 설정" || data?.canManageStrategy === true);
+            return shown.length === 0 ? null : (
+              <View key={group} style={s.navGroup}>
+                {!compact && <Text style={s.navGroupText}>{group}</Text>}
+                {shown.map((item) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={item}
+                    accessibilityState={{ selected: page === item }}
+                    key={item}
+                    onFocus={() => setFocusedMenu(item)}
+                    onBlur={() => setFocusedMenu(current => current === item ? null : current)}
+                    onPress={() => change(item)}
+                    onAccessibilityTap={() => change(item)}
+                    style={[s.navButton, page === item && s.activeNav, focusedMenu === item && s.focusedNav]}
+                  >
+                    <Text style={[s.navText, page === item && s.activeNavText]}>
+                      {item}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            );
+          })}
         </ScrollView>
         <View style={s.railFooter}>
           <Text style={s.railStatus}>{link}</Text>
@@ -1089,6 +1105,8 @@ const s = StyleSheet.create({
   activeNav: { backgroundColor: theme.selected },
   focusedNav: { borderColor: theme.focus },
   navText: { color: theme.muted, fontSize: 14 },
+  navGroup: { gap: 4, marginBottom: 8 },
+  navGroupText: { color: "#6f86a0", fontSize: 11, fontWeight: "700", paddingHorizontal: 12, paddingTop: 4 },
   activeNavText: { color: theme.mint, fontWeight: "700" },
   railFooter: { marginTop: "auto", paddingTop: 14, gap: 8 },
   railStatus: { color: theme.muted, fontSize: 12 },

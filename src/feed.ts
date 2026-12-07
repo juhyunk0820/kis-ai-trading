@@ -1,7 +1,7 @@
 import { db } from './db.ts';
 import { mode } from './config.ts';
 import { KisClient, type IndexSymbol } from './kis/client.ts';
-import { loadUniverse } from './kis/universe.ts';
+import { loadSectorCodes, loadUniverse } from './kis/universe.ts';
 import { marketClock } from './market-calendar.ts';
 import type { Instrument, Market, Quote } from './kis/types.ts';
 import {
@@ -9,6 +9,7 @@ import {
   recordQuoteBatch,
   recordBalance,
   recordQuote,
+  saveSectorCodes,
   saveUniverse,
   saveHistory,
   scanItems,
@@ -101,6 +102,8 @@ export class MarketFeed {
       await this.task('universe-' + market, 24 * 3600_000, async () =>
         saveUniverse(await loadUniverse(market)),
       );
+      if (market === 'KR')
+        await this.task('sector-codes', 24 * 3600_000, async () => saveSectorCodes(await loadSectorCodes()));
       if (clock.phase !== 'open') {
         for (const item of await scanItems(market, 4)) {
           try {

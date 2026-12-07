@@ -8,17 +8,22 @@
   font-family:
     "Atkinson Hyperlegible Next", "Malgun Gothic", "Apple SD Gothic Neo",
     system-ui, sans-serif;
-  background: #101b2b;
-  color: #eef5fb;
+  background: #0f1b2d;
+  color: #e8f0f8;
   color-scheme: dark;
   font-variant-numeric: tabular-nums;
-  --bg: #101b2b;
-  --panel: #172638;
-  --nav: #0b1523;
-  --line: #344355;
-  --muted: #adbdcb;
+  --bg: #0f1b2d;
+  --panel: #16263b;
+  --nav: #0b1626;
+  --line: #2c4260;
+  --muted: #9fb3c8;
   --mint: #77e5cc;
   --gold: #f3c977;
+  /* Navy renewal tokens (dark theme is never pure black). Up is red, down is blue, as in Korean markets. */
+  --surface-2: #1d3049;
+  --up: #f2616d;
+  --down: #5c9bff;
+  --warn: #f3c977;
 }
 body {
   margin: 0;
@@ -89,8 +94,8 @@ select {
 input,
 textarea {
   max-width: 100%;
-  background: #0d1a28;
-  border: 1px solid #526174;
+  background: #0c1828;
+  border: 1px solid #3e5677;
   border-radius: 5px;
   padding: 10px 12px;
   color: #f1f4fa;
@@ -100,10 +105,10 @@ textarea {
   min-height: 78px;
 }
 button {
-  border: 1px solid #45586a;
+  border: 1px solid #3a5274;
   border-radius: 5px;
   color: #d5e5ea;
-  background: #203345;
+  background: #1d3049;
   padding: 8px 12px;
   cursor: pointer;
   font-size: 14px;
@@ -184,6 +189,16 @@ nav button {
 nav button[aria-current="page"] {
   background: #193c3c;
   color: var(--mint);
+}
+.nav-group {
+  margin: 12px 13px 2px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #6f86a0;
+}
+.nav-group:first-child {
+  margin-top: 0;
 }
 .rail-end {
   margin-top: auto;
@@ -433,7 +448,7 @@ dialog {
   border: 1px solid #516172;
   border-radius: 8px;
   color: #edf5f8;
-  background: #152638;
+  background: #16263b;
   width: min(600px, 94vw);
   max-height: 84vh;
   padding: 22px;
@@ -494,8 +509,8 @@ dialog::backdrop {
 }
 .strategy-grid select,
 .strategy-rules select {
-  background: #0d1a28;
-  border: 1px solid #526174;
+  background: #0c1828;
+  border: 1px solid #3e5677;
   color: inherit;
   border-radius: 5px;
   padding: 10px 12px;
@@ -619,6 +634,9 @@ dialog::backdrop {
   nav button {
     font-size: 12px;
     padding: 7px;
+  }
+  .nav-group {
+    display: none;
   }
   .rail-end {
     display: flex;

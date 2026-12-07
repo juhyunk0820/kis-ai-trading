@@ -63,6 +63,7 @@ export type Snapshot = {
   quotes: Quote[];
   candidates: Candidate[];
   reportTimes?: string[];
+  scheduledReportsEnabled?: boolean;
   canManageStrategy?: boolean;
   dailySchedule?: {kind: string; time: string; title: string}[];
   reportDelays?: {kind: string; day: string; message: string}[];

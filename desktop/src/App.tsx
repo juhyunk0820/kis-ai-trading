@@ -23,6 +23,7 @@ import { MarketView, IndexTape } from "./MarketView";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
 import { ArchiveView } from "./ArchiveView";
+import { ReportSettings } from "./ReportSettings";
 import { StrategySettings } from "./StrategySettings";
 import { AssetAllocation } from "./AssetAllocation";
 import { theme } from "./theme";
@@ -802,10 +803,12 @@ function Dashboard({
                   {axTab==="chat" ? <ChatView session={session} owner={data.canManageStrategy===true} onOpenReport={id=>{setOpenedChatReport(id);setAxTab("reports");}} /> : <>
                   {data.dailySchedule && (
                     <Box title="정기 발행 일정">
-                      {data.dailySchedule.map((slot) => (
+                      <Row left="자동 발행" right={data.scheduledReportsEnabled === false ? "중지" : "활성"} />
+                      {data.canManageStrategy && <ReportSettings session={session} />}
+                      {data.scheduledReportsEnabled !== false && data.dailySchedule.map((slot) => (
                         <Row key={slot.kind} left={slot.title} sub="한국 거래일 · KST" right={slot.time} />
                       ))}
-                      {data.reportDelays?.map((delay) => (
+                      {data.scheduledReportsEnabled !== false && data.reportDelays?.map((delay) => (
                         <Text key={delay.kind + delay.day} style={s.note}>
                           {delay.day} {data.dailySchedule?.find((slot) => slot.kind === delay.kind)?.title} · {delay.message}
                         </Text>

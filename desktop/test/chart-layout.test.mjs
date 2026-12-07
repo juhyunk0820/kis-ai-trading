@@ -20,6 +20,13 @@ test("a sparse five-minute chart stays compact and ignores cursor movement in mi
   assert.equal(result.ticks[0],5);
 });
 
+test("the native sparse plot paints an opaque layer across the entire image",()=>{
+  const {svg}=chart.plot([bar],1460,230,null,"15m","#172638");
+  assert.match(svg,/^<svg[^>]+><rect width="1460" height="230" fill="#172638"\/><path/);
+  const browser=chart.plot([bar],1460,230,null,"15m");
+  assert.match(browser.svg,/^<svg[^>]+><path/);
+});
+
 test("daily charts fit the entire page on narrow screens and keep keyboard selection aligned with pointer hit testing",()=>{
   const bars=Array.from({length:80},(_,i)=>({...bar,open:bar.open+i,close:bar.close+i,high:bar.high+i,low:bar.low+i}));
   const plot=chart.plot(bars,253,174,null,"1d");

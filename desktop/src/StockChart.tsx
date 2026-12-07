@@ -45,7 +45,7 @@ export function StockChart({session,path,market,isOpen,onExpired}:{session:Sessi
   const bars=view.page?.bars;
   const height=width>840?244:190;
   const drawing=useMemo(()=>{
-    const result=bars && plot(bars,width,height,null,view.interval);
+    const result=bars && plot(bars,width,height,null,view.interval,theme.panel);
     if(!result)return null;
     // Windows Composition accepts SVG data URLs and draws the complete path/candles in one surface.
     const uri="data:image/svg+xml;base64,"+fromByteArray(Uint8Array.from(result.svg,c=>c.charCodeAt(0)));
@@ -146,7 +146,7 @@ const s=StyleSheet.create({
   wrap:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:5},
   interval:{minHeight:32,minWidth:45,alignItems:"center",justifyContent:"center",paddingHorizontal:8,borderRadius:4,backgroundColor:theme.button},
   active:{backgroundColor:theme.mint},intervalText:{fontSize:13,color:theme.buttonText},activeText:{color:theme.onMint,fontWeight:"700"},
-  plotRow:{flexDirection:"row",gap:8},plot:{flex:1,minWidth:0,overflow:"hidden"},axis:{width:76},
+  plotRow:{flexDirection:"row",gap:8},plot:{flex:1,minWidth:0,overflow:"hidden",backgroundColor:theme.panel},axis:{width:76},
   tickPrice:{position:"absolute",width:"100%",textAlign:"right"},
   hitBand:{position:"absolute",top:0,bottom:0},
   dates:{height:17,marginRight:84},tickDate:{position:"absolute"},

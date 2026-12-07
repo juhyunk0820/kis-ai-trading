@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { automationSession, presentMarketAutomation } from '../src/automation-status.ts';
+import { isPlanningWindow, marketClock } from '../src/market-calendar.ts';
 
 const now = new Date('2026-12-04T04:40:00Z');
 const session = automationSession('KR', now);
@@ -11,9 +12,10 @@ const trades = {
 
 test('an enabled market with no completed decision is distinct from an explicit hold', () => {
   const none = presentMarketAutomation(trades,session,[],now);
-  assert.equal(none.decision,'장전 판단 완료 기록 없음');
-  const held = presentMarketAutomation(trades,session,[{key:'plan-KR-2026-12-04',value:{picks:0}}],now);
+  assert.equal(none.decision,'이 거래일의 AI 판단 완료 기록 없음');
+  const held = presentMarketAutomation(trades,session,[{key:'plan-KR-2026-12-04',value:{picks:0,shortlist:40}}],now);
   assert.match(held.decision,/전부 보류/);
+  assert.ok(held.details.includes('1차 검토 40종목 · GPT 최종 선정 0종목'));
   assert.equal(held.accepted,0);
   assert.equal(held.buyShares,0);
 });
@@ -50,4 +52,18 @@ test('next premarket times use both exchange calendars, including weekends and U
   const summer = automationSession('US',new Date('2026-06-10T02:00Z'));
   assert.equal(summer.nextOpen,'2026-06-10T13:30:00.000Z');
   assert.match(presentMarketAutomation({...trades,market:'US'},us,[],now).schedule,/23:00 KST.*23:30 KST/);
+});
+
+test('missed paper planning can recover briefly after the exchange opens', () => {
+  for (const [time,paper,live] of [
+    ['2026-12-07T08:29:59+09:00',false,false],
+    ['2026-12-07T08:30:00+09:00',true,true],
+    ['2026-12-07T09:25:07+09:00',true,false],
+    ['2026-12-07T09:30:00+09:00',false,false],
+    ['2026-12-06T09:25:07+09:00',false,false],
+  ] as const) {
+    const t = new Date(time);
+    assert.equal(isPlanningWindow(marketClock('KR',t),t,true),paper);
+    assert.equal(isPlanningWindow(marketClock('KR',t),t,false),live);
+  }
 });

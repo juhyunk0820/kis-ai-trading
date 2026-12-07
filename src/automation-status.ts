@@ -61,7 +61,7 @@ export function presentMarketAutomation(
   else if (decisionNote?.value?.message) decision = decisionNote.value.message;
   else if (facts.strategyVersion !== null) decision = '전략 v' + facts.strategyVersion + ' 적용 · 판단 완료 기록 대기';
   else if (session.beforeOpen && windowStart !== null && +now < windowStart) decision = '장전 판단 시간 대기';
-  else decision = '장전 판단 완료 기록 없음';
+  else decision = '이 거래일의 AI 판단 완료 기록 없음';
 
   const orderNotes: string[] = [];
   if (facts.openOrders) orderNotes.push('미체결·부분체결 ' + facts.openOrders + '건');
@@ -74,6 +74,8 @@ export function presentMarketAutomation(
   }
   if (execution?.value?.ok === false && execution.value.message) orderNotes.push(execution.value.message);
   const details: string[] = [];
+  if (typeof marker?.value?.shortlist === 'number')
+    details.push('1차 검토 ' + marker.value.shortlist + '종목 · GPT 최종 선정 ' + pickCount + '종목');
   if (orderNotes.length) details.push(orderNotes.join(' · '));
   if (!execution && !decisionNote && legacy?.value?.ok === false && legacy.updatedAt)
     details.push('이전 점검 기록 (' + timestamp(legacy.updatedAt) + ') ' + legacy.value.message);

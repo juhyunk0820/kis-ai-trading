@@ -93,6 +93,14 @@ function currentCalendar(): Calendar | null {
   }
 }
 
+export function isPlanningWindow(session: Session, now: Date, paperRecovery: boolean) {
+  if (!session.open) return false;
+  const elapsed = +now - Date.parse(session.open);
+  const window = 30 * 60_000;
+  return session.phase === 'pre' && elapsed >= -window ||
+    paperRecovery && session.phase === 'open' && elapsed >= 0 && elapsed < window;
+}
+
 export function marketClock(market: Market, now: Date): Session {
   if (!Number.isFinite(now.getTime())) throw RangeError('Invalid market time');
   const parts = Object.fromEntries(formatters[market].formatToParts(now).map(part => [part.type, part.value]));

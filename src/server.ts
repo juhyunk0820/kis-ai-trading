@@ -8,6 +8,7 @@ import { snapshot } from './snapshot.ts';
 import { runAction, startWorker } from './service.ts';
 import { publishedLabReports } from './report-store.ts';
 import { startReportWorker } from './report-worker.ts';
+import { readReportPolicy, ReportPolicyError, reportFormats, reportPromptLimit, saveReportPolicy } from './report-policy.ts';
 import { getStrategy, saveStrategy, StrategyError } from './strategy-settings.ts';
 import { previewStrategy, testStrategyDecision } from './strategy.ts';
 import { ModelRequestError } from './model.ts';
@@ -184,6 +185,14 @@ const server = http.createServer(async (req, res) => {
         await marketDetail(market,symbol,new URL(req.url!, 'http://localhost').searchParams.get('history') !== '0');
       return reply(res, detail ? 200 : 404, detail ?? {error:'해당 시장에서 종목을 찾을 수 없습니다.'});
     }
+    if (path === '/api/report-settings') {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'보고서 설정은 오너 로그인이 필요합니다.'});
+      if (method === 'GET') return reply(res, 200, {...await readReportPolicy(), formats:reportFormats, maxLength:reportPromptLimit});
+      if (method !== 'POST') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      const saved = await saveReportPolicy(await body(req, 128 * 1024));
+      changed();
+      return reply(res, 200, {...saved, formats:reportFormats, maxLength:reportPromptLimit});
+    }
     const strategyRoute = /^\/api\/strategy\/(KR|US)(?:\/(preview|test))?$/.exec(path ?? '');
     if (strategyRoute) {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 설정은 오너 로그인이 필요합니다.'});
@@ -220,9 +229,9 @@ const server = http.createServer(async (req, res) => {
     }
     return reply(res, 404, { error: '경로를 찾을 수 없습니다.' });
   } catch (e) {
-    return reply(res, e instanceof InputError || e instanceof StrategyError ? e.status : 503, {
+    return reply(res, e instanceof InputError || e instanceof StrategyError || e instanceof ReportPolicyError ? e.status : 503, {
       error:
-        e instanceof InputError || e instanceof StrategyError ? e.message : '처리할 수 없습니다. 서비스와 데이터 연결 상태를 확인하세요.',
+        e instanceof InputError || e instanceof StrategyError || e instanceof ReportPolicyError ? e.message : '처리할 수 없습니다. 서비스와 데이터 연결 상태를 확인하세요.',
     });
   }
 });

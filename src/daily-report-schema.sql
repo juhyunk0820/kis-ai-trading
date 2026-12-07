@@ -67,3 +67,12 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER report_observe_cash_flow AFTER INSERT OR UPDATE OF external_krw
   ON returns_ledger FOR EACH ROW EXECUTE FUNCTION report_record_cash_flow();
+
+CREATE TABLE IF NOT EXISTS report_policy (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+  enabled boolean NOT NULL DEFAULT true,
+  version integer NOT NULL DEFAULT 0,
+  resume_after timestamptz,
+  prompts jsonb NOT NULL DEFAULT '{}'
+);
+INSERT INTO report_policy(singleton) VALUES(true) ON CONFLICT DO NOTHING;

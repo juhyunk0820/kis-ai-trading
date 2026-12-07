@@ -156,7 +156,7 @@ export function MarketView({data,session,busy=false,onApprove,onExpired}:Props) 
       <Text style={styles.text}>{c.reason}</Text>
       {c.feedbackNote?<Hint>반영한 피드백 · {c.feedbackNote}</Hint>:null}
       {c.aiGate&&gateNotes[c.aiGate]?<Hint>{gateNotes[c.aiGate]}</Hint>:null}
-      {data.mode==="live" && data.liveEnabled && c.id && ["buy","sell"].includes(c.side) && c.price!=null && c.price>0 && Number.isInteger(c.quantity) && c.quantity>0 ?
+      {data.mode==="live" && data.liveEnabled && c.id && ["buy","sell"].includes(c.side) && c.price!=null && c.price>0 && Number.isInteger(c.quantity) && c.quantity>0 && !(c.side==="buy" && c.aiGate==="stopped") ?
         <Button secondary disabled={busy} onPress={()=>onApprove(c)}>실전 주문 조건 검토</Button>:null}</View>):<Hint>이 시장에 저장된 장전 판단이 없습니다.</Hint>}
       {candidates.length>count?<Button secondary onPress={()=>setCount(n=>n+12)}>이전 판단 더 보기</Button>:null}
     </Box>

@@ -332,7 +332,8 @@ const labView = (() => {
       return;
     }
     if (name === "comment" && st.run?.id) {
-      void act("comment", async () => { st.run.aiCommentary = await request("/api/backtests/" + st.run.id + "/commentary", {}); });
+      const run = st.run;
+      void act("comment", async () => { const ai = await request("/api/backtests/" + run.id + "/commentary", {}); if (st.run?.id === run.id) st.run.aiCommentary = ai; });
       return;
     }
     if (name === "new") { st.draft = null; st.run = null; st.prompt = ""; st.json = null; navigate("lab"); return; }

@@ -21,7 +21,8 @@
     return body;
   }
   function start(next) {
-    if (config && config.token === next.token && config.path === next.path) return;
+    open = next.open !== false;
+    if (config && config.token === next.token && config.path === next.path) { view?.active(next.active !== false); return; }
     config = next;
     view?.dispose();
     notice.textContent = "";
@@ -33,6 +34,7 @@
           send({ type: "status", ...st });
         },
       });
+      if (next.active === false) view.active(false);
     } catch (e) {
       notice.textContent = e instanceof Error ? e.message : "차트를 열 수 없습니다.";
       send({ type: "status", error: notice.textContent });

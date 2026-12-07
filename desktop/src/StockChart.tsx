@@ -16,14 +16,17 @@ export function StockChart({ session, path, market, isOpen, onExpired }: { sessi
   const [interval, setIntervalId] = useState("1d");
   const [status, setStatus] = useState<FrameStatus | null>(null);
   const [failed, setFailed] = useState("");
-  const config = useRef({ session, path, market, interval });
-  config.current = { session, path, market, interval };
+  const config = useRef({ session, path, market, interval, isOpen });
+  config.current = { session, path, market, interval, isOpen };
+  const answered = useRef(false);
   const expiry = useRef(onExpired);
   expiry.current = onExpired;
   const send = useCallback((message: object) => ref.current?.postMessage(JSON.stringify(message)), []);
   const init = useCallback(() => {
     const c = config.current;
-    send({ type: "init", token: c.session.token, path: c.path, market: c.market, interval: c.interval });
+    // The frame may miss messages sent before it listens, so init carries the current open/active state too.
+    send({ type: "init", token: c.session.token, path: c.path, market: c.market, interval: c.interval,
+      open: c.isOpen !== false, active: AppState.currentState === "active" });
   }, [send]);
   // A new symbol or session re-initialises the frame without reloading it.
   useEffect(() => { setStatus(null); init(); }, [path, session.token, market, init]);
@@ -32,9 +35,15 @@ export function StockChart({ session, path, market, isOpen, onExpired }: { sessi
     const sub = AppState.addEventListener("change", (state) => send({ type: "active", value: state === "active" }));
     return () => sub.remove();
   }, [send]);
+  // react-native-webview on Windows reports a failed page load as a finished one, so the frame must answer in time.
+  useEffect(() => {
+    const deadline = setTimeout(() => { if (!answered.current) setFailed("차트 화면이 15초 안에 응답하지 않았습니다."); }, 15000);
+    return () => clearTimeout(deadline);
+  }, []);
   function onMessage(e: WebViewMessageEvent) {
     const m = parseFrameMessage(e.nativeEvent.data);
     if (!m) return;
+    if (m.type === "status") answered.current = true;
     if (m.type === "ready") init();
     else if (m.type === "expired") expiry.current();
     else if (m.type === "status") setStatus(m.status);
@@ -59,7 +68,7 @@ export function StockChart({ session, path, market, isOpen, onExpired }: { sessi
           onPress={() => choose(id)} style={[s.interval, id === interval && s.active]}>
           <Text style={[s.intervalText, id === interval && s.activeText]}>{label}</Text>
         </Pressable>)}</View>
-      <Text style={s.hint}>끌어서 이동 · 휠로 확대/축소</Text>
+      <Text style={s.hint}>끌어서 이동 · 휠로 확대/축소 · 방향키로 봉 보기</Text>
     </View>
     <View style={s.frame}>
       <WebView ref={ref} source={{ uri: chartFrameUrl(session.base) }} onMessage={onMessage} onLoadEnd={init}

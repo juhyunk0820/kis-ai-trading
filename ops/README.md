@@ -50,6 +50,12 @@ KIS 키가 없으면 서버 작업이 "KIS 자격 등록 대기"에서 멈추므
 
 ### 순서
 
+먼저 준비할 것:
+
+- **PowerShell 7(`pwsh`)**: 모든 명령을 PowerShell 7 창에서 실행한다. 기본으로 깔린 Windows PowerShell 5.1에서는 `Verify-Stage6.ps1`이 `#requires` 오류로 멈춘다. 설치는 `winget install --id Microsoft.PowerShell --source winget`이고, 설치 후 시작 메뉴의 **PowerShell 7**을 열어 프로젝트 폴더로 이동한다. 지금 창의 버전은 `$PSVersionTable.PSVersion`으로 확인한다.
+- **Node.js v26.14.0**: 검증 스크립트가 정확히 이 버전을 요구한다(`node -v`).
+- **Docker Desktop**: 실행 중이어야 한다(WSL2 엔진).
+
 ```powershell
 # 1. 처음 한 번: 6단계 검증. 이 결과가 없으면 Owner 외의 키 등록을 거부한다.
 npm ci

@@ -52,7 +52,7 @@ export function feedbackLine(f: FeedbackSummary | undefined): string {
     " · 5거래일 평균 " + pct(f.all.avg5dPct) + " · 5거래일 적중 " + pct(f.all.hit5dPct).replace("+", "");
 }
 export type DecisionTest = {
-  market: StrategyMarket; day: string; model: string; simulated: boolean;
+  market: StrategyMarket; day: string; model: string; simulated: boolean; feedbackUsed?: string;
   picks: {ref: string; symbol: string; company: string; side: "buy" | "sell"; quantity: number; limitPct: number; price: number; reason: string}[];
 };
 export type RuleForm = Omit<Rule, "value"> & {id: string; value: string};

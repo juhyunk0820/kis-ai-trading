@@ -150,6 +150,7 @@ export function MarketView({data,session,busy=false,onApprove,onExpired}:Props) 
       <Pressable accessibilityRole="button" onPress={()=>setSymbol(c.symbol)}><Text style={styles.link}>{c.name || c.symbol}</Text></Pressable>
       <Hint>{c.tradingDate} · {c.side==="buy"?"매수":c.side==="sell"?"매도":c.side}{c.strategyVersion!=null?" · 적용 전략 v"+c.strategyVersion:""}</Hint>
       <Text style={styles.text}>{c.reason}</Text>
+      {c.feedbackNote?<Hint>반영한 피드백 · {c.feedbackNote}</Hint>:null}
       {data.mode==="live" && data.liveEnabled && c.id && ["buy","sell"].includes(c.side) && c.price!=null && c.price>0 && Number.isInteger(c.quantity) && c.quantity>0 ?
         <Button secondary disabled={busy} onPress={()=>onApprove(c)}>실전 주문 조건 검토</Button>:null}</View>):<Hint>이 시장에 저장된 장전 판단이 없습니다.</Hint>}
       {candidates.length>count?<Button secondary onPress={()=>setCount(n=>n+12)}>이전 판단 더 보기</Button>:null}

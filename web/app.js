@@ -921,6 +921,7 @@ function details(kind, id) {
       "<p>" +
       esc(rec.reason) +
       "</p>" +
+      (rec.feedbackNote ? note("반영한 피드백 · " + rec.feedbackNote) : "") +
       refList(rec.evidence);
     if (
       s.mode === "live" &&

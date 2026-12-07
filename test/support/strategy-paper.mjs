@@ -34,7 +34,7 @@ try {
   assert.deepEqual(preview.input.articles.map(a => [a.id,a.source,a.symbols]), [['SBH-older','SBHNews',['TEST']]]);
   const key = { model: 'local-model', apiKey: 'local-synthetic' };
   const expectedPick = { ref: 'S1', side: 'buy', quantity: 1, limitPct: 0, reason: '합성 판정' };
-  function reply(picks) {
+  function reply(picks, feedbackUsed) {
     return async (url, init) => {
       assert.equal(url, 'https://api.openai.com/v1/responses');
       const posted = JSON.parse(init.body);
@@ -43,7 +43,7 @@ try {
       assert.equal(posted.model, key.model);
       return Response.json({
         status: 'completed',
-        output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ picks }) }] }],
+        output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ picks, ...(feedbackUsed === undefined ? {} : { feedbackUsed }) }) }] }],
       });
     };
   }
@@ -52,6 +52,8 @@ try {
   assert.deepEqual(result.picks, [
     { ...expectedPick, company: '합성 테스트 회사', symbol: 'TEST', price: 100 },
   ]);
+  assert.equal(result.feedbackUsed, '', 'an answer without feedbackUsed shows nothing');
+  assert.equal((await testStrategyDecision('US', draft, key, reply([expectedPick], '  매도 판단 성과가 나빠 매수만 골랐다. '))).feedbackUsed, '매도 판단 성과가 나빠 매수만 골랐다.');
   assert.deepEqual((await testStrategyDecision('US', draft, key, reply([]))).picks, []);
   await assert.rejects(
     testStrategyDecision('US', draft, key, reply([{ ...expectedPick, ref: 'OUTSIDE' }])),

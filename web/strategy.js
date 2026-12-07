@@ -116,6 +116,7 @@ const strategyEditor = (() => {
     const title = marketName(t.market) + (t.simulated ? " 합성 판단 테스트" : " GPT 판단 테스트");
     const prices = (n) => fmt(n) + (t.market === "KR" ? "원" : " USD");
     return panel(title, note("대상 거래일 " + t.day + " · " + t.model + " · 선택 " + t.picks.length + "종목") +
+      (t.feedbackUsed ? note("반영한 피드백 · " + t.feedbackUsed) : "") +
       (t.picks.length ? dataRows(["종목", "판단", "수량", "지정가", "판단 이유"],
         t.picks.map((item) => [
           esc(item.company) + " · " + esc(item.symbol), esc(marketName(item.side)),

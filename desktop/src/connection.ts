@@ -41,6 +41,7 @@ export type Candidate = {
   price: number | null;
   tradingDate: string;
   strategyVersion?: number | null;
+  feedbackNote?: string | null;
 };
 export type Report = {
   id: string; title: string; body: string; asOf: string;

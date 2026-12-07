@@ -12,3 +12,5 @@ CREATE TABLE IF NOT EXISTS strategy_scorecards (
 );
 ALTER TABLE strategies ADD COLUMN IF NOT EXISTS paused_reason text;
 ALTER TABLE strategies ADD COLUMN IF NOT EXISTS paused_at timestamptz;
+-- The AI pre-open decision's own note on which feedback it used (display only).
+ALTER TABLE candidates ADD COLUMN IF NOT EXISTS feedback_note text;

@@ -39,6 +39,7 @@ header {
 }
 .wordmark {
   display: flex;
+  flex-shrink: 0;
   gap: 12px;
   align-items: center;
   letter-spacing: -0.05em;
@@ -59,6 +60,8 @@ header {
   stroke-linejoin: round;
 }
 #status {
+  flex-shrink: 0;
+  white-space: nowrap;
   color: var(--mint);
   font-weight: 650;
   font-size: 14px;
@@ -615,7 +618,14 @@ dialog::backdrop {
 }
 @media (max-width: 570px) {
   header {
-    height: 54px;
+    height: auto;
+    min-height: 54px;
+    flex-wrap: wrap;
+  }
+  header .tape {
+    order: 3;
+    flex-basis: 100%;
+    margin: 0 0 6px;
   }
   #desk {
     display: block;
@@ -675,13 +685,19 @@ dialog::backdrop {
   }
 }
 /* 시장 시세 띠 (renewal phase 3). Up is red and down is blue, as in Korean markets. */
+/* Lives in the top header between the wordmark and the account mode, so every page shows it. */
 .tape {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
   overflow: hidden;
-  background: var(--nav);
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  margin-bottom: 16px;
+  margin: 0 clamp(12px, 2vw, 28px);
   mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+}
+.tape[hidden] {
+  display: none;
 }
 .tape-track {
   display: flex;

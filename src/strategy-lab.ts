@@ -153,8 +153,10 @@ function pickCosts(v: unknown): Partial<Costs> {
 export async function readRun(c: Client, id: string) {
   if (!/^\d{1,18}$/.test(id)) throw new LabError('백테스트 결과를 찾을 수 없습니다.', 404);
   const { rows: [r] } = await c.query(
-    `SELECT r.id::text,r.strategy_id::text AS "strategyId",s.name AS "strategyName",r.created_at AS "createdAt",r.result
+    `SELECT r.id::text,r.strategy_id::text AS "strategyId",s.name AS "strategyName",r.created_at AS "createdAt",r.result,
+       r.ai_commentary AS "aiCommentary",r.ai_commentary_at AS "aiCommentaryAt"
      FROM backtest_runs r JOIN strategies s ON s.id=r.strategy_id WHERE r.id=$1`, [id]);
   if (!r) throw new LabError('백테스트 결과를 찾을 수 없습니다.', 404);
-  return { id: r.id, strategyId: r.strategyId, strategyName: r.strategyName, createdAt: r.createdAt, ...r.result };
+  const aiCommentary = r.aiCommentary ? { ...r.aiCommentary, createdAt: r.aiCommentaryAt } : null;
+  return { id: r.id, strategyId: r.strategyId, strategyName: r.strategyName, createdAt: r.createdAt, ...r.result, aiCommentary };
 }

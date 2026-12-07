@@ -119,6 +119,22 @@ const labView = (() => {
         ["최대 낙폭", pct(mc.maxDrawdownPct.p5), pct(mc.maxDrawdownPct.p50), pct(mc.maxDrawdownPct.p95)]]) +
       '<p class="meta">손실로 끝난 경우 ' + num(mc.lossProbabilityPct, 1) + "%</p></div>";
   }
+  // 해설: sentences the server computed from this card, then the model's review on request.
+  function commentary(run) {
+    const e = run.explanation, ai = run.aiCommentary;
+    if (!e) return "";
+    const list = (items, cls = "") => items?.length ? '<ul class="' + cls + '">' + items.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>" : "";
+    const aiPart = ai
+      ? '<div class="lab-ai"><h3>AI 해설 <small>' + esc((ai.model === "example" ? "합성 계좌 예시" : ai.model) + " · " + new Date(ai.createdAt).toLocaleString("ko-KR", { hour12: false })) + "</small></h3>" +
+        "<p>" + esc(ai.summary) + "</p>" +
+        (ai.strengths?.length ? "<h4>강점</h4>" + list(ai.strengths) : "") + (ai.weaknesses?.length ? "<h4>약점</h4>" + list(ai.weaknesses) : "") +
+        (ai.tryNext?.length ? "<h4>다음에 바꿔 볼 것</h4>" + list(ai.tryNext) : "") +
+        '<button type="button" data-act="comment"' + (st.busy ? " disabled" : "") + ">" + (st.busy === "comment" ? "작성 중" : "AI 해설 다시 받기") + "</button></div>"
+      : '<div class="lab-ai"><button type="button" class="primary" data-act="comment"' + (st.busy ? " disabled" : "") + ">" +
+        (st.busy === "comment" ? "AI 해설 작성 중" : "AI 해설 받기") + '</button><span class="meta">결과 카드 요약만 OpenAI에 보내 한 번 호출합니다. 주문은 나가지 않습니다.</span></div>';
+    return '<div class="lab-block lab-commentary tone-' + esc(e.tone) + '"><h3>해설 <small>이 결과 카드의 숫자로 계산</small></h3>' +
+      '<p class="lab-verdict">' + esc(e.verdict) + "</p>" + list(e.points) + list(e.cautions, "lab-cautions") + aiPart + "</div>";
+  }
   function result(run) {
     const m = run.metrics, a = run.assumptions, c = a.costs;
     const kpi = (label, value, cls = "") => '<div class="lab-kpi"><span class="meta">' + esc(label) + '</span><strong class="' + cls + '">' + esc(value) + "</strong></div>";
@@ -132,7 +148,7 @@ const labView = (() => {
       kpi("단순 보유 대비", pct(m.excessPct), tone(m.excessPct)) + "</div>" +
       '<p class="meta">시작 자금 ' + num(a.capital, 0) + (run.market === "KR" ? "원" : " USD") + " · 1회 " + a.positionPct + "% 투입 · " + esc(a.fill) +
       " · 매수 " + c.buyPct + "% · 매도 " + c.sellPct + "% · 매도세 " + c.sellTaxPct + "% · 슬리피지 " + c.slippagePct + "% · 단순 보유 " + pct(m.buyHoldPct) + "</p>" +
-      grade(run.grade) +
+      grade(run.grade) + commentary(run) +
       '<details class="lab-block"><summary>위험 조정 지표</summary>' + dataRows(["지표", "값"], risk.map(([k, v]) => [esc(k), esc(v)])) + "</details>" +
       charts(run) + monte(run.monteCarlo) +
       '<div class="lab-block"><h3>구간별 <small>같은 길이 4구간 · 검증 구간은 ' + esc(run.grade.split) + "부터</small></h3>" +
@@ -313,6 +329,10 @@ const labView = (() => {
     const name = b.dataset.act;
     if (name === "review" && st.draft?.id) {
       void act("review", async () => { const r = await request("/api/strategies/" + st.draft.id + "/review", {}); await reloadDraft(); st.reviewMessage = r.message; });
+      return;
+    }
+    if (name === "comment" && st.run?.id) {
+      void act("comment", async () => { st.run.aiCommentary = await request("/api/backtests/" + st.run.id + "/commentary", {}); });
       return;
     }
     if (name === "new") { st.draft = null; st.run = null; st.prompt = ""; st.json = null; navigate("lab"); return; }

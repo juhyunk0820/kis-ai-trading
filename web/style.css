@@ -1219,3 +1219,53 @@ select {
 .proposal ul { margin: 8px 0 4px; padding-left: 18px; }
 .proposal-pending { border-color: var(--warn); }
 .proposal-stale, .proposal-rejected { opacity: .65; }
+.lab-commentary {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted);
+  border-radius: 7px;
+  background: var(--surface-2, #1d3049);
+}
+.lab-commentary.tone-good {
+  border-left-color: var(--mint);
+}
+.lab-commentary.tone-mixed {
+  border-left-color: var(--gold);
+}
+.lab-commentary.tone-weak {
+  border-left-color: var(--up);
+}
+.lab-commentary ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  line-height: 1.6;
+}
+.lab-verdict {
+  margin: 0;
+  font-weight: 600;
+}
+.lab-cautions {
+  color: var(--muted);
+  font-size: 13px;
+}
+.lab-ai {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.lab-ai h3,
+.lab-ai h4,
+.lab-ai p {
+  margin: 0;
+}
+.lab-ai h4 {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.lab-ai ul {
+  margin: 0;
+}

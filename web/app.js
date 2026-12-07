@@ -326,19 +326,38 @@ async function refresh() {
     if (id === epoch) loading = false;
   }
 }
+// Renewal IA: pages are grouped under the six top-level menus. 시그널 arrives with the signals screen.
+const menuGroups = [
+  ["홈", ["home"]],
+  ["전략", ["strategy"]],
+  ["시장", ["markets"]],
+  ["내 투자", ["portfolio", "assets", "journal", "ax"]],
+  ["설정", ["account"]],
+];
 function drawMenu() {
-  byId("menu").innerHTML = Object.entries(titles)
-    .filter(([key]) => key !== "strategy" || snapshot?.canManageStrategy === true)
-    .map(
-      ([key, label]) =>
-        '<button type="button" data-page="' +
-        key +
-        '" ' +
-        (key === page ? 'aria-current="page"' : "") +
-        ">" +
-        esc(label) +
-        "</button>",
-    )
+  const allowed = (key) => key !== "strategy" || snapshot?.canManageStrategy === true;
+  byId("menu").innerHTML = menuGroups
+    .map(([group, keys]) => {
+      const items = keys.filter(allowed);
+      if (!items.length) return "";
+      return (
+        '<p class="nav-group">' +
+        esc(group) +
+        "</p>" +
+        items
+          .map(
+            (key) =>
+              '<button type="button" data-page="' +
+              key +
+              '" ' +
+              (key === page ? 'aria-current="page"' : "") +
+              ">" +
+              esc(titles[key]) +
+              "</button>",
+          )
+          .join("")
+      );
+    })
     .join("");
 }
 function navigate(to) {

@@ -114,6 +114,12 @@ async function archived(item:Instrument,interval:Interval,until:string) {
 function archiveComponent(interval:Interval):Interval {
   return minuteCount[interval]?'1m':interval==='1y'?'1mo':'1d';
 }
+/** Keeps stored daily extrema only when they are consistent with the bar; otherwise the bar shows as a close-only point. */
+export function ohlcBar(b:{at:string;open:number|null;high:number|null;low:number|null;close:number;volume:number|null}):Bar {
+  const {open,high,low,close}=b;
+  const whole=open!==null && high!==null && low!==null && low<=Math.min(open,close) && high>=Math.max(open,close);
+  return whole ? {...b} as Bar : {at:b.at,open:null,high:null,low:null,close,volume:b.volume} as Bar;
+}
 async function observed(item:Instrument,interval:Interval,until:string) {
   const m=minuteCount[interval], offset=item.market==='US' && interval==='1h'?'00:30:00':'00:00:00';
   const period=({'1d':'day','1w':'week','1mo':'month','1y':'year'} as const)[interval as '1d'|'1w'|'1mo'|'1y'];
@@ -125,10 +131,17 @@ async function observed(item:Instrument,interval:Interval,until:string) {
       AND as_of >= (SELECT as_of FROM last_sample) - interval '14 days'
     ORDER BY at DESC,coalesce(source_time,as_of) DESC,as_of DESC,tick_no DESC LIMIT $6`,
     [item.market,item.symbol,until,m+' minutes','2000-01-01T'+offset+'Z',pageSize+1]) :
-    await db.query(`SELECT DISTINCT ON(at) date_trunc($4,day::timestamp) AT TIME ZONE 'UTC' AS at,close::float8
+    // Daily and longer buckets: the first open, last close and the extrema only when every day in the bucket has them.
+    await db.query(`SELECT date_trunc($4,day::timestamp) AT TIME ZONE 'UTC' AS at,
+        ((array_agg(open ORDER BY day))[1])::float8 AS open,
+        (CASE WHEN count(high)=count(*) THEN max(high) END)::float8 AS high,
+        (CASE WHEN count(low)=count(*) THEN min(low) END)::float8 AS low,
+        ((array_agg(close ORDER BY day DESC))[1])::float8 AS close,
+        (CASE WHEN count(volume)=count(*) THEN sum(volume) END)::float8 AS volume
       FROM daily_prices WHERE market=$1 AND symbol=$2 AND day<($3::timestamptz AT TIME ZONE 'UTC')::date
-      ORDER BY at DESC,day DESC LIMIT $5`,[item.market,item.symbol,until,period,pageSize+1]);
-  return r.rows.reverse().map(b=>({at:b.at.toISOString(),open:null,high:null,low:null,close:b.close,volume:null} as Bar));
+      GROUP BY 1 ORDER BY 1 DESC LIMIT $5`,[item.market,item.symbol,until,period,pageSize+1]);
+  return r.rows.reverse().map(b=>m ? {at:b.at.toISOString(),open:null,high:null,low:null,close:b.close,volume:null} as Bar :
+    ohlcBar({at:b.at.toISOString(),open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume}));
 }
 
 // KIS paper returns at most 30 one-minute candles in each domestic request. Align older pages

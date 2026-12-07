@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {zipSync,strToU8} from 'fflate';
 import {KisClient} from '../src/kis/client.ts';
 import {parseTrades} from '../src/kis/stream.ts';
-import {loadUniverse} from '../src/kis/universe.ts';
+import {loadUniverse,parseMaster,parseSectorCodes} from '../src/kis/universe.ts';
 import {assetAllocation} from '../src/asset-allocation.ts';
 
 const fixture = {appKey:'fixture',appSecret:'fixture',account:'00000000',product:'01'};
@@ -29,12 +29,14 @@ test('모의 KR/미국 시세 구분과 거래소 매핑, 종목 이력 및 지�
       return ok({output1:{ovrs_nmix_prpr:'48000',prdy_ctrt:'0.56'},output2:[{stck_bsop_date:'20261202'}]});
     }
     assert.equal(id,'HHDFS76240000');
-    return ok({output2:[{xymd:'20261202',clos:'235',tvol:'1234'},{xymd:'20261201',clos:'234',tvol:'1000'}]});
+    return ok({output2:[{xymd:'20261202',open:'233',high:'236',low:'232.5',clos:'235',tvol:'1234'},{xymd:'20261201',clos:'234',tvol:'1000',open:'0'}]});
   })});
   assert.equal((await client.quote('KR','005930')).price,33200);
   const us = await client.quote('US','IBM','NYSE');
   assert.equal(us.price,223.1); assert.equal(us.sourceTime,null);
-  assert.deepEqual((await client.daily('US','IBM','NYSE','20261202')).map(x=>x.close),[234,235]);
+  const days = await client.daily('US','IBM','NYSE','20261202');
+  assert.deepEqual(days.map(x=>x.close),[234,235]);
+  assert.deepEqual(days.map(x=>[x.open,x.high,x.low]),[[null,null,null],[233,236,232.5]]);
   assert.equal((await client.index('DOW','20261202')).value,48000);
   await assert.rejects(client.quote('US','AAPL','NAS'),/거래소/);
 });
@@ -118,4 +120,29 @@ test('실전 KOSPI·KOSDAQ 지수 체결 구독, 원천 거래일자 미제공',
   const q = parseTrades('0|H0UPCNT0|001|'+ix.join('^'))[0];
   assert.equal(q.symbol,'KOSPI');assert.equal(q.price,3213.25);assert.equal(q.currency,'POINT');
   assert.equal(q.kind,'index');assert.equal(q.sourceTime,null);
+});
+
+function tail(length:number, fields:Record<number,string>) {
+  const t = Array(length).fill(' ');
+  for (const [at,value] of Object.entries(fields)) [...value].forEach((c,i) => { t[Number(at)+i] = c; });
+  return t.join('');
+}
+test('KRX 마스터 꼬리에서 업종·상장주수·시총·거래 상태 추출',() => {
+  const kospi = '005930   KR7005930003' + 'Samsung' + tail(227,{0:'ST',3:'0013',7:'0000',11:'0027',60:'N',62:'N',63:'00',
+    113:'000000005969783',212:'003000000'});
+  const kosdaq = '123456   KR7123456000' + 'Halted' + tail(221,{0:'ST',3:'1012',55:'Y',57:'Y',58:'02',108:'12',206:'7'});
+  const [a] = parseMaster('KOSPI',strToU8(kospi));
+  assert.equal(a.symbol,'005930'); assert.equal(a.name,'Samsung');
+  assert.deepEqual(a.meta,{sectorLarge:'0013',sectorMedium:null,sectorSmall:'0027',industryCode:null,
+    marketCapKrw:300_000_000_000_000,listedShares:5_969_783_000,tradingHalted:false,administrative:false,marketWarning:'00'});
+  const [b] = parseMaster('KOSDAQ',strToU8(kosdaq));
+  assert.equal(b.meta?.tradingHalted,true); assert.equal(b.meta?.administrative,true); assert.equal(b.meta?.marketWarning,'02');
+  assert.equal(b.meta?.listedShares,12000); assert.equal(b.meta?.marketCapKrw,700_000_000);
+});
+test('미국 마스터 업종 분류 코드, 업종 코드 마스터 파싱',() => {
+  const fields = Array(24).fill(''); Object.assign(fields,{0:'US',4:'AAPL',7:'Apple',8:'2',9:'USD',19:'45'});
+  assert.equal(parseMaster('NASD',strToU8(fields.join('\t')))[0].meta?.industryCode,'45');
+  assert.deepEqual(parseSectorCodes(strToU8('00001KOSPI\n10013Electronics   \nbad line\n')),
+    [{division:'0',code:'0001',name:'KOSPI'},{division:'1',code:'0013',name:'Electronics'}]);
+  assert.throws(() => parseSectorCodes(strToU8('\n')),/레코드 없음/);
 });

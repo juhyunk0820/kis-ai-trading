@@ -47,7 +47,7 @@ const stockChart = (() => {
       const b=bars[i], pos=x(i).toFixed(2);
       if(complete(b)){
         hasCandles=true;
-        const color=b.close>b.open?"#c95849":b.close<b.open?"#4383bf":"#758681";
+        const color=b.close>b.open?"#f2616d":b.close<b.open?"#5c9bff":"#758681";
         candles+='<path stroke="'+color+'" d="M'+pos+' '+y(b.high).toFixed(2)+'V'+y(b.low).toFixed(2)+'"/>'+
           '<rect fill="'+color+'" x="'+(x(i)-bodyWidth/2).toFixed(2)+'" y="'+Math.min(y(b.open),y(b.close)).toFixed(2)+
           '" width="'+bodyWidth.toFixed(2)+'" height="'+Math.max(1.2,Math.abs(y(b.open)-y(b.close))).toFixed(2)+'"/>';

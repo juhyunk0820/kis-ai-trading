@@ -52,16 +52,17 @@ export async function updateStrategy(c: Client, id: string, input: { name?: unkn
     version = current.version + 1;
     await c.query('INSERT INTO strategy_versions(strategy_id,version,prompt,rules) VALUES($1,$2,$3,$4)', [id, version, prompt, JSON.stringify(rules)]);
   }
+  // Switching on again (or anything else than paused) clears the server's automatic pause note.
   await c.query(`UPDATE strategies SET name=coalesce($2,name), status=coalesce($3,status), pinned=coalesce($4,pinned),
-    signal_symbols=coalesce($5,signal_symbols), updated_at=now() WHERE id=$1`,
+    signal_symbols=coalesce($5,signal_symbols), paused_reason=CASE WHEN $3::text IS NULL THEN paused_reason END, updated_at=now() WHERE id=$1`,
     [id, name || null, input.status ?? null, input.pinned ?? null, symbols === undefined ? null : [...new Set(symbols as string[])]]);
   return readStrategy(c, id);
 }
 
 export async function readStrategy(c: Client, id: string) {
   if (!/^\d{1,18}$/.test(id)) throw new LabError('전략을 찾을 수 없습니다.', 404);
-  const { rows: [s] } = await c.query<{ id: string; name: string; market: 'KR' | 'US'; source: string; status: string; pinned: boolean; signal_symbols: string[]; created_at: Date; updated_at: Date }>(
-    'SELECT id::text,name,market,source,status,pinned,signal_symbols,created_at,updated_at FROM strategies WHERE id=$1', [id]);
+  const { rows: [s] } = await c.query<{ id: string; name: string; market: 'KR' | 'US'; source: string; status: string; pinned: boolean; signal_symbols: string[]; paused_reason: string | null; created_at: Date; updated_at: Date }>(
+    'SELECT id::text,name,market,source,status,pinned,signal_symbols,paused_reason,created_at,updated_at FROM strategies WHERE id=$1', [id]);
   if (!s) throw new LabError('전략을 찾을 수 없습니다.', 404);
   const { rows: versions } = await c.query<{ version: number; prompt: string; rules: Rules; created_at: Date }>(
     'SELECT version,prompt,rules,created_at FROM strategy_versions WHERE strategy_id=$1 ORDER BY version DESC', [id]);
@@ -69,7 +70,7 @@ export async function readStrategy(c: Client, id: string) {
     `SELECT id::text,version,symbol,from_day::text AS "from",to_day::text AS "to",grade,score,summary,created_at AS "createdAt"
      FROM backtest_runs WHERE strategy_id=$1 ORDER BY created_at DESC LIMIT 30`, [id]);
   const latest = versions[0];
-  return { id: s.id, name: s.name, market: s.market, source: s.source, status: s.status, pinned: s.pinned, signalSymbols: s.signal_symbols, createdAt: s.created_at, updatedAt: s.updated_at,
+  return { id: s.id, name: s.name, market: s.market, source: s.source, status: s.status, pinned: s.pinned, signalSymbols: s.signal_symbols, pausedReason: s.paused_reason, createdAt: s.created_at, updatedAt: s.updated_at,
     version: latest.version, prompt: latest.prompt, rules: latest.rules,
     versions: versions.map((v) => ({ version: v.version, createdAt: v.created_at })), runs };
 }
@@ -77,11 +78,12 @@ export async function readStrategy(c: Client, id: string) {
 /** 보관함 cards: latest version and the newest run of each strategy. */
 export async function listStrategies(c: Client) {
   const { rows } = await c.query(
-    `SELECT s.id::text,s.name,s.market,s.source,s.status,s.pinned,s.signal_symbols AS "signalSymbols",s.updated_at AS "updatedAt",v.version,v.rules,
-       r.id::text AS "runId",r.symbol,r.grade,r.score,r.summary,r.created_at AS "testedAt"
+    `SELECT s.id::text,s.name,s.market,s.source,s.status,s.pinned,s.signal_symbols AS "signalSymbols",s.paused_reason AS "pausedReason",s.updated_at AS "updatedAt",v.version,v.rules,
+       r.id::text AS "runId",r.symbol,r.grade,r.score,r.summary,r.created_at AS "testedAt",k.status AS "scoreStatus"
      FROM strategies s
      CROSS JOIN LATERAL (SELECT version,rules FROM strategy_versions WHERE strategy_id=s.id ORDER BY version DESC LIMIT 1) v
      LEFT JOIN LATERAL (SELECT * FROM backtest_runs WHERE strategy_id=s.id ORDER BY created_at DESC LIMIT 1) r ON true
+     LEFT JOIN LATERAL (SELECT status FROM strategy_scorecards WHERE strategy_id=s.id AND version=v.version ORDER BY day DESC LIMIT 1) k ON true
      ORDER BY s.pinned DESC, s.updated_at DESC LIMIT 200`);
   return rows;
 }

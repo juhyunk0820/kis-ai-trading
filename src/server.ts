@@ -23,6 +23,7 @@ import { readThreads } from './chat-threads.ts';
 import { changeChatAction } from './chat-actions.ts';
 import { chartPage, ChartInputError } from './chart.ts';
 import { listGurus, readGuru } from './gurus.ts';
+import { disclosureBoard } from './disclosure-board.ts';
 
 const peers = new Map<WebSocket, string>();
 let notification: NodeJS.Timeout | undefined;
@@ -79,7 +80,7 @@ export class InputError extends Error {
 }
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
-const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/gurus.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
+const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
   '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/chat.js', '/chat.css', '/allocation.js', '/tape.js', '/overview.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
@@ -162,6 +163,11 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && path && /^\/api\/news\/SBH-[a-f0-9]{12,64}$/.test(path)) {
       const article = await db.query('SELECT id,title,summary,source_url AS url,as_of AS "asOf" FROM research WHERE id=$1', [path.slice('/api/news/'.length)]);
       return reply(res, article.rowCount ? 200 : 404, article.rows[0] ?? {error:'보관된 기사를 찾을 수 없습니다.'});
+    }
+    if (path === '/api/disclosures') {
+      if (method !== 'GET') return reply(res, 405, {error:'공시 조회 전용입니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      return reply(res, 200, await disclosureBoard(db, {day: q.get('day'), scope: q.get('scope'), kind: q.get('kind'), q: q.get('q')}));
     }
     if (path === '/api/gurus' || path?.startsWith('/api/gurus/')) {
       if (method !== 'GET') return reply(res, 405, {error:'구루 포트폴리오 조회 전용입니다.'});

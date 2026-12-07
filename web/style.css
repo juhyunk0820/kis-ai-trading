@@ -1193,3 +1193,16 @@ select {
 .chip[aria-pressed="true"] { border-color: var(--mint); color: var(--mint); }
 .guru-options { margin-top: 12px; }
 .guru-options summary { cursor: pointer; color: var(--muted); }
+/* 공시 보드 */
+.dis-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.dis-row { display: grid; grid-template-columns: 96px minmax(160px, 220px) 1fr auto; gap: 12px; align-items: baseline; padding: 9px 4px; border-bottom: 1px solid var(--line); }
+.dis-row.dis-risky { background: rgba(242, 97, 109, 0.05); }
+.dis-kind { font-size: 12px; color: var(--muted); }
+.dis-kind.risk { color: var(--up); }
+.dis-kind.earnings { color: var(--mint); }
+.dis-title a { color: inherit; }
+.dis-flag { font-size: 11px; padding: 1px 6px; border-radius: 4px; margin-left: 6px; white-space: nowrap; }
+.dis-flag.block { color: var(--up); background: rgba(242, 97, 109, 0.15); }
+.dis-flag.caution { color: var(--warn); background: rgba(243, 201, 119, 0.12); }
+#disQuery { min-width: 220px; }
+@media (max-width: 800px) { .dis-row { grid-template-columns: 1fr; gap: 2px; } }

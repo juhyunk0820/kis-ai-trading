@@ -25,6 +25,7 @@ import { MarketOverview } from "./MarketOverview";
 import { StrategyLab } from "./StrategyLab";
 import { SignalsView } from "./SignalsView";
 import { GurusView } from "./GurusView";
+import { DisclosuresView } from "./DisclosuresView";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
 import { ArchiveView } from "./ArchiveView";
@@ -70,7 +71,7 @@ const orderStates: Record<string, string> = {
 const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
 const menus = [
-  "운용 데스크", "시그널", "포트폴리오", "보유 자산", "시장·후보", "구루 포트폴리오",
+  "운용 데스크", "시그널", "포트폴리오", "보유 자산", "시장·후보", "공시 보드", "구루 포트폴리오",
   "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
 ] as const;
 type Page = (typeof menus)[number];
@@ -80,7 +81,7 @@ const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
   ["홈", ["운용 데스크"]],
   ["시그널", ["시그널"]],
   ["전략", ["전략 만들기", "전략 보관함", "전략 설정"]],
-  ["시장", ["시장·후보", "구루 포트폴리오"]],
+  ["시장", ["시장·후보", "공시 보드", "구루 포트폴리오"]],
   ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AX·보고서"]],
   ["설정", ["운영·계좌"]],
 ];
@@ -672,6 +673,7 @@ function Dashboard({
                 <StrategyLab session={session} mode={page === "전략 보관함" ? "library" : "make"} onExpired={logout} onOpen={() => change("전략 만들기")} onSignals={() => change("시그널")} />
               )}
               {page === "구루 포트폴리오" && <GurusView session={session} onExpired={logout} />}
+              {page === "공시 보드" && <DisclosuresView session={session} onExpired={logout} />}
               {data.canManageStrategy === true && page === "시그널" && (
                 <SignalsView session={session} onExpired={logout} onChart={() => change("시장·후보")} />
               )}

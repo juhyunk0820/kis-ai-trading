@@ -6,10 +6,12 @@ export const intervals:Record<Interval,string>;
 export const minutes:Partial<Record<Interval,number>>;
 export function timeLabel(at:string,interval:Interval,market:string,full?:boolean):string;
 export type Plot = {
-  svg:string;guides:{y:number;label:string}[];high:number;low:number;index:number;hasCandles:boolean;hasCloses:boolean;
+  svg:string;guides:{y:number;label:string}[];high:number;low:number;top:number;bottom:number;index:number;hasCandles:boolean;hasCloses:boolean;
   points:{x:number;y:number}[];indexAt:(x:number)=>number|null;ticks:number[];step:number;width:number;height:number;
 };
-export function plot(bars:Bar[],width:number,height:number,selected:number|null,interval?:Interval,background?:string):Plot|null;
+export type Motion = {top:number;bottom:number;reveal:number};
+export function plot(bars:Bar[],width:number,height:number,selected:number|null,interval?:Interval,background?:string,motion?:Motion):Plot|null;
+export function animate(previous:Plot|null,next:Plot|null,kind:"enter"|"update"|"none",frame:(motion:Motion|null)=>void,duration?:number):()=>void;
 export function createPager(load:(interval:Interval,before:string|null)=>Promise<ChartPage>,onChange:(s:ChartState)=>void):{
   state:()=>ChartState;select:(interval:Interval)=>void;latest:()=>void;older:()=>void;newer:()=>void;retry:()=>void;active:(visible:boolean)=>void;dispose:()=>void;
 };

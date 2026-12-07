@@ -76,7 +76,7 @@ const gurusView = (() => {
     const note13f = "SEC 13F 기준 · 분기 말 뒤 최대 45일 늦게 공개 · 미국 상장 주식과 옵션만 · 공매도·채권·해외 주식은 빠짐 · 참고용";
     root.innerHTML = '<section class="panel">' + (st.error ? '<p class="status-note" role="alert">' + esc(st.error) + "</p>" : "") +
       (st.id ? (st.detail ? detail() : note("불러오는 중입니다.")) :
-        '<p class="meta">' + note13f + "</p>" + (!st.list ? note("불러오는 중입니다.") : !st.list.items.length ? note("아직 수집한 투자자가 없습니다. 운영자가 SEC_USER_AGENT를 설정하면 하루 두 번 SEC에서 13F를 받아 옵니다.") :
+        '<p class="meta">' + note13f + "</p>" + (!st.list ? note("불러오는 중입니다.") : !st.list.items.length ? note("아직 수집한 투자자가 없습니다. SEC 조회용 연락처를 등록하면(키 등록 -Provider SEC) 하루 두 번 SEC에서 13F를 받아 옵니다.") :
           "<h3>구루들의 공통 픽</h3><p class=\"meta\">2명 이상이 보유한 종목 · 연기금·국부펀드와 140일 넘게 새 공시가 없는 투자자는 제외</p>" + picks() + cards())) + "</section>";
     for (const bar of root.querySelectorAll(".guru-bar i[data-w]")) bar.style.width = bar.dataset.w + "%";
   }

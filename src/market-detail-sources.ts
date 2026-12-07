@@ -1,4 +1,5 @@
 import type { Instrument } from './kis/types.ts';
+import { credentials, secAgentOf } from './config.ts';
 
 type Filing = {title:string;date:string;url:string};
 type Data = {
@@ -168,10 +169,11 @@ export async function issuerSources(item:Instrument, fixture:boolean):Promise<Da
     links:[{title:kr?'DART 회사별 공시 원문':'SEC 회사별 공시 원문',url}]};
   if (!kr) out.links.push({title:'SEC 재무제표 · Form 10-K / 10-Q',url:url+'&type=10-'},{title:'SEC 외국 기업 연차보고서 · Form 20-F',url:url+'&type=20-F'});
   if (fixture) { out.notice='합성 계좌 · 외부 공시와 재무 수치를 조회하지 않습니다.';return out; }
+  const secAgent = kr ? null : secAgentOf(await credentials().catch(() => ({})));
   try {
     if (kr) await koreanSources(item,out);
-    else if (process.env.SEC_USER_AGENT?.trim()) await usSources(item,out,process.env.SEC_USER_AGENT.trim());
-    else out.notice='SEC 조회용 연락처가 설정되면 수치를 표시합니다. 회사별 공시와 재무제표는 아래 SEC 원문에서 볼 수 있습니다.';
+    else if (secAgent) await usSources(item,out,secAgent);
+    else out.notice='SEC 조회용 연락처를 등록하면 수치를 표시합니다. 회사별 공시와 재무제표는 아래 SEC 원문에서 볼 수 있습니다.';
   } catch { out.notice='공식 자료 수신 대기 · 아래 원문에서 확인할 수 있습니다.'; }
   return out;
 }

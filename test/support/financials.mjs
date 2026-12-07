@@ -35,7 +35,7 @@ try {
   await initDb();
   const now = new Date('2026-12-07T00:00:00Z');
   assert.match((await financialHealth(db, 'KR', '005930', { now, fetcher })).notice, /OpenDART 키/);
-  assert.match((await financialHealth(db, 'US', 'AAPL', { now, fetcher })).notice, /SEC_USER_AGENT/);
+  assert.match((await financialHealth(db, 'US', 'AAPL', { now, fetcher })).notice, /-Provider SEC/);
   assert.match((await financialHealth(db, 'KR', '005930', { now, fetcher, fixture: true, dartKey: 'k' })).notice, /합성 계좌/);
   assert.equal(calls.length, 0);
 

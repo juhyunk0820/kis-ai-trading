@@ -1,7 +1,7 @@
 #requires -Version 5.1
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('KIS','OpenAI','Owner')][string]$Provider,
+    [Parameter(Mandatory)][ValidateSet('KIS','OpenAI','DART','SEC','Owner')][string]$Provider,
     [ValidateSet('development','production')][string]$Deployment = 'production',
     [ValidateSet('paper','live')][string]$Mode = 'paper'
 )
@@ -35,6 +35,15 @@ $registration = if ($Provider -eq 'KIS') {
         account = $account
         product = $product
     }
+} elseif ($Provider -eq 'DART') {
+    $key = (Read-LocalSecret 'OpenDART API key (40 characters)').Trim()
+    if ($key -notmatch '^[0-9A-Za-z]{40}$') { throw 'Invalid OpenDART key format.' }
+    @{ apiKey = $key }
+} elseif ($Provider -eq 'SEC') {
+    # Not a secret: SEC asks automated clients to name the program and a contact address in the User-Agent header.
+    $agent = (Read-Host 'SEC contact for the User-Agent header (program name and e-mail, e.g. KisAiTrading you@example.com)').Trim()
+    if ($agent -notmatch '^[\x20-\x7E]{5,200}$' -or $agent -notmatch '@') { throw 'Enter a program name and an e-mail address in ASCII.' }
+    @{ userAgent = $agent }
 } else {
     $model = (Read-Host 'OpenAI API model ID available to your project').Trim()
     if (-not $model -or $model -notmatch '^[A-Za-z0-9_.:/-]{1,200}$') { throw 'Invalid model identifier.' }
@@ -53,7 +62,7 @@ try {
         catch { throw 'Existing settings could not be parsed; no settings were changed.' }
         if ($settings -isnot [pscustomobject] -or -not $settings.PSObject.Properties['mode'] -or $settings.mode -cne $Mode) { throw 'Existing credentials do not match the selected account environment.' }
     }
-    $field = if ($Provider -eq 'KIS') { 'kis' } else { 'openai' }
+    $field = switch ($Provider) { 'KIS' { 'kis' } 'DART' { 'dart' } 'SEC' { 'sec' } default { 'openai' } }
     $settings | Add-Member -NotePropertyName $field -NotePropertyValue $registration -Force
     Write-PrivateText $credentialPath ($settings | ConvertTo-Json -Depth 5)
 } finally {

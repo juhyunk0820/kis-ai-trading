@@ -1,10 +1,14 @@
+import { marketOverview } from './market-overview.ts';
+import { parseStrategy, templates } from './strategy-parse.ts';
+import { decideSignal, expireSignals, generateSignals, listSignals } from './signals.ts';
+import { createStrategy, LabError, listStrategies, readRun, readStrategy, runBacktest, updateStrategy } from './strategy-lab.ts';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { WebSocketServer, WebSocket } from 'ws';
 import { authorized, authorizedReportReader, createSession, revoke, validPassword } from './auth.ts';
-import { db, initDb } from './db.ts';
-import { credentials, demoEnabled, mode, port } from './config.ts';
-import { snapshot } from './snapshot.ts';
+import { db, initDb, transaction } from './db.ts';
+import { credentials, demoEnabled, mode, port, secAgentOf } from './config.ts';
+import { audit, snapshot } from './snapshot.ts';
 import { runAction, startWorker } from './service.ts';
 import { publishedLabReports } from './report-store.ts';
 import { startReportWorker } from './report-worker.ts';
@@ -18,6 +22,11 @@ import { newsForInstrument } from './company-news.ts';
 import { readThreads } from './chat-threads.ts';
 import { changeChatAction } from './chat-actions.ts';
 import { chartPage, ChartInputError } from './chart.ts';
+import { listGurus, readGuru } from './gurus.ts';
+import { disclosureBoard } from './disclosure-board.ts';
+import { strategyScorecards } from './scorecards.ts';
+import { decideProposal, isoWeek, listProposals, reviewStrategy } from './weekly-review.ts';
+import { financialHealth } from './financials.ts';
 
 const peers = new Map<WebSocket, string>();
 let notification: NodeJS.Timeout | undefined;
@@ -74,8 +83,8 @@ export class InputError extends Error {
 }
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
-const webAssets = new Set(['/', '/app.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
-  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/chat.js', '/chat.css', '/allocation.js']);
+const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/chat.js', '/chat.css', '/allocation.js', '/tape.js', '/overview.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
   const method = req.method;
@@ -158,7 +167,99 @@ const server = http.createServer(async (req, res) => {
       const article = await db.query('SELECT id,title,summary,source_url AS url,as_of AS "asOf" FROM research WHERE id=$1', [path.slice('/api/news/'.length)]);
       return reply(res, article.rowCount ? 200 : 404, article.rows[0] ?? {error:'보관된 기사를 찾을 수 없습니다.'});
     }
-    const marketRoute = /^\/api\/market\/(KR|US)(?:\/([A-Za-z0-9.\-]{1,24})(?:\/(book|sources|chart))?)?$/.exec(path ?? '');
+    if (path === '/api/disclosures') {
+      if (method !== 'GET') return reply(res, 405, {error:'공시 조회 전용입니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      return reply(res, 200, await disclosureBoard(db, {day: q.get('day'), scope: q.get('scope'), kind: q.get('kind'), q: q.get('q')}));
+    }
+    if (path === '/api/gurus' || path?.startsWith('/api/gurus/')) {
+      if (method !== 'GET') return reply(res, 405, {error:'구루 포트폴리오 조회 전용입니다.'});
+      if (path === '/api/gurus') return reply(res, 200, await listGurus(db));
+      const id = /^\/api\/gurus\/(\d{1,18})$/.exec(path)?.[1];
+      const guru = id ? await readGuru(db, id) : null;
+      return reply(res, guru ? 200 : 404, guru ?? {error:'투자자를 찾을 수 없습니다.'});
+    }
+    if (path === '/api/signals' && method === 'GET') {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'시그널은 오너 로그인이 필요합니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      await expireSignals(db);
+      return reply(res, 200, await listSignals(db, {market: q.get('market'), tab: q.get('tab')}));
+    }
+    const signalRoute = /^\/api\/signals\/(\d{1,18})$/.exec(path ?? '');
+    if (signalRoute) {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'시그널은 오너 로그인이 필요합니다.'});
+      if (method !== 'POST') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      const input = await body(req, 4096);
+      const result = await transaction((c) => decideSignal(c, signalRoute[1], input));
+      await audit('signal.' + result.status, signalRoute[1]);
+      changed();
+      return reply(res, 200, result);
+    }
+    // 전략 만들기·백테스트·보관함 (owner only: rules and results describe the owner's trading).
+    if (path === '/api/strategies/templates' && method === 'GET') {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
+      return reply(res, 200, {items: templates.map((t) => ({label: t.label, prompt: t.prompt}))});
+    }
+    if (path === '/api/strategies/parse') {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
+      if (method !== 'POST') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      try {
+        return reply(res, 200, await parseStrategy(await body(req, 16 * 1024), (await credentials()).openai ?? null, mode === 'fixture'));
+      } catch (e) {
+        if (e instanceof ModelRequestError) return reply(res, e.upstreamStatus === 429 ? 429 : 502, {error: e.message});
+        throw e;
+      }
+    }
+    // 주간 리뷰: proposals are only stored; approving one makes a new version.
+    const reviewRoute = /^\/api\/strategies\/(?:proposals(?:\/(\d{1,18}))?|(\d{1,18})\/review)$/.exec(path ?? '');
+    if (reviewRoute) {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
+      const [, proposalId, strategyId] = reviewRoute;
+      if (!proposalId && !strategyId) {
+        if (method !== 'GET') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+        return reply(res, 200, {items: await listProposals(db)});
+      }
+      if (method !== 'POST') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      if (proposalId) {
+        const input = await body(req, 4 * 1024) as {decision?: unknown};
+        const result = await transaction((c) => decideProposal(c, proposalId, input.decision));
+        changed();
+        return reply(res, 200, result);
+      }
+      try {
+        const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+        const id = await reviewStrategy(db, strategyId!, isoWeek(day), {key: (await credentials()).openai ?? null, simulated: mode === 'fixture', trigger: 'owner'});
+        changed();
+        return reply(res, 200, {proposalId: id, message: id ? '수정 제안을 만들었습니다.' : '지금 성적으로는 바꿀 점이 없다는 결과입니다.'});
+      } catch (e) {
+        if (e instanceof ModelRequestError) return reply(res, e.upstreamStatus === 429 ? 429 : 502, {error: e.message});
+        throw e;
+      }
+    }
+    const labRoute = /^\/api\/(strategies|backtests)(?:\/(\d{1,18}))?$/.exec(path ?? '');
+    if (labRoute) {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
+      const [, kind, id] = labRoute;
+      if (kind === 'strategies' && !id && method === 'GET') return reply(res, 200, {items: await listStrategies(db)});
+      if (kind === 'strategies' && id && method === 'GET') return reply(res, 200, {...await readStrategy(db, id), scorecards: await strategyScorecards(db, id), proposals: await listProposals(db, id)});
+      if (kind === 'backtests' && id && method === 'GET') return reply(res, 200, await readRun(db, id));
+      const allowed = kind === 'strategies' ? (id ? ['PUT', 'POST'] : ['POST']) : (id ? [] : ['POST']);
+      if (!allowed.includes(method ?? '')) return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      const input = await body(req, 64 * 1024);
+      const result = kind === 'backtests' ? await transaction((c) => runBacktest(c, input))
+        : await transaction((c) => (id ? updateStrategy(c, id, input) : createStrategy(c, input)));
+      // Switching a strategy on (or changing its symbols) proposes signals from the newest closed bar right away.
+      if (kind === 'strategies' && id && 'status' in result && result.status === 'signal')
+        await transaction((c) => generateSignals(c, result.market, new Date(), id));
+      changed();
+      return reply(res, id || kind === 'backtests' ? 200 : 201, result);
+    }
+    const overviewRoute = /^\/api\/market-overview\/(KR|US)$/.exec(path ?? '');
+    if (overviewRoute) {
+      if (method !== 'GET') return reply(res, 405, {error:'시장 개관 조회 전용입니다.'});
+      return reply(res, 200, await marketOverview(db, overviewRoute[1] as 'KR' | 'US'));
+    }
+    const marketRoute = /^\/api\/market\/(KR|US)(?:\/([A-Za-z0-9.\-]{1,24})(?:\/(book|sources|chart|health))?)?$/.exec(path ?? '');
     if (marketRoute) {
       if (method !== 'GET') return reply(res, 405, {error:'종목 조회 전용입니다.'});
       const market = marketRoute[1] as 'KR' | 'US';
@@ -167,6 +268,10 @@ const server = http.createServer(async (req, res) => {
         const query = new URL(req.url!, 'http://localhost').searchParams.get('q') ?? '';
         if (query.length > 100) return reply(res, 400, {error:'검색어는 100자 이내로 입력하세요.'});
         return reply(res, 200, await searchInstruments(market, query));
+      }
+      if (marketRoute[3] === 'health') {
+        const secrets = await credentials();
+        return reply(res, 200, await financialHealth(db, market, symbol, {dartKey: secrets.dart?.apiKey ?? null, secAgent: secAgentOf(secrets), fixture: mode === 'fixture'}));
       }
       if (marketRoute[3] === 'sources') {
         const [sources, news] = await Promise.all([marketSources(market, symbol), newsForInstrument(db, market, symbol)]);
@@ -229,9 +334,9 @@ const server = http.createServer(async (req, res) => {
     }
     return reply(res, 404, { error: '경로를 찾을 수 없습니다.' });
   } catch (e) {
-    return reply(res, e instanceof InputError || e instanceof StrategyError || e instanceof ReportPolicyError ? e.status : 503, {
+    return reply(res, e instanceof InputError || e instanceof StrategyError || e instanceof ReportPolicyError || e instanceof LabError ? e.status : 503, {
       error:
-        e instanceof InputError || e instanceof StrategyError || e instanceof ReportPolicyError ? e.message : '처리할 수 없습니다. 서비스와 데이터 연결 상태를 확인하세요.',
+        e instanceof InputError || e instanceof StrategyError || e instanceof ReportPolicyError || e instanceof LabError ? e.message : '처리할 수 없습니다. 서비스와 데이터 연결 상태를 확인하세요.',
     });
   }
 });

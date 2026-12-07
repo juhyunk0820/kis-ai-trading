@@ -1,8 +1,8 @@
 import { theme } from "./theme";
 import React,{useEffect,useMemo,useRef,useState} from "react";
-import {AppState,Image,Pressable,StyleSheet,Text,View} from "react-native";
+import {AccessibilityInfo,Animated,AppState,Easing,Image,Pressable,StyleSheet,Text,View} from "react-native";
 import {fromByteArray} from "base64-js";
-import {createPager,intervals,minutes,plot,timeLabel,type Bar,type ChartPage,type ChartState,type Interval} from "../../web/chart";
+import {createPager,intervals,minutes,placeTicks,plot,timeLabel,type Bar,type ChartPage,type ChartState,type Interval} from "../../web/chart";
 import {Button} from "./controls";
 import {HttpError,request,type Session} from "./connection";
 
@@ -51,6 +51,21 @@ export function StockChart({session,path,market,isOpen,onExpired}:{session:Sessi
     const uri="data:image/svg+xml;base64,"+fromByteArray(Uint8Array.from(result.svg,c=>c.charCodeAt(0)));
     return {...result,source:{uri,width,height,scale:1}};
   },[bars,width,height,view.interval]);
+  // Interval or symbol changes slide the new candles in, like the web chart's reveal; refreshes stay still.
+  const motion=useRef(new Animated.Value(1)).current;
+  const shown=useRef<string>("");
+  useEffect(()=>{
+    const key=path+":"+view.interval;
+    if(!drawing || shown.current===key)return;
+    shown.current=key;
+    let active=true;
+    void AccessibilityInfo.isReduceMotionEnabled().then(still=>{
+      if(!active||still)return;
+      motion.setValue(0);
+      Animated.timing(motion,{toValue:1,duration:360,easing:Easing.out(Easing.cubic),useNativeDriver:true}).start();
+    }).catch(()=>{});
+    return ()=>{active=false;};
+  },[drawing,path,view.interval,motion]);
   // A Windows mouse crossing a band's boundary generates one enter/leave. The renderer
   // keeps the candle bitmap and hit regions intact as the cursor moves across the plot.
   const hitRegions=useMemo(()=>drawing && bars?.map((bar,i)=>{
@@ -111,7 +126,9 @@ export function StockChart({session,path,market,isOpen,onExpired}:{session:Sessi
             if(Math.abs(dx)>Math.max(36,width*.12)){move(dx>0?"older":"newer");return;}
             inspectAt(g.local+dx);
           }}>
-          {drawing && <View pointerEvents="none"><Image accessible={false} source={drawing.source} resizeMode="stretch" style={{width,height}}/></View>}
+          {drawing && <Animated.View pointerEvents="none" style={{opacity:motion.interpolate({inputRange:[0,1],outputRange:[0.2,1]}),
+            transform:[{translateX:motion.interpolate({inputRange:[0,1],outputRange:[18,0]})}]}}>
+            <Image accessible={false} source={drawing.source} resizeMode="stretch" style={{width,height}}/></Animated.View>}
           {hitRegions}
           {focused && <View pointerEvents="none" style={s.focusRing}/>}
           {point && item && <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -124,11 +141,9 @@ export function StockChart({session,path,market,isOpen,onExpired}:{session:Sessi
         </View>
         <View style={s.axis}>{drawing?.guides.map((g,i)=><Text style={[s.small,s.tickPrice,{top:Math.max(0,Math.min(height-16,g.y-8))}]} key={i}>{g.label}</Text>)}</View>
       </View>
-      <View style={s.dates}>{drawing?.ticks.map(i=>{
-        const labelWidth=Math.min(100,width),left=Math.max(0,Math.min(width-labelWidth,drawing.points[i].x-labelWidth/2));
-        return <Text key={bars[i].at} numberOfLines={1} style={[s.small,s.tickDate,{left,width:labelWidth,
-          textAlign:left===0?"left":left+labelWidth===width?"right":"center"}]}>{timeLabel(bars[i].at,view.interval,market)}</Text>;
-      })}</View>
+      <View style={s.dates}>{drawing && placeTicks(drawing.ticks,drawing.points,width,()=>100).map(t=>
+        <Text key={bars[t.index].at} numberOfLines={1} style={[s.small,s.tickDate,{left:t.left,width:t.width,
+          textAlign:t.align==="start"?"left":t.align==="end"?"right":"center"}]}>{timeLabel(bars[t.index].at,view.interval,market)}</Text>)}</View>
       {item && <Text selectable style={s.label}>{timeLabel(item.at,view.interval,market,true)}{minutes[view.interval]?(market==="US"?" 뉴욕":" KST"):""}
         {item.open!=null && item.high!=null && item.low!=null?" · 시 "+price(item.open)+" · 고 "+price(item.high)+" · 저 "+price(item.low):""}
         {" · 종 "+price(item.close)+" "+unit+(item.volume!=null?" · 거래량 "+price(item.volume)+"주":"")}</Text>}

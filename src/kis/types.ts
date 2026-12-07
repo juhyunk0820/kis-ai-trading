@@ -91,6 +91,10 @@ export interface BrokerOrder {
 
 export interface DailyPrice {
   tradingDate: string;
+  /** Opening, high and low prices; null when KIS omits them or sends a non-positive value. */
+  open: number | null;
+  high: number | null;
+  low: number | null;
   close: number;
   volume: number | null;
 }
@@ -100,6 +104,31 @@ export interface Instrument {
   market: Market;
   exchange: string;
   symbol: string;
+  name: string;
+  /** Classification and size from the KIS master file, when the master carries them. */
+  meta?: InstrumentMeta;
+}
+
+export interface InstrumentMeta {
+  /** KRX index-sector codes (4 digits) for KR; null when blank. */
+  sectorLarge: string | null;
+  sectorMedium: string | null;
+  sectorSmall: string | null;
+  /** KIS overseas industry classification code for US; null for KR. */
+  industryCode: string | null;
+  /** Previous-day market capitalisation in KRW (KR master only). */
+  marketCapKrw: number | null;
+  listedShares: number | null;
+  tradingHalted: boolean | null;
+  administrative: boolean | null;
+  /** KRX market warning: 00 none, 01 caution, 02 warning, 03 risk. */
+  marketWarning: string | null;
+}
+
+export interface SectorCode {
+  /** Leading market division digit of the KIS index-code master. */
+  division: string;
+  code: string;
   name: string;
 }
 

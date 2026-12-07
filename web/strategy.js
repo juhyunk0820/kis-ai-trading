@@ -84,13 +84,19 @@ const strategyEditor = (() => {
       considerations: raw.considerations,
     };
   }
+  function feedbackLine(f) {
+    if (!f) return "지난 판단 성과 · 최근 90일 AI 판단 없음";
+    const pct = (v, sign = true) => (v == null ? "미확인" : (sign && v > 0 ? "+" : "") + v + "%");
+    return "지난 판단 성과(" + f.windowDays + "일) · " + f.all.count + "건 · 체결률 " + pct(f.all.fillRate, false) +
+      " · 5거래일 평균 " + pct(f.all.avg5dPct) + " · 5거래일 적중 " + pct(f.all.hit5dPct, false);
+  }
   function previewHtml(p) {
     const inputs = p.input.inputs;
     const values = inputs.length ? dataRows(
       ["순위", "종목", "등락률", "거래량", "보유 수량", "추정 매수 가능"],
       inputs.map((item, i) => [
         String(i + 1),
-        esc(item.company) + " · " + esc(item.symbol),
+        esc(item.company) + " · " + esc(item.symbol) + (item.risk ? " · 매수 제외(" + esc(item.risk.join(", ")) + ")" : ""),
         esc(percent(item.changePct)),
         esc(fmt(item.volume)), esc(fmt(item.held)), esc(fmt(item.estimatedCashShares)),
       ]),
@@ -102,12 +108,15 @@ const strategyEditor = (() => {
     return panel(marketName(p.market) + " 후보 미리보기 · " + inputs.length + "종목",
       note("대상 거래일 " + p.day + " · " + provenance + " · 조회 " + clock(p.asOf)) +
       note("입력 자료 점검 · " + (p.eligibleForModel ? "준비됨" : "자료 대기") + " · 미리보기에서는 AI 호출과 주문이 발생하지 않습니다.") +
-      (p.notice ? note(p.notice) : "") + values + details);
+      (p.notice ? note(p.notice) : "") + note(feedbackLine(p.input.feedback)) +
+      (p.riskRule ? note("위험 공시·거래소 지정으로 매수 제외 " + p.riskRule.heldSymbols + "종목 · 공시 수집 " +
+        (p.riskRule.disclosuresFetchedAt ? clock(p.riskRule.disclosuresFetchedAt) : "DART 키 등록 대기")) : "") + values + details);
   }
   function testHtml(t) {
     const title = marketName(t.market) + (t.simulated ? " 합성 판단 테스트" : " GPT 판단 테스트");
     const prices = (n) => fmt(n) + (t.market === "KR" ? "원" : " USD");
     return panel(title, note("대상 거래일 " + t.day + " · " + t.model + " · 선택 " + t.picks.length + "종목") +
+      (t.feedbackUsed ? note("반영한 피드백 · " + t.feedbackUsed) : "") +
       (t.picks.length ? dataRows(["종목", "판단", "수량", "지정가", "판단 이유"],
         t.picks.map((item) => [
           esc(item.company) + " · " + esc(item.symbol), esc(marketName(item.side)),

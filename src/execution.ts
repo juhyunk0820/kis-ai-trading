@@ -5,6 +5,7 @@ import { db, transaction } from './db.ts';
 import { marketClock } from './market-calendar.ts';
 import { limitPrice } from './strategy.ts';
 import type { BrokerGateway, BrokerOrder, Market, OrderRequest } from './kis/types.ts';
+import { riskFlags } from './dart.ts';
 export type ExecutionGateway=BrokerGateway & {buyableQuantity:(r:OrderRequest)=>Promise<number|null>};
 type Intent=OrderRequest & {id:string;tradingDate:string;exchange:string};
 export function newFill(previous:number,orderSize:number,incoming:BrokerOrder){
@@ -127,12 +128,15 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
   }
 }
 export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',market:Market,day:string,clock=()=>new Date()){
-  const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate"
+  const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate",c.origin
     FROM candidates c LEFT JOIN orders o ON o.candidate_id=c.id LEFT JOIN live_approvals a ON a.candidate_id=c.id
     WHERE c.market=$1 AND c.trading_date=$2 AND (o.id IS NULL OR o.status='not_sent')
-      AND (c.origin='strategy' OR $3='live') AND ($3='paper' OR a.expires_at>now()) ORDER BY c.created_at,c.id`,[market,day,account]);
+      AND (c.origin IN ('strategy','signal') OR $3='live') AND ($3='paper' OR a.expires_at>now()) ORDER BY c.created_at,c.id`,[market,day,account]);
   const holds: Record<string,number> = {};
-  for (const row of r.rows) {
+  // A risk filing published after the pre-open decision still stops the automatic buy before it is sent.
+  const risky = market==='KR' ? await riskFlags(db,r.rows.filter(x=>x.side==='buy'&&x.origin==='strategy').map(x=>x.symbol),day) : new Map();
+  for (const {origin,...row} of r.rows) {
+    if (origin==='strategy'&&row.side==='buy'&&risky.has(row.symbol)) { holds.risk = (holds.risk ?? 0) + 1; continue; }
     const status = await sendIntent(gw,account,row as Intent,clock);
     if (['invalid','power','quote','blocked','closed'].includes(status)) holds[status] = (holds[status] ?? 0) + 1;
     if (status === 'uncertain' || status === 'closed') break;

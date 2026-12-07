@@ -105,7 +105,9 @@ export class KisClient implements BrokerGateway {
     return rows(body.output2).filter(row => string(row[kr ? 'stck_bsop_date':'xymd'])).map(row => {
       const tradingDate = string(row[kr ? 'stck_bsop_date':'xymd']); dateValue(tradingDate);
       const close = requiredNumber(row[kr ? 'stck_clpr':'clos']);
-      return {tradingDate,close,volume:number(row[kr ? 'acml_vol':'tvol'])};
+      const positive = (key: string) => { const v = number(row[key]); return v !== null && v > 0 ? v : null; };
+      return {tradingDate,open:positive(kr ? 'stck_oprc':'open'),high:positive(kr ? 'stck_hgpr':'high'),
+        low:positive(kr ? 'stck_lwpr':'low'),close,volume:number(row[kr ? 'acml_vol':'tvol'])};
     }).filter(row => row.close > 0 && row.tradingDate <= asOf).sort((a,b) => a.tradingDate.localeCompare(b.tradingDate)).slice(-100);
   }
   async index(symbol: IndexSymbol, asOf?: string) {

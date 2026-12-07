@@ -17,14 +17,17 @@ const stockChart = (() => {
     return clockFormats.get(key).format(new Date(at));
   }
   const maxSpacing={"1m":14,"5m":16,"15m":18,"1h":20,"1d":20,"1w":22,"1mo":24,"1y":30};
-  function plot(bars, width, height, selected, interval="1d", background) {
+  // motion: {top,bottom} overrides the price range and reveal (0..1) shows bars from the left; used by animate().
+  function plot(bars, width, height, selected, interval="1d", background, motion) {
     if (!bars.length || width < 8 || height < 8) return null;
     const complete = b=>[b.open,b.high,b.low,b.close].every(Number.isFinite) &&
       b.low <= Math.min(b.close,b.open) && b.high >= Math.max(b.close,b.open);
     const high = Math.max(...bars.map(b=>complete(b)?b.high:b.close));
     const low = Math.min(...bars.map(b=>complete(b)?b.low:b.close));
     const margin = (high-low)*0.10 || Math.max(Math.abs(high)*.002, .001);
-    const top = high+margin, bottom = Math.max(0,low-margin);
+    const fitTop = high+margin, fitBottom = Math.max(0,low-margin);
+    const top = Number.isFinite(motion?.top) ? motion.top : fitTop, bottom = Number.isFinite(motion?.bottom) ? motion.bottom : fitBottom;
+    const reveal = Number.isFinite(motion?.reveal) ? Math.max(0,Math.min(1,motion.reveal)) : 1;
     const y = n => 4+(height-8)*(top-n)/(top-bottom);
     // Align the newest bar at the right edge. A short page must not stretch a few
     // minutes across the whole session or report a quote in the empty history.
@@ -47,7 +50,7 @@ const stockChart = (() => {
       const b=bars[i], pos=x(i).toFixed(2);
       if(complete(b)){
         hasCandles=true;
-        const color=b.close>b.open?"#c95849":b.close<b.open?"#4383bf":"#758681";
+        const color=b.close>b.open?"#f2616d":b.close<b.open?"#5c9bff":"#758681";
         candles+='<path stroke="'+color+'" d="M'+pos+' '+y(b.high).toFixed(2)+'V'+y(b.low).toFixed(2)+'"/>'+
           '<rect fill="'+color+'" x="'+(x(i)-bodyWidth/2).toFixed(2)+'" y="'+Math.min(y(b.open),y(b.close)).toFixed(2)+
           '" width="'+bodyWidth.toFixed(2)+'" height="'+Math.max(1.2,Math.abs(y(b.open)-y(b.close))).toFixed(2)+'"/>';
@@ -60,15 +63,42 @@ const stockChart = (() => {
         }
       }
     }
-    const guides = [top,(top+bottom)/2,bottom].map(value=>({y:y(value),label:digits.format(value)}));
+    const guides = [fitTop,(fitTop+fitBottom)/2,fitBottom].map(value=>({y:y(value),label:digits.format(value)}));
+    // Reveal across the occupied span, so a short right-aligned page grows from its own first bar.
+    const clip = reveal<1 ? '<clipPath id="chartReveal"><rect width="'+Math.max(0,first-step/2+bars.length*step*reveal).toFixed(2)+'" height="'+height+'"/></clipPath>' : "";
     const dot = {x:x(index),y:y(bars[index].close)};
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'" viewBox="0 0 '+width+' '+height+'" preserveAspectRatio="none">'+
       (/^#[0-9a-f]{6}$/i.test(background) ? '<rect width="'+width+'" height="'+height+'" fill="'+background+'"/>' : '')+
       guides.map(g=>'<path d="M0 '+g.y.toFixed(2)+'H'+width+'" stroke="#78928b" stroke-opacity=".35"/>').join("")+
+      clip+(clip?'<g clip-path="url(#chartReveal)">':'')+
       candles+(path ? '<path d="'+path+'" fill="none" stroke="#299178" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>' : "")+dots+
+      (clip?'</g>':'')+
       (selected!=null ? '<path d="M'+dot.x.toFixed(2)+' 0V'+height+'" stroke="#907845" stroke-width="1"/>' : "")+
       (selected!=null ? '<circle cx="'+dot.x.toFixed(2)+'" cy="'+dot.y.toFixed(2)+'" r="3" fill="#927134"/>' : "")+'</svg>';
-    return {svg,guides,high,low,index,hasCandles,hasCloses,points,indexAt,ticks,step,width,height};
+    return {svg,guides,high,low,top:fitTop,bottom:fitBottom,index,hasCandles,hasCloses,points,indexAt,ticks,step,width,height};
+  }
+  /**
+   * Chart.js-like transition: the price range eases from the previous chart's range to the new one,
+   * and on an interval or symbol change the bars are revealed from the left. frame(motion) draws one step;
+   * the last call is always the exact final chart. Returns a cancel function.
+   */
+  function animate(previous, next, kind, frame, duration=420) {
+    const still=typeof matchMedia==="function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const raf=typeof requestAnimationFrame==="function" ? requestAnimationFrame : null;
+    if(!next || kind==="none" || still || !raf || (!previous && kind!=="enter")){frame(null);return ()=>{};}
+    const from=previous && Number.isFinite(previous.top) ? previous : {top:next.top,bottom:next.bottom};
+    const ease=t=>1-Math.pow(1-t,3);
+    let start=null, stopped=false;
+    const step=now=>{
+      if(stopped)return;
+      start??=now;
+      const t=Math.min(1,(now-start)/duration), p=ease(t);
+      if(t>=1){frame(null);return;}
+      frame({top:from.top+(next.top-from.top)*p,bottom:from.bottom+(next.bottom-from.bottom)*p,reveal:kind==="enter"?0.08+0.92*p:1});
+      raf(step);
+    };
+    raf(step);
+    return ()=>{stopped=true;};
   }
   function createPager(load,onChange) {
     let interval="1d", stack=[null], index=0, page=null, loading=false, error="", generation=0, lifetime=0;
@@ -170,6 +200,18 @@ const stockChart = (() => {
       dispose(){disposed=true;clearTimeout(timer);}
     };
   }
-  return {intervals,minutes,timeLabel,plot,createPager,watchBook};
+  // Date labels under the chart: each label is centred on its bar but kept inside the chart, and a label whose box would
+  // touch the next one is dropped, keeping the newest. labelWidth(i) is the label's width in pixels.
+  function placeTicks(ticks, points, width, labelWidth, gap = 8) {
+    const kept = [];
+    for (let k = ticks.length - 1; k >= 0; k--) {
+      const i = ticks[k], w = Math.min(labelWidth(i), width);
+      const left = Math.max(0, Math.min(width - w, points[i].x - w / 2));
+      if (kept.length && left + w + gap > kept[0].left) continue;
+      kept.unshift({ index: i, left, width: w, align: left === 0 ? "start" : left + w === width ? "end" : "middle" });
+    }
+    return kept;
+  }
+  return {intervals,minutes,timeLabel,plot,animate,placeTicks,createPager,watchBook};
 })();
 if(typeof module !== "undefined" && module.exports) module.exports = stockChart;

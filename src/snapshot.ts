@@ -5,6 +5,7 @@ import { dailySchedule } from './report-schedule.ts';
 import { reportFields } from './report-store.ts';
 import { readAutomationStatus } from './automation-status.ts';
 import { assetAllocation } from './asset-allocation.ts';
+import { marketTape } from './market-tape.ts';
 export async function snapshot() {
   const s = await transaction(async (c) => {
     await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
@@ -30,8 +31,9 @@ export async function snapshot() {
     const quotes = await q(
       'SELECT symbol,name,market,price::float8,currency,quality,as_of AS "asOf",source_time AS "sourceTime" FROM latest_quotes ORDER BY market,symbol',
     );
+    const tape = await marketTape(c, v?.holdings ?? []);
     const candidates = (await c.query(
-      `SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,origin,strategy_version AS "strategyVersion",trading_date::text AS "tradingDate"
+      `SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,origin,strategy_version AS "strategyVersion",feedback_note AS "feedbackNote",trading_date::text AS "tradingDate"
        FROM candidates WHERE origin='strategy' OR $1='live' ORDER BY created_at DESC LIMIT 100`, [mode],
     )).rows;
     const reports = await q(
@@ -73,6 +75,7 @@ export async function snapshot() {
       holdings: v?.holdings ?? [],
       orders,
       quotes,
+      tape,
       candidates,
       reports,
       history,

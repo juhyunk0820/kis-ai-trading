@@ -41,6 +41,7 @@ export type Candidate = {
   price: number | null;
   tradingDate: string;
   strategyVersion?: number | null;
+  feedbackNote?: string | null;
 };
 export type Report = {
   id: string; title: string; body: string; asOf: string;
@@ -61,6 +62,7 @@ export type Snapshot = {
   holdings: Holding[];
   orders: Order[];
   quotes: Quote[];
+  tape?: MarketTape;
   candidates: Candidate[];
   reportTimes?: string[];
   scheduledReportsEnabled?: boolean;
@@ -272,3 +274,10 @@ export function watch(
     },
   };
 }
+
+export type TapeItem = {
+  market: string; symbol: string; kind: "index" | "stock"; name: string; held: boolean;
+  price: number | null; currency: string | null; changePct: number | null; asOf: string | null; live: boolean;
+};
+export type CloseGroup = {day: string | null; rows: {market: string; symbol: string; kind: "index" | "stock"; name: string; day: string; close: number; changePct: number | null}[]};
+export type MarketTape = {items: TapeItem[]; closes: {KR: CloseGroup; US: CloseGroup}; source: string};

@@ -41,3 +41,18 @@
 .chart-nav { margin:.45rem 0; }
 .market-workspace .meta:empty,.market-workspace > div:empty { display:none; }
 @media(max-width:580px) { .market-search input { flex-basis:100%; } }
+/* 재무 체력 */
+.health-head { display:flex; gap:16px; align-items:center; margin:6px 0 10px; }
+.health-score { display:inline-flex; align-items:baseline; gap:2px; font-size:34px; font-weight:800; padding:6px 14px; border-radius:10px; background:#2c4260; font-variant-numeric:tabular-nums; }
+.health-score small { font-size:12px; font-weight:500; opacity:.7; }
+.health-score.good { background:#13584c; color:#77e5cc; }
+.health-score.mid { background:#4d4325; color:#f3c977; }
+.health-score.low { background:#57262d; color:#f2a0a8; }
+.health-checks { list-style:none; padding:0; margin:0 0 10px; display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr)); gap:4px 16px; }
+.health-checks li { font-size:13px; padding:3px 0; }
+.health-checks li small { display:block; opacity:.65; font-size:11px; }
+.health-checks li.pass b { color:var(--mint); }
+.health-checks li.warn b { color:var(--warn); }
+.health-checks li.fail b { color:var(--up); }
+.health-checks li.na { opacity:.55; }
+.health-value { font-weight:700; font-variant-numeric:tabular-nums; }

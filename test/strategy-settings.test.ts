@@ -83,3 +83,33 @@ test(
     }
   },
 );
+test(
+  '국내 위험 공시 종목은 매수 후보에서 빠지고 지난 판단 성과가 장전 입력에 들어간다',
+  { skip: !process.env.TEST_EXTERNAL_DATABASE_URL },
+  async () => {
+    const pool = new pg.Pool({ connectionString: process.env.TEST_EXTERNAL_DATABASE_URL });
+    const schema = 'test_risk_' + randomUUID().replaceAll('-', '');
+    try {
+      await pool.query('CREATE SCHEMA ' + schema);
+      const probe = spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL('./support/strategy-risk.mjs', import.meta.url)), schema],
+        {
+          encoding: 'utf8',
+          timeout: 30_000,
+          env: {
+            ...process.env,
+            APP_MODE: 'paper',
+            DATABASE_URL: process.env.TEST_EXTERNAL_DATABASE_URL,
+            PGOPTIONS: '-c search_path=' + schema,
+            DATA_DIR: '/no-credentials-in-strategy-test',
+          },
+        },
+      );
+      assert.equal(probe.status, 0, probe.stderr || probe.error?.message);
+    } finally {
+      await pool.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+      await pool.end();
+    }
+  },
+);

@@ -5,6 +5,7 @@ import {Box,Button} from "./controls";
 import {StockChart} from "./StockChart";
 import {watchBook,type Book} from "../../web/chart";
 import {HttpError,request,type Candidate,type Quote,type Session,type Snapshot} from "./connection";
+import {grade,marks,yearCells,yearHeads,type Health} from "./health-text";
 
 type Stock={market:string;symbol:string;name:string;exchange?:string;quote?:Quote};
 type Detail=Stock&{quote?:Quote};
@@ -16,16 +17,29 @@ const fmt=(n:number|null|undefined)=>n!=null && Number.isFinite(n)?n.toLocaleStr
 const clock=(t?:string|null)=>t && Number.isFinite(Date.parse(t))?new Date(t).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false})+" KST":"확인 전";
 function Hint({children}:{children:React.ReactNode}) {return <Text style={styles.hint}>{children}</Text>;}
 function Sub({children}:{children:string}) {return <Text accessibilityRole="header" style={styles.sub}>{children}</Text>;}
-export function IndexTape({quotes}:{quotes:Quote[]}) {
-  const indices=quotes.filter(q=>q.currency==="POINT");
-  return <View style={styles.tape} accessibilityLabel="주요 지수">{indices.length ? indices.map(q=>
-    <View style={styles.index} key={q.symbol}><Text style={styles.light}>{q.name}</Text><Text style={styles.indexPrice}>{fmt(q.price)}</Text><Text style={styles.light}>{q.quality}</Text></View>)
-    :<Text style={styles.light}>주요 지수 수신 대기</Text>}</View>;
-}
 function Links({items,onError}:{items:SourceLink[];onError:(message:string)=>void}) {
   return <>{items.filter(x=>/^https:\/\//i.test(x.url)).map(x=><Pressable key={x.url} accessibilityRole="link" style={styles.linkRow}
     onPress={()=>{void Linking.openURL(x.url).catch(()=>onError("기본 브라우저에서 원문 링크를 열 수 없습니다."));}}>
     <Text style={styles.link}>{x.title}</Text>{x.date?<Hint>{x.date.slice(0,10)}</Hint>:null}</Pressable>)}</>;
+}
+const gradeColor={good:theme.mint,mid:theme.focus,low:theme.up};
+const stateColor={pass:theme.mint,warn:theme.focus,fail:theme.up,na:theme.muted};
+function HealthBlock({health,error}:{health:Health|null;error:string}) {
+  const h=health?.health, st=health?.statements;
+  if(!health || !h || !st)return <><Sub>재무 체력</Sub><Hint>{health?.notice || error || (health?"재무 자료가 없습니다.":"재무 자료 조회 중")}</Hint></>;
+  const g=grade(h.score);
+  return <><Sub>재무 체력</Sub>
+    <View style={styles.healthHead}>
+      <View style={[styles.score,{borderColor:g?gradeColor[g]:theme.border}]}><Text style={[styles.scoreText,{color:g?gradeColor[g]:theme.text}]}>{h.score ?? "—"}</Text><Text style={styles.hint}>/100</Text></View>
+      <View style={styles.flex}><View style={styles.tabs}>{h.groups.map(x=><Text key={x.group} style={styles.chip}>{x.group} {x.score ?? "—"}</Text>)}</View><Hint>{health.note}</Hint></View>
+    </View>
+    {h.checks.map(c=><View key={c.group+c.label} style={styles.check}>
+      <Text style={[styles.mark,{color:stateColor[c.state]}]}>{marks[c.state]}</Text>
+      <View style={styles.flex}><View style={styles.between}><Text style={styles.text}>{c.group} · {c.label}</Text><Text style={styles.value}>{c.value}</Text></View><Hint>{c.rule}</Hint></View>
+    </View>)}
+    <View style={styles.header}>{yearHeads.map(x=><Text style={styles.cell} key={x}>{x}</Text>)}</View>
+    {st.years.map(y=><View style={styles.row} key={y.year}>{yearCells(y,st.unit).map((v,j)=><Text key={j} style={styles.cell}>{v}</Text>)}</View>)}
+    <Hint>{st.source} · {st.basis} · 수집 {clock(health.fetchedAt)}</Hint></>;
 }
 function stockList(data:Snapshot,market:string) {
   const rows=new Map<string,Stock>();
@@ -39,6 +53,7 @@ function stockList(data:Snapshot,market:string) {
 }
 function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapshot;session:Session;market:string;symbol:string;onClose:()=>void;onExpired:()=>void}) {
   const [detail,setDetail]=useState<Detail|null>(null),[book,setBook]=useState<Book|null>(null),[sources,setSources]=useState<Sources|null>(null);
+  const [health,setHealth]=useState<Health|null>(null),[healthError,setHealthError]=useState("");
   const [detailError,setDetailError]=useState(""),[bookError,setBookError]=useState(""),[sourceError,setSourceError]=useState("");
   const path="/api/market/"+market+"/"+encodeURIComponent(symbol);
   const expiry=useRef(onExpired);expiry.current=onExpired;
@@ -56,6 +71,9 @@ function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapsh
       .catch(e=>{if(active)failure(e,setDetailError);});
     void request<Sources>(session.base,path+"/sources",session.token).then(x=>{if(active)setSources(x);})
       .catch(e=>{if(active)failure(e,setSourceError);});
+    setHealth(null);setHealthError("");
+    void request<Health>(session.base,path+"/health",session.token).then(x=>{if(active)setHealth(x);})
+      .catch(e=>{if(active)failure(e,setHealthError);});
     return ()=>{active=false;};
   },[path,session.base,session.token]);
   useEffect(()=>{
@@ -82,6 +100,7 @@ function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapsh
       return <View style={styles.row} key={i}>{[String(i),fmt(a?.price),fmt(a?.quantity),fmt(b?.price),fmt(b?.quantity)].map((v,j)=>
         <Text key={j} style={styles.cell}>{v}</Text>)}</View>;})}
     <Hint>{[bookError,book?.notice,book?.asOf?(book.source==="stream"?"KIS 실시간 구독":"KIS 조회")+" · "+clock(book.asOf)+" · "+currency+" / 주":null].filter(Boolean).join(" · ") || "호가 조회 중"}</Hint>
+    <HealthBlock health={health} error={healthError}/>
     {sources?.news?.length ? <><Sub>관련 기사</Sub><Links items={sources.news} onError={setSourceError}/>
       <Links items={[{title:"SBHNews · 기사 제목 원문 · CC BY 4.0",url:"https://creativecommons.org/licenses/by/4.0/"}]} onError={setSourceError}/></>:null}
     <Sub>최근 공시</Sub>{sources?.filings.length?<Links items={sources.filings} onError={setSourceError}/>:<Hint>{sources?"확인된 회사별 공시 목록이 없습니다.":sourceError || "공식 자료 조회 중"}</Hint>}
@@ -131,6 +150,7 @@ export function MarketView({data,session,busy=false,onApprove,onExpired}:Props) 
       <Pressable accessibilityRole="button" onPress={()=>setSymbol(c.symbol)}><Text style={styles.link}>{c.name || c.symbol}</Text></Pressable>
       <Hint>{c.tradingDate} · {c.side==="buy"?"매수":c.side==="sell"?"매도":c.side}{c.strategyVersion!=null?" · 적용 전략 v"+c.strategyVersion:""}</Hint>
       <Text style={styles.text}>{c.reason}</Text>
+      {c.feedbackNote?<Hint>반영한 피드백 · {c.feedbackNote}</Hint>:null}
       {data.mode==="live" && data.liveEnabled && c.id && ["buy","sell"].includes(c.side) && c.price!=null && c.price>0 && Number.isInteger(c.quantity) && c.quantity>0 ?
         <Button secondary disabled={busy} onPress={()=>onApprove(c)}>실전 주문 조건 검토</Button>:null}</View>):<Hint>이 시장에 저장된 장전 판단이 없습니다.</Hint>}
       {candidates.length>count?<Button secondary onPress={()=>setCount(n=>n+12)}>이전 판단 더 보기</Button>:null}
@@ -141,8 +161,7 @@ const styles=StyleSheet.create({
   stack:{gap:13},tabs:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},flex:{flex:1},
   between:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"},
   input:{paddingHorizontal:10,paddingVertical:7,minWidth:150,minHeight:36,flex:1,backgroundColor:theme.field,borderWidth:1,borderColor:theme.fieldBorder,borderRadius:5,color:theme.text},
-  tape:{flexDirection:"row",flexWrap:"wrap",gap:8,marginVertical:6},index:{minWidth:100,flexGrow:1,padding:10,borderRadius:5,backgroundColor:theme.button},
-  light:{color:theme.muted,fontSize:13},indexPrice:{color:theme.text,fontSize:19,fontWeight:"700"},
+  light:{color:theme.muted,fontSize:13},
   hint:{fontSize:13,color:theme.muted},text:{fontSize:14,color:theme.text},value:{fontSize:15,color:theme.text,fontWeight:"600"},
   sub:{fontSize:16,color:theme.text,fontWeight:"700",marginTop:10},price:{color:theme.text,fontSize:24,fontWeight:"700"},
   stock:{paddingVertical:8,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:theme.border,flexDirection:"row",alignItems:"center",gap:8},
@@ -150,4 +169,10 @@ const styles=StyleSheet.create({
   candidate:{gap:4,marginBottom:8},
   header:{flexDirection:"row",backgroundColor:theme.button,paddingVertical:5},row:{flexDirection:"row",paddingVertical:3},
   cell:{flex:1,textAlign:"right",color:theme.text,fontSize:13},
+  healthHead:{flexDirection:"row",alignItems:"center",gap:14,marginVertical:6},
+  score:{flexDirection:"row",alignItems:"baseline",borderWidth:2,borderRadius:8,paddingHorizontal:12,paddingVertical:6},
+  scoreText:{fontSize:28,fontWeight:"700"},
+  chip:{color:theme.text,fontSize:13,backgroundColor:theme.panel2,borderRadius:10,paddingHorizontal:9,paddingVertical:3},
+  check:{flexDirection:"row",gap:8,paddingVertical:5,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:theme.border},
+  mark:{fontSize:15,fontWeight:"700",width:18,textAlign:"center"},
 });

@@ -219,6 +219,6 @@ const s=StyleSheet.create({
   composer:{flexDirection:"row",alignItems:"flex-end",backgroundColor:theme.field,borderWidth:1,borderColor:theme.fieldBorder,borderRadius:14,padding:5,gap:6},
   input:{flex:1,minWidth:0,minHeight:40,maxHeight:124,color:theme.text,backgroundColor:theme.field,borderWidth:0,paddingHorizontal:9,paddingVertical:8},
   send:{alignItems:"center",justifyContent:"center",width:42,height:42,borderRadius:21,backgroundColor:"#77e5cc"},
-  sendDisabled:{backgroundColor:"#344355"},sendPressed:{backgroundColor:"#a0f2df"},plane:{width:22,height:22},
+  sendDisabled:{backgroundColor:"#2c4260"},sendPressed:{backgroundColor:"#a0f2df"},plane:{width:22,height:22},
   card:{borderRadius:5,borderWidth:1,borderColor:theme.border,padding:10,gap:6},buttons:{flexDirection:"row",flexWrap:"wrap",gap:7},
 });

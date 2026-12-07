@@ -1,4 +1,4 @@
-import type { AccountBalances, DailyPrice, Instrument, Market } from './kis/types.ts';
+import type { AccountBalances, DailyPrice, Instrument, Market, SectorCode } from './kis/types.ts';
 import { db, transaction } from './db.ts';
 import {writeQuoteBatch, type QueryClient, type QualityQuote} from './quote-store.ts';
 export type {QualityQuote} from './quote-store.ts';
@@ -37,15 +37,37 @@ export async function saveUniverse(instruments:Instrument[]){
        FROM jsonb_to_recordset($1) AS t(market text,exchange text,symbol text,name text,"englishName" text)
        ORDER BY market,symbol,exchange ON CONFLICT(market,symbol) DO UPDATE SET
          exchange=excluded.exchange,name=excluded.name,english_name=excluded.english_name,active=true`,[JSON.stringify(instruments)]);
+    const meta=instruments.filter(i=>i.meta).map(i=>({symbol:i.symbol,...i.meta}));
+    if(meta.length)await c.query(`INSERT INTO instrument_meta(market,symbol,sector_large,sector_medium,sector_small,industry_code,
+         market_cap_krw,listed_shares,trading_halted,administrative,market_warning,updated_at)
+       SELECT DISTINCT ON (symbol) $1,symbol,"sectorLarge","sectorMedium","sectorSmall","industryCode",
+         "marketCapKrw","listedShares","tradingHalted",administrative,"marketWarning",now()
+       FROM jsonb_to_recordset($2) AS t(symbol text,"sectorLarge" text,"sectorMedium" text,"sectorSmall" text,"industryCode" text,
+         "marketCapKrw" numeric,"listedShares" numeric,"tradingHalted" boolean,administrative boolean,"marketWarning" text)
+       ORDER BY symbol ON CONFLICT(market,symbol) DO UPDATE SET sector_large=excluded.sector_large,sector_medium=excluded.sector_medium,
+         sector_small=excluded.sector_small,industry_code=excluded.industry_code,market_cap_krw=excluded.market_cap_krw,
+         listed_shares=excluded.listed_shares,trading_halted=excluded.trading_halted,administrative=excluded.administrative,
+         market_warning=excluded.market_warning,updated_at=excluded.updated_at`,[market,JSON.stringify(meta)]);
   });
+}
+export async function saveSectorCodes(codes:SectorCode[]){
+  if(!codes.length)throw Error('빈 업종 코드 목록');
+  await db.query(`INSERT INTO sector_codes(division,code,name,updated_at)
+     SELECT DISTINCT ON (division,code) division,code,name,now() FROM jsonb_to_recordset($1) AS t(division text,code text,name text)
+     ORDER BY division,code ON CONFLICT(division,code) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at`,[JSON.stringify(codes)]);
 }
 export async function saveHistory(item:Instrument,prices:DailyPrice[],asOf:Date){
   await transaction(async c=>{
     const valid=prices.filter(p=>/^(\d{8}|\d{4}-\d{2}-\d{2})$/.test(p.tradingDate)&&p.close>0);
-    const rows=valid.map(p=>({day:p.tradingDate,close:p.close,volume:p.volume}));
-    await c.query(`INSERT INTO daily_prices(market,symbol,day,close,volume)
-      SELECT $1,$2,day::date,close,volume FROM jsonb_to_recordset($3) AS p(day text,close numeric,volume numeric)
-      ON CONFLICT(market,symbol,day) DO UPDATE SET close=excluded.close,volume=excluded.volume`,[item.market,item.symbol,JSON.stringify(rows)]);
+    const positive=(v:number|null|undefined)=>typeof v==='number'&&v>0?v:null;
+    const rows=valid.map(p=>({day:p.tradingDate,open:positive(p.open),high:positive(p.high),low:positive(p.low),close:p.close,volume:p.volume}));
+    // A later fetch without extrema never erases ones already stored for that day.
+    await c.query(`INSERT INTO daily_prices(market,symbol,day,open,high,low,close,volume)
+      SELECT $1,$2,day::date,open,high,low,close,volume
+      FROM jsonb_to_recordset($3) AS p(day text,open numeric,high numeric,low numeric,close numeric,volume numeric)
+      ON CONFLICT(market,symbol,day) DO UPDATE SET close=excluded.close,volume=excluded.volume,
+        open=coalesce(excluded.open,daily_prices.open),high=coalesce(excluded.high,daily_prices.high),
+        low=coalesce(excluded.low,daily_prices.low)`,[item.market,item.symbol,JSON.stringify(rows)]);
     await c.query('UPDATE instruments SET scanned_at=$3 WHERE market=$1 AND symbol=$2',[item.market,item.symbol,asOf]);
   });
 }

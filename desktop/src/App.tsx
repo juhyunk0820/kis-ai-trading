@@ -19,7 +19,13 @@ import type {
 import { defaultServerAddress, HttpError, request, serverAddress, signIn, watch } from "./connection";
 
 import { Button, Box } from "./controls";
-import { MarketView, IndexTape } from "./MarketView";
+import { MarketView } from "./MarketView";
+import { MarketQuotes, TapeStrip } from "./MarketTape";
+import { MarketOverview } from "./MarketOverview";
+import { StrategyLab } from "./StrategyLab";
+import { SignalsView } from "./SignalsView";
+import { GurusView } from "./GurusView";
+import { DisclosuresView } from "./DisclosuresView";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
 import { ArchiveView } from "./ArchiveView";
@@ -65,10 +71,20 @@ const orderStates: Record<string, string> = {
 const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
 const menus = [
-  "운용 데스크", "포트폴리오", "보유 자산", "시장·후보",
-  "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
+  "운용 데스크", "시그널", "포트폴리오", "보유 자산", "시장·후보", "공시 보드", "구루 포트폴리오",
+  "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
 ] as const;
 type Page = (typeof menus)[number];
+// Renewal IA: pages are grouped under the six top-level menus.
+const ownerPages = new Set<Page>(["시그널", "전략 만들기", "전략 보관함", "전략 설정"]);
+const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
+  ["홈", ["운용 데스크"]],
+  ["시그널", ["시그널"]],
+  ["전략", ["전략 만들기", "전략 보관함", "전략 설정"]],
+  ["시장", ["시장·후보", "공시 보드", "구루 포트폴리오"]],
+  ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AX·보고서"]],
+  ["설정", ["운영·계좌"]],
+];
 function Row({
   left,
   right,
@@ -506,7 +522,6 @@ function Dashboard({
     performance.filter((point) => point.valueKrw != null).length >= 2;
   const home = data && (
     <>
-      <IndexTape quotes={data.quotes} />
       <AutomationStatus status={data.automation} />
       <View style={[s.duo, compact && s.stacked]}>
         <View style={[s.feature, s.flex]}>
@@ -567,23 +582,31 @@ function Dashboard({
       <View style={[s.rail, compact && s.narrowRail]}>
         <Text style={s.brand}>운용 데스크</Text>
         <ScrollView style={s.navScroll} contentContainerStyle={s.navList}>
-          {menus.filter((item) => item !== "전략 설정" || data?.canManageStrategy === true).map((item) => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={item}
-              accessibilityState={{ selected: page === item }}
-              key={item}
-              onFocus={() => setFocusedMenu(item)}
-              onBlur={() => setFocusedMenu(current => current === item ? null : current)}
-              onPress={() => change(item)}
-              onAccessibilityTap={() => change(item)}
-              style={[s.navButton, page === item && s.activeNav, focusedMenu === item && s.focusedNav]}
-            >
-              <Text style={[s.navText, page === item && s.activeNavText]}>
-                {item}
-              </Text>
-            </Pressable>
-          ))}
+          {menuGroups.map(([group, items]) => {
+            const shown = items.filter((item) => !ownerPages.has(item) || data?.canManageStrategy === true);
+            return shown.length === 0 ? null : (
+              <View key={group} style={s.navGroup}>
+                {!compact && <Text style={s.navGroupText}>{group}</Text>}
+                {shown.map((item) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={item}
+                    accessibilityState={{ selected: page === item }}
+                    key={item}
+                    onFocus={() => setFocusedMenu(item)}
+                    onBlur={() => setFocusedMenu(current => current === item ? null : current)}
+                    onPress={() => change(item)}
+                    onAccessibilityTap={() => change(item)}
+                    style={[s.navButton, page === item && s.activeNav, focusedMenu === item && s.focusedNav]}
+                  >
+                    <Text style={[s.navText, page === item && s.activeNavText]}>
+                      {item}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            );
+          })}
         </ScrollView>
         <View style={s.railFooter}>
           <Text style={s.railStatus}>{link}</Text>
@@ -606,6 +629,7 @@ function Dashboard({
       <View style={s.content}>
         <View style={s.topbar}>
           <Text style={s.mode}>{data ? modes[data.mode] : "계좌 확인 중"}</Text>
+          {data ? <TapeStrip tape={data.tape} /> : <View style={s.flex} />}
           <Text style={s.stamp}>{time(data?.asOf)}</Text>
         </View>
         <ScrollView
@@ -613,7 +637,7 @@ function Dashboard({
           contentContainerStyle={[s.main, compact && s.compactMain]}
           keyboardShouldPersistTaps="handled"
         >
-          {page === "시장·후보" && data && <IndexTape quotes={data.quotes} />}
+          {page === "시장·후보" && data && <MarketQuotes tape={data.tape} />}
           <Text accessibilityRole="header" style={s.heading}>
             {page}
           </Text>
@@ -645,6 +669,14 @@ function Dashboard({
                 </Text>
               ) : null}
               {page === "운용 데스크" && home}
+              {data.canManageStrategy === true && (page === "전략 만들기" || page === "전략 보관함") && (
+                <StrategyLab session={session} mode={page === "전략 보관함" ? "library" : "make"} onExpired={logout} onOpen={() => change("전략 만들기")} onSignals={() => change("시그널")} />
+              )}
+              {page === "구루 포트폴리오" && <GurusView session={session} onExpired={logout} />}
+              {page === "공시 보드" && <DisclosuresView session={session} onExpired={logout} />}
+              {data.canManageStrategy === true && page === "시그널" && (
+                <SignalsView session={session} onExpired={logout} onChart={() => change("시장·후보")} />
+              )}
               {openedStrategy && data.canManageStrategy === true && (
                 <View style={page === "전략 설정" ? undefined : {display: "none"}}>
                   <StrategySettings session={session} onExpired={logout} active={page === "전략 설정"} fixture={data.mode === "fixture"} />
@@ -744,7 +776,10 @@ function Dashboard({
                 </Box>
               )}
               {page === "시장·후보" && (
-                <MarketView data={data} session={session} busy={busy} onApprove={openApproval} onExpired={logout} />
+                <>
+                  <MarketView data={data} session={session} busy={busy} onApprove={openApproval} onExpired={logout} />
+                  <MarketOverview session={session} onExpired={logout} />
+                </>
               )}
               {page === "거래 일지" && (
                 <>
@@ -1089,6 +1124,8 @@ const s = StyleSheet.create({
   activeNav: { backgroundColor: theme.selected },
   focusedNav: { borderColor: theme.focus },
   navText: { color: theme.muted, fontSize: 14 },
+  navGroup: { gap: 4, marginBottom: 8 },
+  navGroupText: { color: "#6f86a0", fontSize: 11, fontWeight: "700", paddingHorizontal: 12, paddingTop: 4 },
   activeNavText: { color: theme.mint, fontWeight: "700" },
   railFooter: { marginTop: "auto", paddingTop: 14, gap: 8 },
   railStatus: { color: theme.muted, fontSize: 12 },
@@ -1101,11 +1138,10 @@ const s = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    flexWrap: "wrap",
     gap: 6,
   },
-  mode: { fontSize: 13, color: theme.mint, fontWeight: "700" },
-  stamp: { fontSize: 12, color: theme.muted },
+  mode: { fontSize: 13, color: theme.mint, fontWeight: "700", flexShrink: 0 },
+  stamp: { fontSize: 12, color: theme.muted, flexShrink: 0 },
   main: { paddingHorizontal: 22, paddingVertical: 16, gap: 14 },
   heading: { color: theme.text, fontSize: 31, fontWeight: "700", marginBottom: 3 },
   duo: { flexDirection: "row", gap: 14 },

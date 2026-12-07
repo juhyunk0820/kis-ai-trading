@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {barStart,chartParams,groupBars,minutePageEnds} from '../src/chart.ts';
+import {barStart,chartParams,groupBars,minutePageEnds,ohlcBar} from '../src/chart.ts';
 import {exchangeStamp,kisChartPage,parseChartRows,type Bar} from '../src/kis/chart.ts';
 import {bookSubscription,parseBooks,requestStreamBook,demandedBooks} from '../src/kis/book-stream.ts';
 import {KisHttp} from '../src/kis/http.ts';
@@ -85,4 +85,11 @@ test('order-book stream reads KRX/US ladders and expires only the requesting cli
   const client=new KisHttp('paper',{appKey:'x',appSecret:'x',account:'11111111',product:'01'});
   requestStreamBook(client,us,1);assert.equal(demandedBooks(client,1).size,0);
   requestStreamBook(client,kr,1);assert.equal(demandedBooks(client,2).size,1);assert.equal(demandedBooks(client,21_000).size,0);
+});
+
+test('저장된 일봉 시가·고가·저가는 종가와 모순되지 않을 때만 사용',() => {
+  const at='2026-12-02T00:00:00.000Z';
+  assert.deepEqual(ohlcBar({at,open:100,high:110,low:95,close:105,volume:10}),{at,open:100,high:110,low:95,close:105,volume:10});
+  assert.deepEqual(ohlcBar({at,open:100,high:104,low:95,close:105,volume:10}),{at,open:null,high:null,low:null,close:105,volume:10});
+  assert.deepEqual(ohlcBar({at,open:null,high:110,low:95,close:105,volume:null}),{at,open:null,high:null,low:null,close:105,volume:null});
 });

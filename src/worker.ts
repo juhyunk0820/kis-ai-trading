@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { db } from './db.ts';
-import { credentials, mode } from './config.ts';
+import { credentials, mode, secAgentOf } from './config.ts';
 import { seedFixture } from './fixture.ts';
 import { ModelRequestError } from './model.ts';
 import { collectHeadlines } from './headlines.ts';
@@ -10,7 +10,12 @@ import { KisClient } from './kis/client.ts';
 import { setState } from './market-data.ts';
 import { isPlanningWindow, marketClock } from './market-calendar.ts';
 import { tradeSession, reconcile } from './execution.ts';
+import { expireSignals, generateSignals, scoreSignals } from './signals.ts';
+import { refreshScorecards } from './scorecards.ts';
+import { weeklyReview } from './weekly-review.ts';
 import { planSession } from './strategy.ts';
+import { collectDisclosures } from './dart.ts';
+import { collectGurus, mapCusips } from './gurus.ts';
 
 let current: KisClient | null = null;
 export function currentBroker() {
@@ -36,6 +41,7 @@ export async function startWorker(changed: () => void) {
     }
   }
   let timer: NodeJS.Timeout | undefined, working: Promise<void> | undefined;
+  let guruRun: Promise<void> | null = null;
   function lost() {
     leader = null;
     void feed?.stop();
@@ -137,6 +143,27 @@ export async function startWorker(changed: () => void) {
     if (closed || leader !== owner) return;
     await data.tick(now);
     await data.task('headlines', 2 * 3600_000, collectHeadlines);
+    const dartKey = secrets.dart?.apiKey;
+    if (typeof dartKey === 'string' && /^[0-9A-Za-z]{40}$/.test(dartKey))
+      await data.task('disclosures', 30 * 60_000, () => collectDisclosures(dartKey));
+    // 13F filings arrive quarterly; stored filings are skipped, so a 12-hour check is light.
+    // It runs beside the tick so large fund filings never delay order work.
+    const secAgent = secAgentOf(secrets);
+    if (secAgent && !guruRun) guruRun = data.task('gurus', 12 * 3600_000, async () => {
+      await collectGurus(db, secAgent);
+      await mapCusips(db).catch(() => 0);
+    }).finally(() => { guruRun = null; });
+    // Signals read closed daily bars, so they are computed outside the regular session.
+    await data.task('signals', 30 * 60_000, async () => {
+      await expireSignals(db);
+      for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await generateSignals(db, market, now);
+      await scoreSignals(db);
+      await refreshScorecards(db, now.toISOString().slice(0, 10));
+    });
+    // 주간 리뷰 after the week's last close; proposals wait for the owner's approval.
+    await data.task('weekly-review', 60 * 60_000, async () => {
+      for (const market of ['KR', 'US'] as const) await weeklyReview(db, market, now, { key: secrets.openai ?? null, simulated: false });
+    });
     await setState('worker', { ok: true, message: '서버 작업 실행 중' });
     changed();
   }
@@ -155,6 +182,7 @@ export async function startWorker(changed: () => void) {
     closed = true;
     if (timer) clearTimeout(timer);
     await working;
+    await guruRun;
     await sbh.settle();
     await feed?.stop();
     current = null;

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { KisCredentials } from './kis/types.ts';
 
 export type Mode = 'fixture' | 'paper' | 'live';
-export type Secrets = { kis?: KisCredentials; openai?: { apiKey: string; model: string } };
+export type Secrets = { kis?: KisCredentials; openai?: { apiKey: string; model: string }; dart?: { apiKey: string }; sec?: { userAgent: string } };
 const selected = process.env.APP_MODE ?? 'fixture';
 if (!['fixture', 'paper', 'live'].includes(selected)) throw new Error('Unknown APP_MODE');
 export const mode = selected as Mode;
@@ -30,4 +30,9 @@ export async function ownerPassword(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+/** SEC asks automated clients for a name and contact. Registered with ops/Register-Credentials.ps1 -Provider SEC, or SEC_USER_AGENT. */
+export function secAgentOf(secrets: Secrets): string | null {
+  const v = (typeof secrets.sec?.userAgent === 'string' ? secrets.sec.userAgent.trim() : '') || process.env.SEC_USER_AGENT?.trim() || '';
+  return v || null;
 }

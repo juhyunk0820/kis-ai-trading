@@ -1,0 +1,307 @@
+import { theme } from "./theme";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Box, Button } from "./controls";
+import { HttpError, request, type Session } from "./connection";
+import { groupLines, pct, sample, type Rules } from "./strategy-lab-text";
+import { parseSymbols } from "./signals-text";
+import { compareRows, decisionLine, proposalNames, proposalRows, proposalTitle, scoreKpis, scoreNames, type Proposal, type ScoreCard, type ScoreStatus } from "./scorecard-text";
+
+// 전략 만들기 and 전략 보관함, matching web/lab.js. The server engine computes every number.
+type Draft = { id?: string; version?: number; saved?: string; name: string; rules: Rules; prompt: string; questions: string[]; model?: string; status?: string; signalSymbols?: string[];
+  scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[] };
+type Check = { label: string; state: "pass" | "warn" | "fail"; detail: string };
+type Run = {
+  id: string; symbol: string; name: string; market: "KR" | "US"; version: number; from: string; to: string; bars: number;
+  metrics: Record<string, number | null>; grade: { letter: string; score: number; checks: Check[]; split: string };
+  equity: { day: string; equity: number; hold: number }[];
+  trades: { entryDay: string; entryPrice: number; exitDay: string; exitPrice: number; returnPct: number; reason: string }[];
+  others: { symbol: string; name: string; totalReturnPct: number; buyHoldPct: number; trades: number }[];
+  monteCarlo: { returnPct: { p5: number; p50: number; p95: number }; lossProbabilityPct: number } | null;
+  assumptions: { capital: number; costs: { buyPct: number; sellPct: number; sellTaxPct: number; slippagePct: number } };
+};
+type Item = { id: string; name: string; market: "KR" | "US"; status: string; pinned: boolean; version: number; runId: string | null; grade: string | null;
+  scoreStatus?: ScoreStatus | null; pausedReason?: string | null; pendingProposals?: number;
+  summary: { name?: string; totalReturnPct: number; maxDrawdownPct: number; trades: number } | null };
+const statusNames: Record<string, string> = { draft: "초안", verified: "검증됨", signal: "시그널 켜짐", paused: "정지", archived: "보관" };
+const reasonNames: Record<string, string> = { signal: "매도 조건", stop: "손절", target: "익절", time: "보유 기간", end: "기간 끝" };
+const tone = (v: number | null | undefined) => (v == null || v === 0 ? theme.text : v > 0 ? theme.up : theme.down);
+const limits = [["stopLossPct", "손절 %"], ["takeProfitPct", "익절 %"], ["maxHoldDays", "최대 보유 거래일"], ["positionPct", "1회 투입 %"]] as const;
+
+export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { session: Session; mode: "make" | "library"; onExpired: () => void; onOpen: () => void; onSignals: () => void }) {
+  const [market, setMarket] = useState<"KR" | "US">("KR");
+  const [prompt, setPrompt] = useState("");
+  const [templates, setTemplates] = useState<{ label: string; prompt: string }[]>([]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [run, setRun] = useState<Run | null>(null);
+  const [symbol, setSymbol] = useState("");
+  const [years, setYears] = useState(3);
+  const [signalText, setSignalText] = useState("");
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [reviewNote, setReviewNote] = useState("");
+  const expiry = useRef(onExpired); expiry.current = onExpired;
+  const call = useCallback(async <T,>(path: string, body?: unknown) => {
+    try { return await request<T>(session.base, path, session.token, body); }
+    catch (e) { if (e instanceof HttpError && e.status === 401) expiry.current(); throw e; }
+  }, [session.base, session.token]);
+  async function act(name: string, fn: () => Promise<void>) {
+    setBusy(name); setError("");
+    try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : "요청 실패"); } finally { setBusy(""); }
+  }
+  const loadList = useCallback(() => call<{ items: Item[] }>("/api/strategies").then((x) => setItems(x.items)), [call]);
+  useEffect(() => { void call<{ items: { label: string; prompt: string }[] }>("/api/strategies/templates").then((x) => setTemplates(x.items)).catch(() => {}); }, [call]);
+  useEffect(() => { if (mode === "library") void loadList().catch((e) => setError(e instanceof Error ? e.message : "조회 실패")); }, [mode, loadList]);
+
+  const parse = () => act("parse", async () => {
+    const out = await call<{ name: string; rules: Rules; questions: string[]; model: string }>("/api/strategies/parse", { prompt, market });
+    setDraft({ name: out.name, rules: out.rules, prompt, questions: out.questions, model: out.model }); setRun(null); setSymbol("");
+  });
+  const execute = () => act("run", async () => {
+    if (!draft) return;
+    let d = draft;
+    if (!d.id) {
+      const s = await call<{ id: string; version: number; rules: Rules }>("/api/strategies", { name: d.name, market: d.rules.market, prompt, rules: d.rules, source: d.model && d.model !== "template" ? "ai" : "owner" });
+      d = { ...d, id: s.id, version: s.version, saved: JSON.stringify(s.rules) };
+    } else {
+      const changed = JSON.stringify(d.rules) !== d.saved || prompt !== d.prompt;
+      const s = await call<{ version: number; rules: Rules; prompt: string }>("/api/strategies/" + d.id, changed ? { name: d.name, rules: d.rules, prompt, expectedVersion: d.version } : { name: d.name });
+      d = { ...d, version: s.version, saved: JSON.stringify(s.rules), prompt: s.prompt };
+    }
+    setDraft({ ...d, questions: [] });
+    setRun(await call<Run>("/api/backtests", { strategyId: d.id, symbol: symbol || (d.rules.market === "KR" ? "005930" : "AAPL"), years }));
+  });
+  const open = (item: Item) => act("open", async () => {
+    const s = await call<{ id: string; version: number; name: string; rules: Rules; prompt: string; market: "KR" | "US"; status: string; signalSymbols: string[];
+      scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[] }>("/api/strategies/" + item.id);
+    setDraft({ id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status, signalSymbols: s.signalSymbols,
+      scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [] });
+    setReviewNote("");
+    setSignalText(s.signalSymbols.join(", "));
+    setPrompt(s.prompt); setMarket(s.market);
+    const r = item.runId ? await call<Run>("/api/backtests/" + item.runId) : null;
+    setRun(r); setSymbol(r?.symbol ?? "");
+    onOpen();
+  });
+  async function reloadDraft(d: Draft) {
+    const s = await call<{ version: number; rules: Rules; prompt: string; status: string; scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[] }>("/api/strategies/" + d.id);
+    setDraft({ ...d, version: s.version, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), status: s.status,
+      scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [] });
+    setPrompt(s.prompt);
+  }
+  const askReview = () => act("review", async () => {
+    if (!draft?.id) return;
+    const r = await call<{ message: string }>("/api/strategies/" + draft.id + "/review", {});
+    await reloadDraft(draft); setReviewNote(r.message);
+  });
+  const decide = (id: string, decision: "approve" | "reject") => act("proposal", async () => {
+    if (!draft?.id) return;
+    const r = await call<{ status: string; version?: number }>("/api/strategies/proposals/" + id, { decision });
+    await reloadDraft(draft);
+    setReviewNote(r.status === "approved" ? "v" + r.version + " 버전을 만들었습니다. 새 버전으로 백테스트를 다시 실행해 확인하세요." : "제안을 거절했습니다.");
+  });
+  const switchSignals = (on: boolean) => act("signal", async () => {
+    if (!draft?.id) return;
+    const out = await call<{ status: string; signalSymbols: string[]; pausedReason?: string | null }>("/api/strategies/" + draft.id,
+      on ? { status: "signal", signalSymbols: parseSymbols(signalText || run?.symbol || "") } : { status: "paused" });
+    setDraft({ ...draft, status: out.status, signalSymbols: out.signalSymbols, pausedReason: out.pausedReason ?? null });
+    if (on) onSignals();
+  });
+  const update = (id: string, body: object) => act("update", async () => { await call("/api/strategies/" + id, body); await loadList(); });
+
+  const errorBox = error ? <Text accessibilityRole="alert" style={s.error}>{error}</Text> : null;
+  if (mode === "library") return (
+    <Box title={"전략 보관함" + (items ? " · " + items.filter((i) => i.status !== "archived").length + "개" : "")}>
+      {errorBox}
+      {!items ? <Text style={s.muted}>불러오는 중</Text> : !items.length ? <Text style={s.muted}>저장된 전략이 없습니다. 전략 만들기에서 시작하세요.</Text> :
+        <View style={s.cards}>{items.map((i) => (
+          <View key={i.id} style={[s.card, i.status === "archived" && s.dim]}>
+            <View style={s.split}><Text style={s.cardTitle}>{i.pinned ? "📌 " : ""}{i.name}</Text>{i.grade ? <Text style={[s.badge, gradeTone(i.grade)]}>{i.grade}</Text> : null}</View>
+            <View style={s.row}><Text style={s.muted}>{(i.market === "KR" ? "국내" : "미국") + " · v" + i.version + " · " + (statusNames[i.status] ?? i.status)}</Text>
+              {i.scoreStatus ? <Text style={[s.scoreChip, scoreTone(i.scoreStatus)]}>{scoreNames[i.scoreStatus]}</Text> : null}</View>
+            {i.pendingProposals ? <Text style={[s.scoreChip, scoreTone("watch"), { alignSelf: "flex-start" }]}>수정 제안 {i.pendingProposals}건</Text> : null}
+            {i.pausedReason ? <Text style={[s.muted, { color: theme.up }]}>{i.pausedReason}</Text> : null}
+            {i.summary ? <Text style={s.text}>{i.summary.name} <Text style={{ color: tone(i.summary.totalReturnPct) }}>{pct(i.summary.totalReturnPct)}</Text>
+              <Text style={s.muted}> · 낙폭 {pct(i.summary.maxDrawdownPct)} · {i.summary.trades}회</Text></Text> : <Text style={s.muted}>아직 백테스트 전</Text>}
+            <View style={s.row}>
+              <Button secondary onPress={() => void open(i)}>열기</Button>
+              <Button secondary onPress={() => void update(i.id, { pinned: !i.pinned })}>{i.pinned ? "고정 해제" : "고정"}</Button>
+              <Button secondary onPress={() => void update(i.id, { status: i.status === "archived" ? "verified" : "archived" })}>{i.status === "archived" ? "꺼내기" : "보관"}</Button>
+            </View>
+          </View>
+        ))}</View>}
+    </Box>
+  );
+
+  const r = draft?.rules;
+  return (
+    <>
+      <Box title="① 말로 설명하기">
+        <View style={s.row}>
+          <Button secondary={market !== "KR"} selected={market === "KR"} onPress={() => setMarket("KR")}>국내</Button>
+          <Button secondary={market !== "US"} selected={market === "US"} onPress={() => setMarket("US")}>미국</Button>
+        </View>
+        <TextInput accessibilityLabel="전략 설명" multiline maxLength={4000} value={prompt} onChangeText={setPrompt} style={[s.input, s.area]}
+          placeholder="예) 20일선이 60일선을 위로 뚫으면 사고, 아래로 뚫으면 판다. 손절 8%." placeholderTextColor={theme.muted} />
+        <View style={s.row}><Text style={s.muted}>예시</Text>{templates.map((t) => (
+          <Pressable key={t.label} accessibilityRole="button" onPress={() => setPrompt(t.prompt)} style={s.chip}><Text style={s.chipText}>{t.label}</Text></Pressable>))}</View>
+        <View style={s.row}><Button disabled={!!busy || !prompt.trim()} onPress={() => void parse()}>{busy === "parse" ? "변환 중…" : "전략으로 변환"}</Button></View>
+      </Box>
+      {errorBox}
+      {draft && r && <Box title={"② 전략 확인" + (draft.version ? " · v" + draft.version : "")}>
+        <Text style={s.label}>전략 이름</Text>
+        <TextInput accessibilityLabel="전략 이름" maxLength={80} value={draft.name} onChangeText={(name) => setDraft({ ...draft, name })} style={s.input} />
+        <Text style={s.label}>언제 사나요</Text>{groupLines(r.entry).map((l) => <Text key={l} style={s.text}>• {l}</Text>)}
+        <Text style={s.label}>언제 파나요</Text>{(groupLines(r.exit).length ? groupLines(r.exit) : ["매도 조건 없음 · 아래 한도로만 청산"]).map((l) => <Text key={l} style={s.text}>• {l}</Text>)}
+        <Text style={s.muted}>봉 마감 확인 후 다음 봉 시가 · {r.market === "KR" ? "수수료 0.015% · 매도 거래세 0.20%" : "수수료 0.25%"} · 슬리피지 0.05%</Text>
+        <View style={s.row}>{limits.map(([key, label]) => (
+          <View key={key} style={s.limit}><Text style={s.muted}>{label}</Text>
+            <TextInput accessibilityLabel={label} keyboardType="numeric" style={s.input} value={r[key] == null ? "" : String(r[key])} placeholder="없음" placeholderTextColor={theme.muted}
+              onChangeText={(v) => setDraft({ ...draft, rules: { ...r, [key]: v.trim() === "" ? null : Number(v) } })} /></View>))}</View>
+        {draft.questions.length ? <View style={s.note}>{draft.questions.map((q) => <Text key={q} style={s.noteText}>{q}</Text>)}</View> : null}
+        <Text style={s.label}>③ 백테스트</Text>
+        <View style={s.row}>
+          <TextInput accessibilityLabel="종목 코드" style={[s.input, s.symbol]} value={symbol} onChangeText={(v) => setSymbol(v.trim().toUpperCase())}
+            placeholder={r.market === "KR" ? "005930" : "AAPL"} placeholderTextColor={theme.muted} />
+          {[1, 3, 5, 0].map((y) => <Button key={y} secondary={years !== y} selected={years === y} onPress={() => setYears(y)}>{y ? "최근 " + y + "년" : "전체"}</Button>)}
+          <Button disabled={!!busy} onPress={() => void execute()}>{busy === "run" ? "계산 중…" : draft.id ? "저장하고 다시 실행" : "저장하고 실행"}</Button>
+        </View>
+      </Box>}
+      {run && <Result run={run} />}
+      {run && draft?.id && <Box title="⑤ 시그널로 켜기">
+        <Text style={s.text}>장 마감 뒤 저장된 일봉으로 이 규칙을 평가해 다음 거래일 매수·매도 제안을 만듭니다. 주문은 시그널 화면에서 직접 채택해야 후보가 됩니다.</Text>
+        {draft.status === "signal" ? <Text style={[s.text, { color: theme.mint }]}>시그널 켜짐 · {(draft.signalSymbols ?? []).join(", ")}</Text> : null}
+        <View style={s.row}>
+          <TextInput accessibilityLabel="시그널 종목 코드" style={[s.input, s.flex]} value={signalText || (draft.status === "signal" ? "" : run.symbol)} onChangeText={setSignalText}
+            placeholder="종목 코드(쉼표로 구분, 최대 30개)" placeholderTextColor={theme.muted} />
+          <Button disabled={!!busy} onPress={() => void switchSignals(true)}>{busy === "signal" ? "켜는 중…" : draft.status === "signal" ? "종목 바꿔 다시 켜기" : "시그널로 켜기"}</Button>
+          {draft.status === "signal" ? <Button secondary disabled={!!busy} onPress={() => void switchSignals(false)}>시그널 끄기</Button> : null}
+        </View>
+      </Box>}
+      {draft?.id && <Scorecard card={draft.scorecards?.[0]} pausedReason={draft.pausedReason ?? null} />}
+      {draft?.id && <Box title="⑦ 주간 리뷰 · 매주 마지막 거래일 장 마감 뒤 · 승인해야 적용">
+        <View style={s.row}><Button secondary disabled={!!busy} onPress={() => void askReview()}>{busy === "review" ? "리뷰 중…" : "지금 리뷰 받기"}</Button>
+          {reviewNote ? <Text style={[s.muted, s.flex]}>{reviewNote}</Text> : null}</View>
+        {!draft.proposals?.length ? <Text style={s.muted}>아직 제안이 없습니다. 성적표가 표본 부족을 벗어난 전략만 정기 리뷰합니다.</Text> :
+          draft.proposals.slice(0, 3).map((p) => (
+            <View key={p.id} style={[s.proposal, p.status === "pending" && { borderColor: theme.focus }, (p.status === "stale" || p.status === "rejected") && s.dim]}>
+              <View style={s.split}><Text style={s.cardTitle}>{proposalTitle(p)}</Text><Text style={[s.scoreChip, { color: theme.text, borderColor: theme.border }]}>{proposalNames[p.status]}</Text></View>
+              {p.changes.map((c) => <Text key={c} style={s.text}>• {c}</Text>)}
+              <Text style={s.muted}>{p.rationale}</Text>
+              <View style={s.line}><Text style={[s.flexText, s.muted]}>같은 조건 백테스트 · {p.symbol}</Text><Text style={s.cellMuted}>현재 v{p.baseVersion}</Text><Text style={s.cellMuted}>수정안</Text></View>
+              {proposalRows(p).map(([label, a, b, ta, tb]) => <View key={label} style={s.line}><Text style={s.flexText}>{label}</Text>
+                <Text style={[s.cell, ta != null && { color: tone(ta) }]}>{a}</Text><Text style={[s.cell, tb != null && { color: tone(tb) }]}>{b}</Text></View>)}
+              {p.status === "pending" ? <View style={s.row}>
+                <Button disabled={!!busy} onPress={() => void decide(p.id, "approve")}>{"승인하고 v" + (p.baseVersion + 1) + " 만들기"}</Button>
+                <Button secondary disabled={!!busy} onPress={() => void decide(p.id, "reject")}>거절</Button></View>
+                : p.status === "approved" ? <Text style={s.muted}>v{p.newVersion}으로 저장했습니다. 이전 버전과 기록은 남아 있습니다.</Text> : null}
+            </View>))}
+      </Box>}
+    </>
+  );
+}
+
+function scoreTone(status: ScoreStatus) {
+  const c = status === "ok" ? theme.mint : status === "watch" ? theme.focus : status === "stop" ? theme.up : theme.muted;
+  return { color: c, borderColor: c };
+}
+/** 피드백 v1: the server's 성적표 for the newest version that has signals. */
+function Scorecard({ card, pausedReason }: { card?: ScoreCard; pausedReason: string | null }) {
+  const paused = pausedReason ? <View style={s.note}><Text style={s.noteText}>{pausedReason} · 다시 켜면 오늘부터 새 기준으로 판단합니다.</Text></View> : null;
+  if (!card) return <Box title="⑥ 실전 비교">{paused}
+    <Text style={s.muted}>시그널로 켜면 장 마감 뒤 모든 시그널(채택하지 않은 것 포함)의 1·5·20거래일 뒤 수익을 채점해 백테스트와 나란히 보여 줍니다.</Text></Box>;
+  const d = card.data;
+  return (
+    <Box title={"⑥ 실전 비교 · v" + card.version + " · " + card.day + " 계산 · " + d.horizon + "거래일 뒤 기준"}>
+      <View style={s.row}><Text style={[s.scoreChip, scoreTone(card.status)]}>{scoreNames[card.status]}</Text><Text style={[s.muted, s.flex]}>{d.reason}</Text></View>
+      {paused}
+      <View style={s.kpis}>{scoreKpis(d).map(([label, value, t]) => (
+        <View key={label} style={s.kpi}><Text style={s.muted}>{label}</Text><Text style={[s.kpiValue, { color: t == null ? theme.text : tone(t) }]}>{value}</Text></View>))}</View>
+      <View style={s.line}><Text style={[s.flexText, s.muted]}>항목</Text><Text style={s.cellMuted}>실전 시그널</Text><Text style={s.cellMuted}>백테스트 기대</Text></View>
+      {compareRows(d).map(([label, live, expected]) => <View key={label} style={s.line}>
+        <Text style={s.flexText}>{label}</Text><Text style={s.cell}>{live}</Text><Text style={s.cellMuted}>{expected}</Text></View>)}
+      <Text style={[s.text, { marginTop: 8 }]}>{decisionLine(d)}</Text>
+      <Text style={s.muted}>채택 여부와 상관없이 시그널 기준가 대비 수익(매도는 하락 회피가 +). 기대 범위 하위 5% 아래로 처음 내려가면 서버가 시그널을 멈춥니다.</Text>
+    </Box>
+  );
+}
+function gradeTone(letter: string) {
+  return letter <= "B" ? { backgroundColor: "#13584c", color: "#77e5cc" } : letter === "C" ? { backgroundColor: "#4d4325", color: "#f3c977" } : { backgroundColor: "#57262d", color: "#f2a0a8" };
+}
+function Result({ run }: { run: Run }) {
+  const m = run.metrics, c = run.assumptions.costs;
+  const kpis: [string, string, number | null][] = [["총수익률", pct(m.totalReturnPct), m.totalReturnPct], ["CAGR", pct(m.cagrPct), m.cagrPct], ["최대 낙폭", pct(m.maxDrawdownPct), -1],
+    ["승률", m.winRatePct == null ? "—" : m.winRatePct.toFixed(1) + "%", null], ["매매 횟수", m.trades + "회", null], ["단순 보유 대비", pct(m.excessPct), m.excessPct]];
+  const points = sample(run.equity, 90), values = points.flatMap((p) => [p.equity, p.hold]);
+  const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
+  const mark = { pass: "✓", warn: "△", fail: "✕" };
+  return (
+    <Box title={"④ 결과 · " + run.name + " " + run.symbol + " · v" + run.version}>
+      <Text style={s.muted}>{run.from} ~ {run.to} · {run.bars}거래일 · 매수 {c.buyPct}% · 매도 {c.sellPct}% · 매도세 {c.sellTaxPct}% · 슬리피지 {c.slippagePct}% · 단순 보유 {pct(m.buyHoldPct)}</Text>
+      <View style={s.kpis}>{kpis.map(([label, value, t]) => (
+        <View key={label} style={s.kpi}><Text style={s.muted}>{label}</Text><Text style={[s.kpiValue, { color: t == null ? theme.text : tone(t) }]}>{value}</Text></View>))}</View>
+      <View style={s.gradeRow}>
+        <Text style={[s.grade, gradeTone(run.grade.letter)]}>{run.grade.letter}</Text>
+        <View style={s.flex}>{run.grade.checks.map((k) => <Text key={k.label} style={s.text}>
+          <Text style={{ color: k.state === "pass" ? theme.mint : k.state === "warn" ? theme.focus : theme.up }}>{mark[k.state]}</Text> {k.label} <Text style={s.muted}>{k.detail}</Text></Text>)}</View>
+      </View>
+      <Text style={s.label}>자산 곡선 <Text style={{ color: theme.mint }}>■ 전략</Text> <Text style={s.muted}>■ 단순 보유</Text></Text>
+      <View style={s.curve} accessibilityLabel={"자산 곡선. 전략 " + pct(m.totalReturnPct) + ", 단순 보유 " + pct(m.buyHoldPct)}>
+        {points.map((p) => (
+          <View key={p.day} style={s.curveCol}>
+            <View style={[s.dot, s.holdDot, { bottom: ((p.hold - min) / span) * 120 }]} />
+            <View style={[s.dot, { bottom: ((p.equity - min) / span) * 120 }]} />
+          </View>
+        ))}
+      </View>
+      {run.monteCarlo ? <Text style={s.text}>몬테카를로 1,000회 · 최종 수익 하위 5% {pct(run.monteCarlo.returnPct.p5)} · 중앙 {pct(run.monteCarlo.returnPct.p50)} · 상위 5% {pct(run.monteCarlo.returnPct.p95)} · 손실 확률 {run.monteCarlo.lossProbabilityPct.toFixed(1)}%</Text> : null}
+      <Text style={s.label}>다른 종목에도 · 같은 규칙</Text>
+      {run.others.length ? run.others.slice(0, 10).map((o) => <View key={o.symbol} style={s.line}><Text style={s.flexText}>{o.name}</Text>
+        <Text style={[s.cell, { color: tone(o.totalReturnPct) }]}>{pct(o.totalReturnPct)}</Text><Text style={s.cellMuted}>보유 {pct(o.buyHoldPct)}</Text><Text style={s.cellMuted}>{o.trades}회</Text></View>)
+        : <Text style={s.muted}>비교할 종목의 일봉이 아직 부족합니다.</Text>}
+      <Text style={s.label}>거래 목록 · {run.trades.length}건</Text>
+      {run.trades.slice().reverse().slice(0, 20).map((t) => <View key={t.entryDay} style={s.line}>
+        <Text style={s.flexText}>{t.entryDay} → {t.exitDay}</Text><Text style={[s.cell, { color: tone(t.returnPct) }]}>{pct(t.returnPct)}</Text>
+        <Text style={s.cellMuted}>{reasonNames[t.reason] ?? t.reason}</Text></View>)}
+    </Box>
+  );
+}
+
+const s = StyleSheet.create({
+  row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, marginVertical: 6 },
+  split: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
+  input: { color: theme.text, borderWidth: 1, borderColor: theme.border, borderRadius: 5, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: theme.nav, minWidth: 110 },
+  area: { minHeight: 96, textAlignVertical: "top", marginVertical: 6 },
+  symbol: { width: 120 },
+  limit: { gap: 4 },
+  chip: { borderWidth: 1, borderColor: theme.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4 },
+  chipText: { color: theme.text, fontSize: 12 },
+  proposal: { borderWidth: 1, borderColor: theme.border, borderRadius: 8, padding: 12, marginTop: 10, gap: 4 },
+  scoreChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 2, fontSize: 11 },
+  label: { color: theme.text, fontWeight: "700", marginTop: 12, marginBottom: 4 },
+  text: { color: theme.text, fontSize: 13, lineHeight: 20 },
+  muted: { color: theme.muted, fontSize: 12 },
+  error: { color: theme.up, marginVertical: 6 },
+  note: { borderLeftWidth: 3, borderColor: theme.focus, paddingHorizontal: 10, paddingVertical: 6, marginTop: 8 },
+  noteText: { color: "#f8dfb6", fontSize: 12 },
+  cards: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  card: { minWidth: 260, flexGrow: 1, flexBasis: 260, borderWidth: 1, borderColor: theme.border, borderRadius: 8, padding: 12, gap: 6, backgroundColor: theme.panel2 },
+  dim: { opacity: 0.6 },
+  cardTitle: { color: theme.text, fontWeight: "700", fontSize: 14, flex: 1 },
+  badge: { fontWeight: "800", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 5, overflow: "hidden" },
+  kpis: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginVertical: 8 },
+  kpi: { minWidth: 120, flexGrow: 1, padding: 10, borderWidth: 1, borderColor: theme.border, borderRadius: 7, backgroundColor: theme.panel2, gap: 3 },
+  kpiValue: { fontSize: 19, fontWeight: "700" },
+  gradeRow: { flexDirection: "row", gap: 14, alignItems: "center", marginVertical: 6 },
+  grade: { fontSize: 30, fontWeight: "800", width: 60, height: 60, lineHeight: 60, textAlign: "center", borderRadius: 9, overflow: "hidden" },
+  flex: { flex: 1 },
+  curve: { height: 128, flexDirection: "row", alignItems: "flex-end", backgroundColor: theme.nav, borderRadius: 6, paddingHorizontal: 4, overflow: "hidden" },
+  curveCol: { flex: 1, height: 124 },
+  dot: { position: "absolute", left: 0, right: 0, height: 2, backgroundColor: theme.mint },
+  holdDot: { backgroundColor: theme.muted, opacity: 0.6 },
+  line: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4, borderBottomWidth: 1, borderColor: theme.border },
+  flexText: { flex: 1, color: theme.text, fontSize: 13 },
+  cell: { minWidth: 70, textAlign: "right", fontSize: 13 },
+  cellMuted: { minWidth: 70, textAlign: "right", fontSize: 12, color: theme.muted },
+});

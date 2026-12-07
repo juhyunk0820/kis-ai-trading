@@ -1,14 +1,16 @@
 import { db } from './db.ts';
 import { mode } from './config.ts';
 import { KisClient, type IndexSymbol } from './kis/client.ts';
-import { loadUniverse } from './kis/universe.ts';
+import { loadSectorCodes, loadUniverse } from './kis/universe.ts';
 import { marketClock } from './market-calendar.ts';
+import { tapeSymbols } from './market-tape.ts';
 import type { Instrument, Market, Quote } from './kis/types.ts';
 import {
   type QualityQuote,
   recordQuoteBatch,
   recordBalance,
   recordQuote,
+  saveSectorCodes,
   saveUniverse,
   saveHistory,
   scanItems,
@@ -101,7 +103,15 @@ export class MarketFeed {
       await this.task('universe-' + market, 24 * 3600_000, async () =>
         saveUniverse(await loadUniverse(market)),
       );
+      if (market === 'KR')
+        await this.task('sector-codes', 24 * 3600_000, async () => saveSectorCodes(await loadSectorCodes()));
       if (clock.phase !== 'open') {
+        // The ticker strip's stocks keep fresh daily closes regardless of the rotating universe scan.
+        await this.task('tape-history-' + market, 6 * 3600_000, async () => {
+          for (const t of tapeSymbols.filter((t) => t.market === market && t.kind === 'stock'))
+            await saveHistory({ market, exchange: t.exchange!, symbol: t.symbol, name: t.label },
+              await this.client.daily(market, t.symbol, t.exchange!), new Date());
+        });
         for (const item of await scanItems(market, 4)) {
           try {
             await saveHistory(item, await this.client.daily(market, item.symbol, item.exchange), new Date());
@@ -153,7 +163,9 @@ export class MarketFeed {
         'SELECT market,exchange,symbol,name FROM (SELECT *,row_number() OVER(PARTITION BY market ORDER BY scanned_at DESC NULLS LAST,symbol) n FROM instruments WHERE active) t WHERE n<=12 ORDER BY n,market',
       )
     ).rows;
-    for (const i of [...holdings, ...candidates, ...watch])
+    const tape = tapeSymbols.filter((t) => t.kind === 'stock')
+      .map((t) => ({ market: t.market, exchange: t.exchange!, symbol: t.symbol, name: t.label }));
+    for (const i of [...holdings, ...tape, ...candidates, ...watch])
       if (marketClock(i.market as Market, now).phase === 'open') basket.set(i.market + ':' + i.symbol, i);
     if (mode === 'live' && marketClock('KR', now).phase === 'open') {
       for (const symbol of ['KOSPI', 'KOSDAQ'] as const)

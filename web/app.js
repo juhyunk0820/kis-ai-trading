@@ -5,6 +5,11 @@ const titles = {
   portfolio: "포트폴리오",
   assets: "보유 자산",
   markets: "시장·후보",
+  gurus: "구루 포트폴리오",
+  disclosures: "공시 보드",
+  signals: "시그널",
+  lab: "전략 만들기",
+  library: "전략 보관함",
   strategy: "전략 설정",
   journal: "거래 일지",
   ax: "AX·보고서",
@@ -197,6 +202,10 @@ function signOut() {
   session = "";
   snapshot = null;
   strategyEditor.reset();
+  labView.reset();
+  signalsView.reset();
+  gurusView.reset();
+  disclosuresView.reset();
   marketView.reset();
   archiveView.reset();
   byId("archive").hidden = true;
@@ -213,6 +222,8 @@ function signOut() {
   if (ws) ws.close();
   if (byId("detail").open) byId("detail").close();
   byId("desk").hidden = true;
+  byId("tape").hidden = true;
+  byId("tape").replaceChildren();
   byId("login").hidden = false;
   byId("status").textContent = "개인 홈 서버";
   byId("data").replaceChildren();
@@ -231,6 +242,7 @@ async function login(path, body) {
     byId("password").value = "";
     byId("login").hidden = true;
     byId("desk").hidden = false;
+    byId("tape").hidden = false;
     feedback("");
     navigate("home");
     connect(epoch);
@@ -306,7 +318,7 @@ async function refresh() {
       if (id !== epoch) return;
       const prev = snapshot;
       snapshot = value;
-      if (page === "strategy" && value.canManageStrategy !== true) navigate("home");
+      if (ownerPages.has(page) && value.canManageStrategy !== true) navigate("home");
       if (prev?.canManageStrategy !== value.canManageStrategy) drawMenu();
       drawData();
       if (
@@ -326,23 +338,46 @@ async function refresh() {
     if (id === epoch) loading = false;
   }
 }
+// Renewal IA: pages are grouped under the six top-level menus.
+const ownerPages = new Set(["signals", "strategy", "lab", "library"]);
+// Pages that draw their own section instead of the shared data/actions area.
+const ownSection = new Set([...ownerPages, "gurus", "disclosures"]);
+const menuGroups = [
+  ["홈", ["home"]],
+  ["시그널", ["signals"]],
+  ["전략", ["lab", "library", "strategy"]],
+  ["시장", ["markets", "disclosures", "gurus"]],
+  ["내 투자", ["portfolio", "assets", "journal", "ax"]],
+  ["설정", ["account"]],
+];
 function drawMenu() {
-  byId("menu").innerHTML = Object.entries(titles)
-    .filter(([key]) => key !== "strategy" || snapshot?.canManageStrategy === true)
-    .map(
-      ([key, label]) =>
-        '<button type="button" data-page="' +
-        key +
-        '" ' +
-        (key === page ? 'aria-current="page"' : "") +
-        ">" +
-        esc(label) +
-        "</button>",
-    )
+  const allowed = (key) => !ownerPages.has(key) || snapshot?.canManageStrategy === true;
+  byId("menu").innerHTML = menuGroups
+    .map(([group, keys]) => {
+      const items = keys.filter(allowed);
+      if (!items.length) return "";
+      return (
+        '<p class="nav-group">' +
+        esc(group) +
+        "</p>" +
+        items
+          .map(
+            (key) =>
+              '<button type="button" data-page="' +
+              key +
+              '" ' +
+              (key === page ? 'aria-current="page"' : "") +
+              ">" +
+              esc(titles[key]) +
+              "</button>",
+          )
+          .join("")
+      );
+    })
     .join("");
 }
 function navigate(to) {
-  if (!Object.hasOwn(titles, to) || (to === "strategy" && snapshot?.canManageStrategy !== true)) return;
+  if (!Object.hasOwn(titles, to) || (ownerPages.has(to) && snapshot?.canManageStrategy !== true)) return;
   if (page === "markets" && to !== page) marketView.leave();
   page = to;
   byId("marketIndices").hidden = page !== "markets";
@@ -351,9 +386,17 @@ function navigate(to) {
   byId("heading").textContent = titles[page];
   drawMenu();
   byId("strategy").hidden = page !== "strategy";
-  byId("data").hidden = page === "strategy";
-  byId("actions").hidden = page === "strategy";
+  byId("lab").hidden = page !== "lab" && page !== "library";
+  byId("signals").hidden = page !== "signals";
+  byId("gurus").hidden = page !== "gurus";
+  byId("disclosures").hidden = page !== "disclosures";
+  byId("data").hidden = ownSection.has(page);
+  byId("actions").hidden = ownSection.has(page);
   if (page === "strategy") strategyEditor.open();
+  if (page === "lab" || page === "library") void labView.open(page);
+  if (page === "signals") signalsView.open();
+  if (page === "gurus") gurusView.open();
+  if (page === "disclosures") disclosuresView.open();
   drawData();
   drawActions();
 }
@@ -394,31 +437,6 @@ function chart(points, key, format) {
     "</span></div>"
   );
 }
-function indexTape(s) {
-  const idx = s.quotes.filter(
-    (q) =>
-      q.currency === "POINT" ||
-      ["KOSPI", "KOSDAQ", "COMP", "DJI", "SPX"].includes(q.symbol),
-  );
-  return (
-    '<div class="tickers">' +
-    (idx.length
-      ? idx
-          .map(
-            (q) =>
-              '<div class="ticker"><small>' +
-              esc(q.name) +
-              "</small><strong>" +
-              esc(fmt(q.price)) +
-              "</strong><small>" +
-              esc(q.quality) +
-              "</small></div>",
-          )
-          .join("")
-      : note("주요 지수 수신 대기")) +
-    "</div>"
-  );
-}
 let assetCurrency="KRW";
 function allocationContent(s,compact) {
   const allocation=s.assetAllocation;
@@ -448,7 +466,7 @@ function allocationContent(s,compact) {
 function home(s) {
   const latest = s.orders[0];
   return (
-    indexTape(s) + automationPanel(s.automation) +
+    automationPanel(s.automation) +
     '<div class="grid">' +
     panel(
       "원화 환산 평가액",
@@ -645,9 +663,11 @@ function drawData() {
   const s = snapshot;
   byId("status").textContent = modes[s.mode];
   byId("stamp").textContent = "평가 기준 " + clock(s.asOf);
-  if (page === "strategy") return;
+  tapeView.draw(byId("tape"), s.tape);
+  if (ownSection.has(page)) return;
   if (page === "markets") {
-    byId("marketIndices").innerHTML = indexTape(s);
+    const quotes = tapeView.section(s.tape);
+    if (byId("marketIndices")._markup !== quotes) byId("marketIndices").innerHTML = byId("marketIndices")._markup = quotes;
     marketView.draw(byId("data"), s);
     return;
   }
@@ -901,6 +921,7 @@ function details(kind, id) {
       "<p>" +
       esc(rec.reason) +
       "</p>" +
+      (rec.feedbackNote ? note("반영한 피드백 · " + rec.feedbackNote) : "") +
       refList(rec.evidence);
     if (
       s.mode === "live" &&

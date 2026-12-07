@@ -19,6 +19,7 @@
           <path d="M6 23l7-8 5 3 10-11m-6 0h6v6" /></svg
         ><b>운용 데스크</b>
       </div>
+      <div id="tape" class="tape" role="region" aria-label="시장 시세 띠" hidden></div>
       <span id="status">개인 홈 서버</span>
     </header>
     <main id="login">
@@ -46,15 +47,19 @@
         </div>
       </aside>
       <main class="workspace">
-        <div id="marketIndices" hidden></div>
         <div class="title-row">
           <h1 id="heading"></h1>
           <span id="stamp"></span>
         </div>
+        <div id="marketIndices" hidden></div>
         <section id="chatPage" aria-label="AX 대화 및 보고서" hidden></section>
         <section id="data"></section>
         <section id="archive" hidden aria-label="보관함"></section>
         <section id="actions"></section>
+        <section id="signals" hidden aria-label="시그널"></section>
+        <section id="gurus" hidden aria-label="구루 포트폴리오"></section>
+        <section id="disclosures" hidden aria-label="공시 보드"></section>
+        <section id="lab" hidden aria-label="전략 만들기와 보관함"></section>
         <section id="strategy" hidden aria-label="시장별 전략 편집">
           <div class="strategy-bar">
             <div class="controls strategy-markets" role="group" aria-label="전략 시장">
@@ -132,10 +137,16 @@
       <p id="dialogError" role="alert"></p>
     </dialog>
     <script src="/strategy.js"></script>
+    <script src="/lab.js"></script>
+    <script src="/signals.js"></script>
+    <script src="/gurus.js"></script>
+    <script src="/disclosures.js"></script>
     <script src="/automation.js"></script>
     <script src="/archive.js"></script>
     <script src="/chart.js"></script>
     <script src="/market.js"></script>
+    <script src="/tape.js"></script>
+    <script src="/overview.js"></script>
     <script src="/chat.js"></script>
     <script src="/allocation.js"></script>
     <script src="/app.js"></script>

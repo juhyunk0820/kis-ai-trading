@@ -50,6 +50,17 @@ export async function seedFixture() {
       }
     }
     if ((await c.query("INSERT INTO worker_state(key,value) VALUES('guru-fixture-seeded','true') ON CONFLICT DO NOTHING RETURNING key")).rowCount) await seedGurus(c);
+    // 공시 보드 예시: synthetic report names on fixture instruments; 'demo-' receipts have no DART link.
+    if ((await c.query("INSERT INTO worker_state(key,value) VALUES('disclosure-fixture-seeded','true') ON CONFLICT DO NOTHING RETURNING key")).rowCount)
+      for (const [n, symbol, corp, report, day, category, severity] of [
+        [1, '005930', '삼성전자', '연결재무제표기준영업(잠정)실적(공정공시)', '2026-12-02', null, null],
+        [2, '000660', 'SK하이닉스', '현금ㆍ현물배당결정', '2026-12-02', null, null],
+        [3, '035420', 'NAVER', '주요사항보고서(전환사채권발행결정)', '2026-12-02', 'dilution', 'caution'],
+        [4, '035420', 'NAVER', '임원ㆍ주요주주특정증권등소유상황보고서', '2026-12-02', null, null],
+        [5, '005930', '삼성전자', '기업설명회(IR)개최(안내공시)', '2026-12-01', null, null],
+      ] as const)
+        await c.query(`INSERT INTO disclosures(receipt_no,market,symbol,corp_name,report_name,filer,received_date,category,severity)
+          VALUES($1,'KR',$2,$3,$4,$3,$5,$6,$7) ON CONFLICT DO NOTHING`, ['demo-' + n, symbol, corp, report, day, category, severity]);
     const batchSeed = await c.query("INSERT INTO worker_state(key,value) VALUES('ax-batch-fixture','true') ON CONFLICT DO NOTHING RETURNING key");
     if (batchSeed.rowCount) {
       await c.query("INSERT INTO instruments(market,symbol,exchange,name,english_name) VALUES('US','AMD','NASD','AMD','Advanced Micro Devices') ON CONFLICT DO NOTHING");

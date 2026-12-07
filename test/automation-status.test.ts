@@ -67,3 +67,15 @@ test('missed paper planning can recover briefly after the exchange opens', () =>
     assert.equal(isPlanningWindow(marketClock('KR',t),t,false),live);
   }
 });
+
+test('AI 재량 게이트가 닫히면 이유와 보류 건수를 보여 준다', () => {
+  const reason = 'AI 재량 매수 정지 · 최근 90일 매수 30건 · 5거래일 평균 -2.5% · 오른 비율 30%';
+  const view = presentMarketAutomation({...trades,candidates:2},session,[
+    {key:'plan-KR-2026-12-04',value:{picks:2,shortlist:40,aiGate:{status:'stopped',reason}}},
+    {key:'execution-KR',value:{day:'2026-12-04',ok:true,holds:{aigate:2}}},
+  ],now);
+  assert.ok(view.details.includes(reason));
+  assert.match(view.details.join(' '),/AI 재량 매수 정지로 보류 2건/);
+  const open = presentMarketAutomation(trades,session,[{key:'plan-KR-2026-12-04',value:{picks:1,shortlist:40,aiGate:{status:'ok',reason:'AI 재량 매수 정상'}}}],now);
+  assert.ok(!open.details.join(' ').includes('AI 재량'));
+});

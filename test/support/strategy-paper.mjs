@@ -111,6 +111,12 @@ try {
   available=2;
   await tradeSession(gw,'paper','KR','2026-12-03');
   assert.equal(sends,1,'an unsubmitted owner request cannot become a scheduled strategy order');
+  // AI 재량 매수 정지: a stopped pre-open buy stays on record but is never sent.
+  await db.query(`INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,ai_gate)
+    VALUES('D-gate-stopped','KR','000660','SK하이닉스','KOSPI','2026-12-03','buy',1,100000,'게이트 시험','stopped')`);
+  assert.deepEqual(await tradeSession(gw,'paper','KR','2026-12-03'),{aigate:1});
+  assert.equal(sends,1,'a stopped AI buy is held, not sent');
+  await db.query("DELETE FROM candidates WHERE id='D-gate-stopped'");
   const fourth=await chat(request,true,'thread-test-owner','request-buy-004');
   await db.query("UPDATE chat_actions SET expires_at=now()-interval '1 second' WHERE message_id=$1",[fourth.id]);
   assert.equal((await changeChatAction(fourth.id,true,runtime)).body.action.status,'expired');

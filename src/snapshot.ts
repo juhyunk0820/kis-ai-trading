@@ -33,7 +33,7 @@ export async function snapshot() {
     );
     const tape = await marketTape(c, v?.holdings ?? []);
     const candidates = (await c.query(
-      `SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,origin,strategy_version AS "strategyVersion",feedback_note AS "feedbackNote",trading_date::text AS "tradingDate"
+      `SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,origin,strategy_version AS "strategyVersion",feedback_note AS "feedbackNote",ai_gate AS "aiGate",trading_date::text AS "tradingDate"
        FROM candidates WHERE origin='strategy' OR $1='live' ORDER BY created_at DESC LIMIT 100`, [mode],
     )).rows;
     const reports = await q(

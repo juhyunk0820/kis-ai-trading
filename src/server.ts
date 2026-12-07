@@ -1,5 +1,6 @@
 import { marketOverview } from './market-overview.ts';
 import { parseStrategy, templates } from './strategy-parse.ts';
+import { decideSignal, expireSignals, generateSignals, listSignals } from './signals.ts';
 import { createStrategy, LabError, listStrategies, readRun, readStrategy, runBacktest, updateStrategy } from './strategy-lab.ts';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -7,7 +8,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { authorized, authorizedReportReader, createSession, revoke, validPassword } from './auth.ts';
 import { db, initDb, transaction } from './db.ts';
 import { credentials, demoEnabled, mode, port } from './config.ts';
-import { snapshot } from './snapshot.ts';
+import { audit, snapshot } from './snapshot.ts';
 import { runAction, startWorker } from './service.ts';
 import { publishedLabReports } from './report-store.ts';
 import { startReportWorker } from './report-worker.ts';
@@ -77,7 +78,7 @@ export class InputError extends Error {
 }
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
-const webAssets = new Set(['/', '/app.js', '/lab.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
+const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
   '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/chat.js', '/chat.css', '/allocation.js', '/tape.js', '/overview.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
@@ -161,6 +162,22 @@ const server = http.createServer(async (req, res) => {
       const article = await db.query('SELECT id,title,summary,source_url AS url,as_of AS "asOf" FROM research WHERE id=$1', [path.slice('/api/news/'.length)]);
       return reply(res, article.rowCount ? 200 : 404, article.rows[0] ?? {error:'보관된 기사를 찾을 수 없습니다.'});
     }
+    if (path === '/api/signals' && method === 'GET') {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'시그널은 오너 로그인이 필요합니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      await expireSignals(db);
+      return reply(res, 200, await listSignals(db, {market: q.get('market'), tab: q.get('tab')}));
+    }
+    const signalRoute = /^\/api\/signals\/(\d{1,18})$/.exec(path ?? '');
+    if (signalRoute) {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'시그널은 오너 로그인이 필요합니다.'});
+      if (method !== 'POST') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      const input = await body(req, 4096);
+      const result = await transaction((c) => decideSignal(c, signalRoute[1], input));
+      await audit('signal.' + result.status, signalRoute[1]);
+      changed();
+      return reply(res, 200, result);
+    }
     // 전략 만들기·백테스트·보관함 (owner only: rules and results describe the owner's trading).
     if (path === '/api/strategies/templates' && method === 'GET') {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
@@ -188,6 +205,9 @@ const server = http.createServer(async (req, res) => {
       const input = await body(req, 64 * 1024);
       const result = kind === 'backtests' ? await transaction((c) => runBacktest(c, input))
         : await transaction((c) => (id ? updateStrategy(c, id, input) : createStrategy(c, input)));
+      // Switching a strategy on (or changing its symbols) proposes signals from the newest closed bar right away.
+      if (kind === 'strategies' && id && 'status' in result && result.status === 'signal')
+        await transaction((c) => generateSignals(c, result.market, new Date(), id));
       changed();
       return reply(res, id || kind === 'backtests' ? 200 : 201, result);
     }

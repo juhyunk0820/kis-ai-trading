@@ -146,7 +146,11 @@ const labView = (() => {
       '<div class="lab-block"><div class="split"><h3>거래 목록 <small>' + trades.length + "건</small></h3>" + (trades.length ? '<button type="button" data-act="csv">CSV 내려받기</button>' : "") + "</div>" +
       (trades.length ? dataRows(["진입", "진입가", "청산", "청산가", "수익률", "사유"], trades.slice(0, 50).map((t) => [esc(t.entryDay), num(t.entryPrice), esc(t.exitDay), num(t.exitPrice),
         '<span class="' + tone(t.returnPct) + '">' + pct(t.returnPct) + "</span>", reasonNames[t.reason] ?? t.reason])) : note("이 기간에 조건을 만족한 매매가 없습니다.")) + "</div>" +
-      '<div class="lab-block"><h3>실전 비교</h3>' + note("이 전략을 시그널로 켜면 실제 체결 성과가 이 결과와 나란히 쌓입니다.") + "</div></section>";
+      '<div class="lab-block"><h3>시그널로 켜기</h3><p class="meta">켜면 장 마감 뒤 저장된 일봉으로 조건을 확인해 시그널 화면에 매수·매도 제안을 올립니다. 주문은 채택해야만 나갑니다.</p>' +
+      '<div class="controls"><label>종목 코드(쉼표로 구분, 최대 30개)<input id="labSignalSymbols" value="' + esc(st.signalSymbols ?? run.symbol) + '"></label>' +
+      '<button type="button" class="primary" data-act="signalOn"' + (st.busy ? " disabled" : "") + ">시그널로 켜기</button>" +
+      (st.draft?.status === "signal" ? '<button type="button" data-act="signalOff">시그널 끄기</button>' : "") + "</div></div>" +
+      '<div class="lab-block"><h3>실전 비교</h3>' + note("시그널을 채택해 체결된 성과가 이 결과와 나란히 쌓입니다.") + "</div></section>";
   }
 
   // ---------- library ----------
@@ -185,6 +189,7 @@ const labView = (() => {
     if (v("labSymbol") != null) st.symbol = v("labSymbol").trim().toUpperCase();
     if (v("labYears") != null) st.years = v("labYears");
     if (v("labTest") != null) st.testShare = v("labTest");
+    if (v("labSignalSymbols") != null) st.signalSymbols = v("labSignalSymbols");
     if (st.json != null && v("labJson") != null) st.json = v("labJson");
   }
   async function act(name, fn) {
@@ -219,7 +224,8 @@ const labView = (() => {
       const id = b.dataset.open, runId = b.dataset.run;
       void act("open", async () => {
         const s = await request("/api/strategies/" + id);
-        st.draft = { id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [] };
+        st.draft = { id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status };
+        st.signalSymbols = s.signalSymbols?.length ? s.signalSymbols.join(", ") : null;
         st.prompt = s.prompt; st.market = s.market; st.json = null;
         st.run = runId ? await request("/api/backtests/" + runId) : null;
         if (st.run) { st.symbol = st.run.symbol; }
@@ -261,6 +267,15 @@ const labView = (() => {
         st.run = await request("/api/backtests", { strategyId: d.id, symbol: st.symbol || (d.rules.market === "KR" ? "005930" : "AAPL"), years: Number(st.years), testShare: Number(st.testShare) });
         d.questions = [];
       }).then((ok) => { if (ok && st.run) document.getElementById("labResult")?.scrollIntoView({ behavior: "smooth", block: "start" }); });
+      return;
+    }
+    if ((name === "signalOn" || name === "signalOff") && st.draft?.id) {
+      const symbols = (st.signalSymbols ?? st.run?.symbol ?? "").split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
+      void act("signal", async () => {
+        const s = await request("/api/strategies/" + st.draft.id, name === "signalOn" ? { status: "signal", signalSymbols: symbols } : { status: "paused" });
+        st.draft.status = s.status;
+        if (name === "signalOn") navigate("signals");
+      });
       return;
     }
     if (name === "csv" && st.run) {

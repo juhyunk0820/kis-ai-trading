@@ -1132,3 +1132,21 @@ select {
 .lab-card p {
   margin: 0;
 }
+
+/* 시그널 */
+#signals:not([hidden]) { display: grid; gap: 14px; }
+.sig-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); gap: 12px; margin-top: 12px; }
+.sig-card { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: grid; gap: 8px; background: var(--surface-2, #1d3049); }
+.sig-card p { margin: 0; }
+.sig-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 700; }
+.sig-badge.buy { background: rgba(242, 97, 109, 0.2); color: var(--up, #f2616d); }
+.sig-badge.sell { background: rgba(92, 155, 255, 0.2); color: var(--down, #5c9bff); }
+.sig-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; }
+.sig-numbers b { font-size: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sig-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.sig-head strong { font-size: 17px; }
+.sig-head .meta { white-space: nowrap; }
+.sig-card .grade-badge { display: inline-flex; align-items: center; justify-content: center; width: auto; height: auto; min-width: 20px; padding: 0 6px; font-size: 12px; line-height: 18px; vertical-align: middle; }
+.sig-numbers div { display: grid; gap: 2px; }
+.sig-edit input { width: 120px; }
+[role="tab"][aria-selected="true"] { border-color: var(--mint); color: white; }

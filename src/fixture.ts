@@ -50,6 +50,17 @@ export async function seedFixture() {
       }
     }
     if ((await c.query("INSERT INTO worker_state(key,value) VALUES('guru-fixture-seeded','true') ON CONFLICT DO NOTHING RETURNING key")).rowCount) await seedGurus(c);
+    // 재무 체력 예시: invented annual figures, labelled as such in the source line.
+    if ((await c.query("INSERT INTO worker_state(key,value) VALUES('financial-fixture-seeded','true') ON CONFLICT DO NOTHING RETURNING key")).rowCount) {
+      const y = (year: number, revenue: number, operatingIncome: number, netIncome: number, assets: number, liabilities: number, currentAssets: number, currentLiabilities: number, capital: number | null, operatingCashFlow: number | null) =>
+        ({ year, revenue, operatingIncome, netIncome, assets, liabilities, equity: assets - liabilities, currentAssets, currentLiabilities, capital, operatingCashFlow });
+      for (const [market, symbol, unit, years] of [
+        ['KR', '005930', 'KRW', [y(2025, 3.1e14, 3.4e13, 3.3e13, 5.2e14, 1.1e14, 2.2e14, 8.0e13, 9.0e11, null), y(2024, 2.9e14, 3.2e13, 3.4e13, 4.9e14, 1.0e14, 2.1e14, 7.6e13, 9.0e11, null)]],
+        ['US', 'AAPL', 'USD', [y(2025, 4.0e11, 1.3e11, 1.1e11, 3.6e11, 2.9e11, 1.5e11, 1.6e11, null, 1.2e11), y(2024, 3.9e11, 1.2e11, 9.4e10, 3.6e11, 3.1e11, 1.5e11, 1.8e11, null, 1.2e11)]],
+      ] as const)
+        await c.query(`INSERT INTO financial_snapshots(market,symbol,data,fetched_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
+          [market, symbol, JSON.stringify({ market, unit, source: '합성 예시 수치 · 실제 재무제표 아님', basis: '연결', years }), fixtureAt]);
+    }
     // 공시 보드 예시: synthetic report names on fixture instruments; 'demo-' receipts have no DART link.
     if ((await c.query("INSERT INTO worker_state(key,value) VALUES('disclosure-fixture-seeded','true') ON CONFLICT DO NOTHING RETURNING key")).rowCount)
       for (const [n, symbol, corp, report, day, category, severity] of [

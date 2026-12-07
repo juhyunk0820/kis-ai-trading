@@ -24,6 +24,7 @@ import { changeChatAction } from './chat-actions.ts';
 import { chartPage, ChartInputError } from './chart.ts';
 import { listGurus, readGuru } from './gurus.ts';
 import { disclosureBoard } from './disclosure-board.ts';
+import { financialHealth } from './financials.ts';
 
 const peers = new Map<WebSocket, string>();
 let notification: NodeJS.Timeout | undefined;
@@ -230,7 +231,7 @@ const server = http.createServer(async (req, res) => {
       if (method !== 'GET') return reply(res, 405, {error:'시장 개관 조회 전용입니다.'});
       return reply(res, 200, await marketOverview(db, overviewRoute[1] as 'KR' | 'US'));
     }
-    const marketRoute = /^\/api\/market\/(KR|US)(?:\/([A-Za-z0-9.\-]{1,24})(?:\/(book|sources|chart))?)?$/.exec(path ?? '');
+    const marketRoute = /^\/api\/market\/(KR|US)(?:\/([A-Za-z0-9.\-]{1,24})(?:\/(book|sources|chart|health))?)?$/.exec(path ?? '');
     if (marketRoute) {
       if (method !== 'GET') return reply(res, 405, {error:'종목 조회 전용입니다.'});
       const market = marketRoute[1] as 'KR' | 'US';
@@ -239,6 +240,10 @@ const server = http.createServer(async (req, res) => {
         const query = new URL(req.url!, 'http://localhost').searchParams.get('q') ?? '';
         if (query.length > 100) return reply(res, 400, {error:'검색어는 100자 이내로 입력하세요.'});
         return reply(res, 200, await searchInstruments(market, query));
+      }
+      if (marketRoute[3] === 'health') {
+        const secrets = await credentials();
+        return reply(res, 200, await financialHealth(db, market, symbol, {dartKey: secrets.dart?.apiKey ?? null, secAgent: process.env.SEC_USER_AGENT?.trim() || null, fixture: mode === 'fixture'}));
       }
       if (marketRoute[3] === 'sources') {
         const [sources, news] = await Promise.all([marketSources(market, symbol), newsForInstrument(db, market, symbol)]);

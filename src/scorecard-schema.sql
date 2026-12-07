@@ -14,3 +14,5 @@ ALTER TABLE strategies ADD COLUMN IF NOT EXISTS paused_reason text;
 ALTER TABLE strategies ADD COLUMN IF NOT EXISTS paused_at timestamptz;
 -- The AI pre-open decision's own note on which feedback it used (display only).
 ALTER TABLE candidates ADD COLUMN IF NOT EXISTS feedback_note text;
+-- AI 재량 게이트 (src/ai-gate.ts) at decision time: 'reduced' buys were halved, 'stopped' buys are kept but never sent.
+ALTER TABLE candidates ADD COLUMN IF NOT EXISTS ai_gate text;

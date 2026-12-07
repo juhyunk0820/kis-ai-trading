@@ -117,10 +117,11 @@ const strategyEditor = (() => {
     const prices = (n) => fmt(n) + (t.market === "KR" ? "원" : " USD");
     return panel(title, note("대상 거래일 " + t.day + " · " + t.model + " · 선택 " + t.picks.length + "종목") +
       (t.feedbackUsed ? note("반영한 피드백 · " + t.feedbackUsed) : "") +
+      (t.aiGate && (t.aiGate.status === "reduced" || t.aiGate.status === "stopped") ? note(t.aiGate.reason) : "") +
       (t.picks.length ? dataRows(["종목", "판단", "수량", "지정가", "판단 이유"],
         t.picks.map((item) => [
           esc(item.company) + " · " + esc(item.symbol), esc(marketName(item.side)),
-          esc(fmt(item.quantity)), esc(prices(item.price)) + " (" + esc(percent(item.limitPct)) + ")", esc(item.reason),
+          esc(fmt(item.quantity)) + (item.gate === "stopped" ? " (정지 · 주문 안 함)" : item.gate === "reduced" ? " (절반 적용)" : ""), esc(prices(item.price)) + " (" + esc(percent(item.limitPct)) + ")", esc(item.reason),
         ])) : note("이번 테스트에서는 매수·매도할 종목을 선택하지 않았습니다.")));
   }
   function status(s) {

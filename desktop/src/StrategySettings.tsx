@@ -280,9 +280,10 @@ function MarketEditor({market, session, onExpired, active, fixture}: OwnerProps 
       {decision && <Box title={decision.simulated ? "합성 판단 테스트 결과" : "GPT 판단 테스트 결과"}>
         <Text style={s.note}>{marketLabels[decision.market]} 거래일 {decision.day} · {decision.model} · {decision.picks.length}종목</Text>
         {decision.feedbackUsed ? <Text selectable style={s.note}>반영한 피드백 · {decision.feedbackUsed}</Text> : null}
+        {decision.aiGate && (decision.aiGate.status === "reduced" || decision.aiGate.status === "stopped") ? <Text style={s.note}>{decision.aiGate.reason}</Text> : null}
         {decision.picks.length === 0 ? <Text style={s.text}>매수·매도 제안이 없습니다.</Text> : decision.picks.map(pick => (
           <View key={pick.ref} style={s.candidate}>
-            <Text selectable style={s.label}>{pick.company} · {pick.symbol} · {pick.side === "buy" ? "매수" : "매도"} {pick.quantity}주</Text>
+            <Text selectable style={s.label}>{pick.company} · {pick.symbol} · {pick.side === "buy" ? "매수" : "매도"} {pick.quantity}주{pick.gate === "stopped" ? " (정지 · 주문 안 함)" : pick.gate === "reduced" ? " (절반 적용)" : ""}</Text>
             <Text style={s.note}>지정가 {pick.price.toLocaleString("ko-KR", {maximumFractionDigits: 4})}{market === "KR" ? "원" : " USD"} · 기준 종가 대비 {pick.limitPct}%</Text>
             <Text selectable style={s.text}>{pick.reason}</Text>
           </View>

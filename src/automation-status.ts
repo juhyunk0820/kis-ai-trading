@@ -41,6 +41,7 @@ export function automationSession(market: Market, now: Date) {
 const holdsDescription: Record<string,string> = {
   power: '매매 가능 수량 확인', quote: '최신 시세 확인', blocked: '주문 조건 재확인',
   closed: '정규장 종료', invalid: '수량·지정가 검증', risk: '위험 공시로 매수 보류',
+  aigate: 'AI 재량 매수 정지로 보류',
 };
 
 export function presentMarketAutomation(
@@ -76,6 +77,8 @@ export function presentMarketAutomation(
   const details: string[] = [];
   if (typeof marker?.value?.shortlist === 'number')
     details.push('1차 검토 ' + marker.value.shortlist + '종목 · GPT 최종 선정 ' + pickCount + '종목');
+  const gate = marker?.value?.aiGate;
+  if (gate && (gate.status === 'reduced' || gate.status === 'stopped') && typeof gate.reason === 'string') details.push(gate.reason);
   if (orderNotes.length) details.push(orderNotes.join(' · '));
   if (!execution && !decisionNote && legacy?.value?.ok === false && legacy.updatedAt)
     details.push('이전 점검 기록 (' + timestamp(legacy.updatedAt) + ') ' + legacy.value.message);

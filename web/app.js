@@ -81,6 +81,10 @@ const go = (key, title) =>
   esc(title) +
   "</button>";
 const note = (text) => '<p class="meta">' + esc(text) + "</p>";
+const gateNotes = {
+  reduced: "AI 재량 매수 축소 · 최근 매수 성과가 기준 미달이라 수량을 절반으로 줄였습니다.",
+  stopped: "AI 재량 매수 정지 · 주문하지 않고 성과 채점용으로만 기록합니다.",
+};
 const panel = (title, body, action = "") =>
   '<section class="panel"><div class="panel-head"><h2>' +
   esc(title) +
@@ -922,6 +926,7 @@ function details(kind, id) {
       esc(rec.reason) +
       "</p>" +
       (rec.feedbackNote ? note("반영한 피드백 · " + rec.feedbackNote) : "") +
+      (gateNotes[rec.aiGate] ? note(gateNotes[rec.aiGate]) : "") +
       refList(rec.evidence);
     if (
       s.mode === "live" &&

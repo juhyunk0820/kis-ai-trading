@@ -128,14 +128,16 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
   }
 }
 export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',market:Market,day:string,clock=()=>new Date()){
-  const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate",c.origin
+  const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate",c.origin,c.ai_gate
     FROM candidates c LEFT JOIN orders o ON o.candidate_id=c.id LEFT JOIN live_approvals a ON a.candidate_id=c.id
     WHERE c.market=$1 AND c.trading_date=$2 AND (o.id IS NULL OR o.status='not_sent')
       AND (c.origin IN ('strategy','signal') OR $3='live') AND ($3='paper' OR a.expires_at>now()) ORDER BY c.created_at,c.id`,[market,day,account]);
   const holds: Record<string,number> = {};
   // A risk filing published after the pre-open decision still stops the automatic buy before it is sent.
   const risky = market==='KR' ? await riskFlags(db,r.rows.filter(x=>x.side==='buy'&&x.origin==='strategy').map(x=>x.symbol),day) : new Map();
-  for (const {origin,...row} of r.rows) {
+  for (const {origin,ai_gate,...row} of r.rows) {
+    // AI 재량 매수 정지: the decision stays on record (and is scored) but is never sent.
+    if (origin==='strategy'&&row.side==='buy'&&ai_gate==='stopped') { holds.aigate = (holds.aigate ?? 0) + 1; continue; }
     if (origin==='strategy'&&row.side==='buy'&&risky.has(row.symbol)) { holds.risk = (holds.risk ?? 0) + 1; continue; }
     const status = await sendIntent(gw,account,row as Intent,clock);
     if (['invalid','power','quote','blocked','closed'].includes(status)) holds[status] = (holds[status] ?? 0) + 1;

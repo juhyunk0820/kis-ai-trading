@@ -1,5 +1,6 @@
 import { listEvents } from './events.ts';
 import { marketOverview } from './market-overview.ts';
+import { coverage } from './history.ts';
 import { parseStrategy, templates } from './strategy-parse.ts';
 import { decideSignal, expireSignals, generateSignals, listSignals } from './signals.ts';
 import { createStrategy, LabError, listStrategies, readRun, readStrategy, runBacktest, updateStrategy } from './strategy-lab.ts';
@@ -286,6 +287,12 @@ const server = http.createServer(async (req, res) => {
         await transaction((c) => generateSignals(c, result.market, new Date(), id));
       changed();
       return reply(res, id || kind === 'backtests' ? 200 : 201, result);
+    }
+    if (path === '/api/data/coverage') {
+      // 데이터 수집 범위: stored daily history depth per market and the major indices' daily bars.
+      if (method !== 'GET') return reply(res, 405, {error:'데이터 수집 범위 조회 전용입니다.'});
+      const m = new URL(req.url!, 'http://localhost').searchParams.get('market');
+      return reply(res, 200, await coverage(m === 'KR' || m === 'US' ? m : null));
     }
     const overviewRoute = /^\/api\/market-overview\/(KR|US)$/.exec(path ?? '');
     if (overviewRoute) {

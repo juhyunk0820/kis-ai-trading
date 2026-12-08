@@ -16,6 +16,7 @@ import { weeklyReview } from './weekly-review.ts';
 import { planSession } from './strategy.ts';
 import { collectDisclosures } from './dart.ts';
 import { collectGurus, mapCusips } from './gurus.ts';
+import { backfillTick, refreshIndices, reportProgress } from './history.ts';
 
 let current: KisClient | null = null;
 export function currentBroker() {
@@ -143,6 +144,10 @@ export async function startWorker(changed: () => void) {
     }
     if (closed || leader !== owner) return;
     await data.tick(now);
+    // 과거 일봉 채우기: one KIS call per turn while a market is closed; index bars after each close.
+    await data.task('history-backfill', 2_500, async () => { await backfillTick(data.client, now); });
+    await data.task('index-history', 6 * 3600_000, () => refreshIndices(data.client, now));
+    await data.task('history-progress', 10 * 60_000, () => reportProgress(now));
     await data.task('headlines', 2 * 3600_000, collectHeadlines);
     const dartKey = secrets.dart?.apiKey;
     if (typeof dartKey === 'string' && /^[0-9A-Za-z]{40}$/.test(dartKey))

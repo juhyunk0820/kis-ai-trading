@@ -85,3 +85,23 @@ registerActions(strategyAdopt);
 - 대화 탭은 AX 화면과 같은 대화방을 씁니다. 웹은 대화방 요소를 패널로 옮기고 "전체 화면"을 누르면 AX 화면으로 되돌립니다.
 - 패널에서 보낸 질문에는 지금 보는 화면(`context`: page, title, market, symbol, name)이 붙습니다. 서버는 `screenContext`로 값을 검사하고, "이거/이 종목/얘"로 시작하는 질문은 고른 종목 이름으로 바꿔 읽습니다(`withScreenSymbol`). 근거 목록에는 "지금 보는 화면"이 붙습니다.
 - 알림 탭은 `GET /api/events`를 20초마다 읽습니다. info보다 높은 새 이벤트 수를 버튼 배지로 보여 주고, 주문·보고서·시그널·전략 이벤트는 해당 화면을 엽니다.
+
+## 총괄 AI 도구 호출 (`src/ax-supervisor.ts`)
+
+오너가 AX 대화에서 묻는 말 가운데 문장 명령(`parseChatCommand`)으로 바로 처리되지 않는 것은 총괄 AI가 답합니다. 총괄 AI는 등록부의 도구를 씁니다.
+
+- 조회 도구(`AxTool`)는 바로 실행하고, 결과에 근거 id `T-1`, `T-2`…를 붙여 모델에 돌려줍니다. 답변의 근거 목록에 "도구 · 이름"으로 나옵니다.
+- 작업 카드(`AxAction`)는 `card_<이름>` 도구로 보입니다. 부르면 카드 초안만 저장하고, 실행은 오너가 카드 버튼을 눌러야 합니다. 한 대화 차례에 카드는 하나입니다. 모델에는 오너가 분명히 요청했을 때만 카드를 만들라고 지시합니다.
+- 카드가 초안 때 고정해야 하는 값(설정 버전, 조회한 지정가 등)은 `AxCard.pin`에 담고, 실행 때 `input.pin`으로 받습니다. 그 사이 설정이 바뀌었으면 실행하지 않습니다.
+- 요청은 저장하지 않는 방식(`store: false`)이라 차례마다 이전 도구 호출과 결과를 함께 보냅니다(`askModelWithTools`, 최대 5차례 뒤에는 도구 없이 답하게 함).
+
+지금 등록된 것:
+
+| 종류 | 이름 | 모듈 |
+| --- | --- | --- |
+| 조회 | `events_recent`, `orders_recent`, `proposals_pending`, `controls_get`, `portfolio_latest`, `reports_recent`, `report_read`, `candidates_recent` | `src/ax-tools.ts` |
+| 조회 | `data_coverage` | `src/history.ts` |
+| 카드 | `proposal_accept`, `proposal_dismiss`, `mandate_set` | `src/ax-tools.ts` |
+| 카드 | `order_place`, `controls_change` | `src/chat-actions.ts` |
+
+돈이 움직이는 카드(`moneyMoving`: 주문, 제안 확인, 위임 한도 변경)는 실전 계좌에서 카드 안에 오너 비밀번호를 받습니다.

@@ -15,7 +15,7 @@ import {riskFlags} from './dart.ts';
 import {validPassword} from './auth.ts';
 import type {Market} from './kis/types.ts';
 import './ax-tools.ts';
-import {axAction,checkInput,AxActionError,type AxContext} from './ax-registry.ts';
+import {axAction,checkInput,registerActions,AxActionError,type AxAction,type AxContext} from './ax-registry.ts';
 import {approveChatBatch,chatBatchViews,orderLabels,processNextChatBatch,storeChatBatch,type AxItemDraft,type AxItemView,type AxOrder} from './chat-batch.ts';
 
 type Order = AxOrder;
@@ -145,6 +145,20 @@ async function batchDraft(command:Extract<ReturnType<typeof parseChatCommand>,{k
   return items;
 }
 
+type Control = 'pause'|'resume'|'halt'|'unhalt';
+/** Card for 자율 주문 일시중지·재개 or 비상 정지·해제, or the sentence saying it is already so. */
+async function controlDraft(kind:Control):Promise<Draft|string> {
+  const row=(await db.query('SELECT running,halted,settings_version::text AS version FROM settings')).rows[0];
+  if (kind==='halt'||kind==='unhalt') {
+    const halt=kind==='halt';
+    if (halt===row.halted) return '현재 비상 정지가 이미 '+(halt?'걸려':'풀려')+' 있습니다.';
+    return {title:halt?'비상 정지':'비상 정지 해제',description:modeName[mode]+' · '+(halt?'자율·지시 주문을 모두 멈추고 접수된 주문의 체결 대사만 계속합니다.':'지시 주문을 다시 받습니다. 자율 주문은 자율 주문 허용 설정을 따릅니다.'),confirmLabel:'승인 · '+(halt?'비상 정지':'해제'),payload:{kind,version:row.version}};
+  }
+  const resume=kind==='resume';
+  if (resume===row.running) return '현재 자율 주문은 이미 '+(resume?'허용':'일시중지')+' 상태입니다.';
+  return {title:resume?'자율 주문 재개':'자율 주문 일시중지',description:modeName[mode]+' · '+(resume?'장전 판단과 자율 주문을 다시 허용합니다.':'AI·규칙이 정한 자율 주문을 멈춥니다. 대화로 지시한 주문과 체결 대사는 계속합니다.'),confirmLabel:'승인 · '+(resume?'재개':'일시중지'),payload:{kind,version:row.version}};
+}
+
 export async function routeChatAction(question:string, turn:{threadId:string;messageId:string}) {
   if (/^(?:승인|거부|취소|확인)[.!]?$/u.test(question.trim())) return say('해당 요청에 표시된 승인 또는 거부 버튼을 선택하세요.');
   const command = parseChatCommand(question);
@@ -163,17 +177,10 @@ export async function routeChatAction(question:string, turn:{threadId:string;mes
     if (command.kind==='order') draft=await draftOrder(command);
     else if (command.kind==='strategy') draft=await draftStrategy(command.market,command.instruction);
     else if (command.kind==='report') draft={title:'포트폴리오 평가서 발행',description:modeName[mode]+'의 계좌 자료로 평가서를 발행하고 보관함에 저장합니다.'+(mode==='fixture'?'':' 등록된 GPT 모델을 호출합니다.'),confirmLabel:'승인 · 평가서 발행',payload:{kind:'report'}};
-    else if (command.kind==='halt'||command.kind==='unhalt') {
-      const row=(await db.query('SELECT halted,settings_version::text AS version FROM settings')).rows[0];
-      const halt=command.kind==='halt';
-      if (halt===row.halted) return say('현재 비상 정지가 이미 '+(halt?'걸려':'풀려')+' 있습니다.');
-      draft={title:halt?'비상 정지':'비상 정지 해제',description:modeName[mode]+' · '+(halt?'자율·지시 주문을 모두 멈추고 접수된 주문의 체결 대사만 계속합니다.':'지시 주문을 다시 받습니다. 자율 주문은 자율 주문 허용 설정을 따릅니다.'),confirmLabel:'승인 · '+(halt?'비상 정지':'해제'),payload:{kind:command.kind,version:row.version}};
-    }
     else {
-      const row=(await db.query('SELECT running,settings_version::text AS version FROM settings')).rows[0];
-      const resume=command.kind==='resume';
-      if (resume===row.running) return say('현재 자율 주문은 이미 '+(resume?'허용':'일시중지')+' 상태입니다.');
-      draft={title:resume?'자율 주문 재개':'자율 주문 일시중지',description:modeName[mode]+' · '+(resume?'장전 판단과 자율 주문을 다시 허용합니다.':'AI·규칙이 정한 자율 주문을 멈춥니다. 대화로 지시한 주문과 체결 대사는 계속합니다.'),confirmLabel:'승인 · '+(resume?'재개':'일시중지'),payload:{kind:command.kind,version:row.version}};
+      const control=await controlDraft(command.kind);
+      if (typeof control==='string') return say(control);
+      draft=control;
     }
   } catch(e) {
     return say(e instanceof StrategyError || e instanceof ModelRequestError ? e.message : '계좌 또는 시세 자료를 조회하지 못했습니다. 잠시 후 다시 요청해 주세요.');
@@ -203,7 +210,7 @@ export async function draftActionCard(turn:{threadId:string;messageId:string}, n
   await db.query(`INSERT INTO chat_actions(message_id,account_mode,title,description,confirm_label,payload,expires_at)
     SELECT id,$3,$4,$5,$6,$7,now()+make_interval(secs=>$8) FROM chat_messages WHERE id=$1 AND thread_id=$2
     ON CONFLICT(message_id) DO NOTHING`,[turn.messageId,turn.threadId,mode,card.title,card.description,card.confirmLabel,
-    JSON.stringify({kind:'action',name,input,moneyMoving:action.moneyMoving}),expires]);
+    JSON.stringify({kind:'action',name,input:card.pin===undefined?input:{...input,pin:card.pin},moneyMoving:action.moneyMoving}),expires]);
   const view=(await getChatActions([turn.messageId])).get(turn.messageId);
   if (!view) throw Error('대화의 작업 요청을 저장할 수 없습니다.');
   return view;
@@ -264,7 +271,8 @@ async function executeApproved(id:string,payload:Payload,runtime:Runtime) {
     const action=axAction(payload.name);
     if (!action) throw new CommandError('이 작업은 더 이상 지원하지 않습니다.');
     const ctx:AxContext={mode:account,owner:true,now:runtime.now};
-    return await action.execute(payload.input,{...ctx,cardId:id});
+    // gateway: the broker the order cards send through (order_place reads it).
+    return await action.execute(payload.input,{...ctx,cardId:id,gateway:runtime.gateway} as AxContext&{cardId:string});
   }
   if (payload.kind==='report') {
     const reportId=await makeReport('R-AX-'+id);
@@ -274,25 +282,29 @@ async function executeApproved(id:string,payload:Payload,runtime:Runtime) {
     const saved=await saveStrategy(payload.market,payload.version,payload.settings);
     return marketName[payload.market]+' 전략 v'+saved.version+' 저장 완료. 다음에 시작하는 장전 판단부터 적용됩니다.';
   }
-  if (payload.kind==='halt'||payload.kind==='unhalt') {
-    const halt=payload.kind==='halt';
+  return await executeControl(payload.kind,payload.version,id,account);
+}
+
+async function executeControl(kind:Control,version:string,id:string,account:Mode) {
+  if (kind==='halt'||kind==='unhalt') {
+    const halt=kind==='halt';
     await transaction(async c=>{
-      const updated=await c.query(`UPDATE settings SET halted=$1,settings_version=settings_version+1 WHERE settings_version=$2 RETURNING halted`,[halt,payload.version]);
+      const updated=await c.query(`UPDATE settings SET halted=$1,settings_version=settings_version+1 WHERE settings_version=$2 RETURNING halted`,[halt,version]);
       if (!updated.rowCount) throw new CommandError('계좌 설정이 변경되었습니다. 현재 설정을 확인한 뒤 다시 요청하세요.');
-      await c.query('INSERT INTO activity(action,detail) VALUES($1,$2)',['worker.'+payload.kind,'AX 대화 '+id+' · '+account]);
+      await c.query('INSERT INTO activity(action,detail) VALUES($1,$2)',['worker.'+kind,'AX 대화 '+id+' · '+account]);
     });
     return halt?'비상 정지했습니다. 모든 신규 주문을 멈추고 체결 대사만 계속합니다.':'비상 정지를 해제했습니다.';
   }
-  const resume=payload.kind==='resume';
+  const resume=kind==='resume';
   if (resume && account!=='fixture') {
     const keys=await credentials();
     if(!keys.kis || !keys.openai) throw new CommandError('재개하려면 KIS와 OpenAI 자격을 등록하세요.');
   }
   await transaction(async c=>{
     const updated=await c.query(`UPDATE settings SET running=$1,settings_version=settings_version+1
-      WHERE settings_version=$2 AND (NOT $1 OR $3<>'live' OR live_enabled) RETURNING running`,[resume,payload.version,account]);
+      WHERE settings_version=$2 AND (NOT $1 OR $3<>'live' OR live_enabled) RETURNING running`,[resume,version,account]);
     if (!updated.rowCount) throw new CommandError('계좌 설정이 변경되었거나 실전 승인이 필요합니다. 현재 설정을 확인한 뒤 다시 요청하세요.');
-    await c.query('INSERT INTO activity(action,detail) VALUES($1,$2)',['worker.'+payload.kind,'AX 대화 '+id+' · '+account]);
+    await c.query('INSERT INTO activity(action,detail) VALUES($1,$2)',['worker.'+kind,'AX 대화 '+id+' · '+account]);
   });
   return resume?'자율 주문을 재개했습니다.':'자율 주문을 일시중지했습니다. 대화로 지시한 주문은 계속 받습니다.';
 }
@@ -324,3 +336,41 @@ export async function changeChatAction(id:string, approve:boolean, runtime:Runti
   const action=(await getChatActions([id])).get(id);
   return action ? {status:200,body:{action}} : missing;
 }
+
+// 총괄 AI가 쓰는 작업 카드. 문장 명령 해석(parseChatCommand)과 같은 초안·실행 함수를 쓴다.
+const orderPlace:AxAction<{term:string;market?:Market;side:'buy'|'sell';quantity:number;price?:number}> = {
+  name:'order_place',
+  description:'오너가 분명히 요청한 지정가 주문 한 건의 카드를 만듭니다(지시 주문). 종목 이름이나 코드, 매수·매도, 정수 수량이 모두 있어야 합니다. 가격을 생략하면 현재가 기준 지정가로 준비합니다.',
+  input:{type:'object',properties:{
+    term:{type:'string',maxLength:60,description:'종목 이름 또는 코드. 예: 삼성전자, 005930, AAPL'},
+    market:{type:'string',enum:['KR','US'],description:'시장. 모르면 생략'},
+    side:{type:'string',enum:['buy','sell'],description:'buy=매수, sell=매도'},
+    quantity:{type:'integer',minimum:1,maximum:1000000,description:'주문 수량(주)'},
+    price:{type:'number',minimum:0,description:'지정가. 오너가 가격을 말하지 않았으면 생략'},
+  },required:['term','side','quantity'],additionalProperties:false},
+  moneyMoving:true,
+  draft:async i=>{
+    const draft=await draftOrder({kind:'order',term:i.term,market:i.market??null,side:i.side,quantity:i.quantity,price:i.price??null,currency:null});
+    if (typeof draft==='string' || draft.payload.kind!=='order') return typeof draft==='string'?draft:'주문 카드를 만들 수 없습니다.';
+    return {title:draft.title,description:draft.description,confirmLabel:draft.confirmLabel,expiresSec:90,pin:draft.payload};
+  },
+  execute:async(i,ctx)=>{
+    const gateway=(ctx as {gateway?:ExecutionGateway|null}).gateway ?? null;
+    return await executeOrder('AXO-'+ctx.cardId,i.pin as Order,{account:ctx.mode,gateway,now:ctx.now});
+  },
+};
+const controlNames:Record<Control,string>={pause:'자율 주문 일시중지',resume:'자율 주문 재개',halt:'비상 정지',unhalt:'비상 정지 해제'};
+const controlsChange:AxAction<{change:Control}> = {
+  name:'controls_change',
+  description:'운용 상태를 바꾸는 카드: pause=자율 주문 일시중지(지시 주문은 계속), resume=자율 주문 재개, halt=비상 정지(모든 신규 주문 중단), unhalt=비상 정지 해제.',
+  input:{type:'object',properties:{change:{type:'string',enum:['pause','resume','halt','unhalt'],description:Object.entries(controlNames).map(([k,v])=>k+'='+v).join(', ')}},
+    required:['change'],additionalProperties:false},
+  moneyMoving:false,
+  draft:async i=>{
+    const d=await controlDraft(i.change);
+    if (typeof d==='string') return d;
+    return {title:d.title,description:d.description,confirmLabel:d.confirmLabel,pin:(d.payload as {version:string}).version};
+  },
+  execute:async(i,ctx)=>await executeControl(i.change,String(i.pin),ctx.cardId,ctx.mode),
+};
+registerActions(orderPlace,controlsChange);

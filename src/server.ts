@@ -11,6 +11,7 @@ import { credentials, demoEnabled, mode, port, secAgentOf } from './config.ts';
 import { audit, snapshot } from './snapshot.ts';
 import { runAction, startWorker } from './service.ts';
 import { publishedLabReports } from './report-store.ts';
+import { labDesk } from './lab-desk.ts';
 import { startReportWorker } from './report-worker.ts';
 import { readReportPolicy, ReportPolicyError, reportFormats, reportPromptLimit, saveReportPolicy } from './report-policy.ts';
 import { getStrategy, saveStrategy, StrategyError } from './strategy-settings.ts';
@@ -115,6 +116,12 @@ const server = http.createServer(async (req, res) => {
       if (!(await authorizedReportReader(req.headers.authorization))) return reply(res, 401, {error:'보고서 조회 인증이 필요합니다.'});
       if (method !== 'GET') return reply(res, 405, {error:'보고서 조회 전용입니다.'});
       return reply(res, 200, await publishedLabReports());
+    }
+    if (path === '/api/lab/desk') {
+      // Same read-only Lab credential as reports; the payload is the public percent-only summary (src/lab-desk.ts).
+      if (!(await authorizedReportReader(req.headers.authorization))) return reply(res, 401, {error:'Lab 조회 인증이 필요합니다.'});
+      if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
+      return reply(res, 200, await labDesk());
     }
     if (path === '/api/session-info' && method === 'GET') return reply(res, 200, { demo: demoEnabled });
     if ((path === '/api/session' || path === '/api/demo-session') && method === 'POST') {

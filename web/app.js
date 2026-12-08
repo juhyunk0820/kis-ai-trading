@@ -1089,6 +1089,7 @@ function details(kind, id) {
         "",
         fmt(rec.price) + " " + (rec.market === "US" ? "USD" : "KRW"),
       ) +
+      (rec.price == null ? "" : row("주문금액", "수수료 전", fmt(rec.price * rec.quantity) + " " + (rec.market === "US" ? "USD" : "KRW"))) +
       "<p>" +
       esc(rec.reason) +
       "</p>" +
@@ -1169,7 +1170,13 @@ async function submitAction(event) {
         body = { action: ctx.id };
         break;
       case "mandate": {
-        const amount = (v) => (v === "" || v == null ? null : Number(v));
+        // Empty means no limit; anything else must be a positive number ("-" must not become "no limit").
+        const amount = (v) => {
+          if (v === "" || v == null) return null;
+          const x = Number(String(v).replaceAll(",", ""));
+          if (!Number.isFinite(x) || x <= 0) throw Error("한도는 0보다 큰 숫자이거나 비워 두어야 합니다.");
+          return x;
+        };
         path = "mandate";
         body = {
           expectedVersion: ctx.version,

@@ -322,21 +322,7 @@ const labView = (() => {
     read();
     if (b.dataset.template) { const t = st.templates[Number(b.dataset.template)]; st.prompt = t.prompt; draw(); document.getElementById("labPrompt")?.focus(); return; }
     if (b.dataset.market) { st.market = b.dataset.market; draw(); return; }
-    if (b.dataset.open) {
-      const id = b.dataset.open, runId = b.dataset.run;
-      void act("open", async () => {
-        const s = await request("/api/strategies/" + id);
-        st.draft = { id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status,
-          scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [] };
-        st.reviewMessage = "";
-        st.signalSymbols = s.signalSymbols?.length ? s.signalSymbols.join(", ") : null;
-        st.prompt = s.prompt; st.market = s.market; st.json = null;
-        st.run = runId ? await request("/api/backtests/" + runId) : null;
-        if (st.run) { st.symbol = st.run.symbol; }
-        st.page = "lab"; navigate("lab");
-      });
-      return;
-    }
+    if (b.dataset.open) { openStrategy(b.dataset.open, b.dataset.run); return; }
     if (b.dataset.pin || b.dataset.status) {
       const id = b.dataset.pin || b.dataset.status, body = b.dataset.pin ? { pinned: b.dataset.value === "true" } : { status: b.dataset.value };
       void act("update", async () => { await request("/api/strategies/" + id, body); await loadList(); });
@@ -408,6 +394,20 @@ const labView = (() => {
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
   });
+  /** Opens a saved strategy in 전략 만들기 (also used by 추천 전략). */
+  function openStrategy(id, runId) {
+      void act("open", async () => {
+        const s = await request("/api/strategies/" + id);
+        st.draft = { id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status,
+          scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [] };
+        st.reviewMessage = "";
+        st.signalSymbols = s.signalSymbols?.length ? s.signalSymbols.join(", ") : null;
+        st.prompt = s.prompt; st.market = s.market; st.json = null;
+        st.run = runId ? await request("/api/backtests/" + runId) : null;
+        if (st.run) { st.symbol = st.run.symbol; }
+        st.page = "lab"; navigate("lab");
+      });
+  }
   async function open(page) {
     st.page = page;
     draw();
@@ -415,5 +415,5 @@ const labView = (() => {
     if (page === "library") { const mine = ++visit; try { await loadList(); } catch (e) { st.error = e.message; } if (mine === visit) draw(); }
   }
   function reset() { visit++; st = fresh(); root.innerHTML = ""; }
-  return { open, reset };
+  return { open, reset, openStrategy };
 })();

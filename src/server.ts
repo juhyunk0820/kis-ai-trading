@@ -1,6 +1,7 @@
 import { listEvents } from './events.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
+import { listRecommended, runRecommendations } from './recommend.ts';
 import { marketSignalDay, signalKinds, signalScorecard, type Period, type SignalKind } from './market-signals.ts';
 import { parseStrategy, templates } from './strategy-parse.ts';
 import { decideSignal, expireSignals, generateSignals, listSignals } from './signals.ts';
@@ -88,7 +89,7 @@ export class InputError extends Error {
 }
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
-const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
+const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
   '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/allocation.js', '/tape.js', '/overview.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
@@ -198,6 +199,21 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, {events: await listEvents({after: q.get('after'), before: q.get('before'),
         kinds: q.getAll('kind'), limit: Number(q.get('limit') ?? 50) || 50,
         minSeverity: min === 'notice' || min === 'warning' || min === 'critical' ? min : 'info'})});
+    }
+    if (path === '/api/recommended' || path === '/api/recommended/run') {
+      // 추천 전략: list, or run this week's test now (owner). Recommendations never place orders by themselves.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'추천 전략은 오너 로그인이 필요합니다.'});
+      if (path === '/api/recommended' && method === 'GET') {
+        const m = new URL(req.url!, 'http://localhost').searchParams.get('market');
+        return reply(res, 200, await listRecommended(m === 'US' ? 'US' : 'KR'));
+      }
+      if (path === '/api/recommended/run' && method === 'POST') {
+        const input = await body(req, 1024) as {market?: unknown};
+        const market = input?.market === 'US' ? 'US' : 'KR';
+        await runRecommendations(market);
+        return reply(res, 200, await listRecommended(market));
+      }
+      return reply(res, 405, {error:'지원하지 않는 요청입니다.'});
     }
     if (path === '/api/market-signals' || path === '/api/market-signals/scorecard') {
       // 시장 신호·신호 성적표: market-wide signals (no orders). Owner only because holdings are flagged.

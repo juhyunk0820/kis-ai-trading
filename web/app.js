@@ -8,6 +8,7 @@ const titles = {
   gurus: "구루 포트폴리오",
   disclosures: "공시 보드",
   signals: "시그널",
+  recommended: "추천 전략",
   lab: "전략 만들기",
   library: "전략 보관함",
   strategy: "전략 설정",
@@ -222,6 +223,7 @@ function signOut() {
   strategyEditor.reset();
   labView.reset();
   signalsView.reset();
+  recommendView.reset();
   gurusView.reset();
   disclosuresView.reset();
   marketView.reset();
@@ -359,13 +361,13 @@ async function refresh() {
   }
 }
 // Renewal IA: pages are grouped under the six top-level menus.
-const ownerPages = new Set(["signals", "strategy", "lab", "library"]);
+const ownerPages = new Set(["signals", "recommended", "strategy", "lab", "library"]);
 // Pages that draw their own section instead of the shared data/actions area.
 const ownSection = new Set([...ownerPages, "gurus", "disclosures"]);
 const menuGroups = [
   ["홈", ["home"]],
   ["시그널", ["signals"]],
-  ["전략", ["lab", "library", "strategy"]],
+  ["전략", ["recommended", "lab", "library", "strategy"]],
   ["시장", ["markets", "disclosures", "gurus"]],
   ["내 투자", ["portfolio", "assets", "journal", "ax"]],
   ["설정", ["account"]],
@@ -466,6 +468,7 @@ function navigate(to) {
   byId("strategy").hidden = page !== "strategy";
   byId("lab").hidden = page !== "lab" && page !== "library";
   byId("signals").hidden = page !== "signals";
+  byId("recommended").hidden = page !== "recommended";
   byId("gurus").hidden = page !== "gurus";
   byId("disclosures").hidden = page !== "disclosures";
   byId("data").hidden = ownSection.has(page);
@@ -473,6 +476,7 @@ function navigate(to) {
   if (page === "strategy") strategyEditor.open();
   if (page === "lab" || page === "library") void labView.open(page);
   if (page === "signals") signalsView.open();
+  if (page === "recommended") recommendView.open();
   if (page === "gurus") gurusView.open();
   if (page === "disclosures") disclosuresView.open();
   drawData();

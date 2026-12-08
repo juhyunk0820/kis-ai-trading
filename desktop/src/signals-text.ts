@@ -7,7 +7,7 @@ export type Signal = {
   orderStatus: string | null; grade: string | null; testReturnPct: string | number | null; testDrawdownPct: string | number | null;
   outcomes: Record<string, number> | null; risk: { label: string; date?: string }[] | null;
 };
-export const tabs = [["today", "오늘 · 판단 대기"], ["pending", "실행 대기"], ["history", "지난 시그널"]] as const;
+export const tabs = [["market", "시장 신호"], ["score", "신호 성적표"], ["today", "내 전략 · 판단 대기"], ["pending", "실행 대기"], ["history", "지난 시그널"]] as const;
 export const rejectReasons: Record<string, string> = { price: "비싸서", evidence: "근거 부족", weight: "비중 초과", other: "다른 이유" };
 export const statusNames: Record<string, string> = { open: "판단 대기", adopted: "채택", rejected: "거절", expired: "만료" };
 const orderNames: Record<string, string> = { not_sent: "장 시작 대기", sending: "전송 중", open: "접수", partial: "부분 체결", filled: "체결", cancelled: "취소", canceled: "취소", rejected: "거절", uncertain: "확인 중" };

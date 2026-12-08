@@ -1,6 +1,7 @@
 import { theme } from "./theme";
 import React, { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { tapeCopies, tapeOffset } from "./ui-motion";
 import { Box } from "./controls";
 import type { MarketTape, TapeItem } from "./connection";
 
@@ -22,34 +23,51 @@ function Run({ items }: { items: TapeItem[] }) {
   ))}</View>;
 }
 
+// The strip is a ring: the run repeats until it covers the strip plus one run, and the offset wraps by exactly one
+// run width, so the first item always follows the last one. A price refresh or a change of symbols keeps the
+// current offset instead of restarting, and the pointer over the strip holds it still.
+const speed = 40; // px per second, whatever the number of symbols.
 export function TapeStrip({ tape }: { tape?: MarketTape }) {
   const items = (tape?.items ?? []).filter((i) => i.price != null);
-  const [width, setWidth] = useState(0);
+  const [run, setRun] = useState(0);
+  const [strip, setStrip] = useState(0);
   const [still, setStill] = useState(false);
   const shift = useRef(new Animated.Value(0)).current;
-  const keys = items.map((i) => i.market + i.symbol).join(",");
+  const motion = useRef({ offset: 0, run: 0, held: false });
+  motion.current.run = run;
   useEffect(() => {
     let active = true;
     void AccessibilityInfo.isReduceMotionEnabled().then((v) => { if (active) setStill(v); }).catch(() => {});
     return () => { active = false; };
   }, []);
   useEffect(() => {
-    if (still || width <= 0) return;
-    shift.setValue(0);
-    // About 40px per second regardless of the number of symbols.
-    const loop = Animated.loop(Animated.timing(shift, { toValue: -width, duration: Math.max(20, width / 40) * 1000, easing: Easing.linear, useNativeDriver: false }));
-    loop.start();
-    return () => loop.stop();
-  }, [still, width, keys, shift]);
+    if (still) return;
+    let frame = 0, last = 0;
+    const step = (t: number) => {
+      frame = requestAnimationFrame(step);
+      const m = motion.current, dt = last ? Math.min(t - last, 100) / 1000 : 0;
+      last = t;
+      if (m.run <= 0) return;
+      m.offset = tapeOffset(m.offset + (m.held ? 0 : speed * dt), m.run);
+      shift.setValue(-m.offset);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [still, shift]);
   if (!items.length) return <View style={s.tape}><Text style={s.empty}>시장 시세 수신 대기</Text></View>;
   if (still) return <ScrollView horizontal style={s.tape} accessibilityLabel="시장 시세 띠"><Run items={items} /></ScrollView>;
+  const copies = tapeCopies(strip, run);
+  const hold = (held: boolean) => () => { motion.current.held = held; };
   return (
-    <View style={s.tape} accessibilityLabel="시장 시세 띠">
+    <Pressable style={s.tape} accessibilityLabel="시장 시세 띠" focusable={false} onHoverIn={hold(true)} onHoverOut={hold(false)}
+      onLayout={(e) => setStrip(e.nativeEvent.layout.width)}>
       <Animated.View style={[s.track, { transform: [{ translateX: shift }] }]}>
-        <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}><Run items={items} /></View>
-        <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><Run items={items} /></View>
+        <View onLayout={(e) => setRun(e.nativeEvent.layout.width)}><Run items={items} /></View>
+        {Array.from({ length: copies - 1 }, (_, n) => (
+          <View key={n} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><Run items={items} /></View>
+        ))}
       </Animated.View>
-    </View>
+    </Pressable>
   );
 }
 

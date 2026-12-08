@@ -28,6 +28,8 @@ import { GurusView } from "./GurusView";
 import { DisclosuresView } from "./DisclosuresView";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
+import { NavGroup } from "./NavGroup";
+import { groupOpen, toggleGroup, visitGroup, type NavFold } from "./ui-motion";
 import { ArchiveView } from "./ArchiveView";
 import { ReportSettings } from "./ReportSettings";
 import { StrategySettings } from "./StrategySettings";
@@ -85,6 +87,7 @@ const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
   ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AX·보고서"]],
   ["설정", ["운영·계좌"]],
 ];
+const groupOfPage = (page: Page) => menuGroups.find(([, items]) => items.includes(page))?.[0];
 function Row({
   left,
   right,
@@ -326,6 +329,7 @@ function Dashboard({
   const [openedChatReport,setOpenedChatReport] = useState("");
   const [openedStrategy, setOpenedStrategy] = useState(false);
   const [focusedMenu, setFocusedMenu] = useState<Page | null>(null);
+  const [navFold, setNavFold] = useState<NavFold>({ pinned: new Set(), folded: new Set() });
   const pageScroll = useRef<ScrollView>(null);
   useEffect(() => { pageScroll.current?.scrollTo({ y: 0, animated: false }); }, [page]);
   const [ownerAction, setOwnerAction] = useState<
@@ -370,6 +374,7 @@ function Dashboard({
   function change(to: Page) {
     if (to === "전략 설정") setOpenedStrategy(true);
     setPage(to);
+    setNavFold((fold) => visitGroup(fold, groupOfPage(to)));
     setSelected("");
     setConfirm("");
     setOwnerAction(null);
@@ -584,15 +589,23 @@ function Dashboard({
         <ScrollView style={s.navScroll} contentContainerStyle={s.navList}>
           {menuGroups.map(([group, items]) => {
             const shown = items.filter((item) => !ownerPages.has(item) || data?.canManageStrategy === true);
+            const current = groupOfPage(page);
             return shown.length === 0 ? null : (
-              <View key={group} style={s.navGroup}>
-                {!compact && <Text style={s.navGroupText}>{group}</Text>}
-                {shown.map((item) => (
+              <NavGroup
+                key={group}
+                title={group}
+                open={groupOpen(navFold, group, current)}
+                here={current === group}
+                pinned={navFold.pinned.has(group)}
+                onToggle={() => setNavFold((fold) => toggleGroup(fold, group, current))}
+              >
+                {(visible) => shown.map((item) => (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={item}
                     accessibilityState={{ selected: page === item }}
                     key={item}
+                    focusable={visible}
                     onFocus={() => setFocusedMenu(item)}
                     onBlur={() => setFocusedMenu(current => current === item ? null : current)}
                     onPress={() => change(item)}
@@ -604,7 +617,7 @@ function Dashboard({
                     </Text>
                   </Pressable>
                 ))}
-              </View>
+              </NavGroup>
             );
           })}
         </ScrollView>
@@ -1119,13 +1132,11 @@ const s = StyleSheet.create({
   },
   narrowRail: { width: 133, paddingHorizontal: 9 },
   navScroll: { flex: 1, minHeight: 0 },
-  navList: { gap: 4, paddingTop: 20 },
+  navList: { gap: 6, paddingTop: 20 },
   navButton: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 5, borderWidth: 1, borderColor: "transparent" },
   activeNav: { backgroundColor: theme.selected },
   focusedNav: { borderColor: theme.focus },
   navText: { color: theme.muted, fontSize: 14 },
-  navGroup: { gap: 4, marginBottom: 8 },
-  navGroupText: { color: "#6f86a0", fontSize: 11, fontWeight: "700", paddingHorizontal: 12, paddingTop: 4 },
   activeNavText: { color: theme.mint, fontWeight: "700" },
   railFooter: { marginTop: "auto", paddingTop: 14, gap: 8 },
   railStatus: { color: theme.muted, fontSize: 12 },

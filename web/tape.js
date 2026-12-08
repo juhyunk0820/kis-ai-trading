@@ -14,29 +14,75 @@ const tapeView = (() => {
       ? '<button type="button" class="tape-item" data-tape-market="' + esc(item.market) + '" data-tape-symbol="' + esc(item.symbol) + '">' + inner + "</button>"
       : '<span class="tape-item">' + inner + "</span>";
   }
-  // Rebuild only when the set of symbols changes, so the running animation is not restarted by each tick.
+  // The strip is a ring: the run of items is repeated until it covers the strip plus one run, and the track moves
+  // by pixels from script, wrapping by exactly one run width. The first item therefore always follows the last one,
+  // and a refresh or a change of symbols keeps the current position instead of restarting from the first item.
+  const speed = 40; // px per second, whatever the number of symbols.
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  function ring(el) {
+    if (el._ring) return el._ring;
+    const r = (el._ring = { offset: 0, width: 0, last: 0, held: false, frame: 0 });
+    const hold = (v) => () => { r.held = v; };
+    el.addEventListener("mouseenter", hold(true));
+    el.addEventListener("mouseleave", hold(false));
+    el.addEventListener("focusin", hold(true));
+    el.addEventListener("focusout", (e) => { if (!el.contains(e.relatedTarget)) r.held = false; });
+    // Watches the strip and the first run, so a resize or a late web font re-measures the ring.
+    if (typeof ResizeObserver === "function") (r.watch = new ResizeObserver(() => fill(el))).observe(el);
+    const step = (t) => {
+      r.frame = requestAnimationFrame(step);
+      const dt = r.last ? Math.min(t - r.last, 100) / 1000 : 0;
+      r.last = t;
+      const track = el.firstElementChild;
+      if (!track?.classList.contains("tape-track") || !r.width || still.matches) return;
+      if (!r.held) r.offset = (r.offset + speed * dt) % r.width;
+      track.style.transform = "translate3d(" + (-r.offset).toFixed(2) + "px,0,0)";
+    };
+    r.frame = requestAnimationFrame(step);
+    return r;
+  }
+  // Measure one run and add copies until the strip never shows an empty end.
+  function fill(el) {
+    const r = el._ring, track = el.firstElementChild;
+    if (!r || !track?.classList.contains("tape-track")) return;
+    const runs = track.children, w = runs[0].getBoundingClientRect().width;
+    if (!w) return;
+    const need = Math.max(2, Math.ceil(el.clientWidth / w) + 1);
+    while (runs.length < need) track.appendChild(runs[1].cloneNode(true));
+    while (runs.length > need) track.lastElementChild.remove();
+    r.width = w;
+    r.offset %= w;
+    if (!still.matches) track.style.transform = "translate3d(" + (-r.offset).toFixed(2) + "px,0,0)";
+  }
   function draw(el, tape) {
     const items = (tape?.items || []).filter((i) => i.price != null);
     if (!items.length) {
       el.innerHTML = '<p class="tape-empty">시장 시세 수신 대기</p>';
       el._tapeKeys = "";
+      if (el._ring) el._ring.width = 0;
       return;
     }
+    ring(el);
     const keys = items.map(key).join(",");
     const run = items.map(itemMarkup).join("");
-    // The copy makes the loop seamless; it stays clickable but out of the tab order and the accessibility tree.
+    // Copies stay clickable but out of the tab order and the accessibility tree.
     const copy = run.replaceAll("<button ", '<button tabindex="-1" ');
     if (el._tapeKeys !== keys) {
       el.innerHTML = '<div class="tape-track"><div class="tape-run">' + run + '</div><div class="tape-run" aria-hidden="true">' + copy + "</div></div>";
       el._tapeKeys = keys;
-      el.querySelector(".tape-run")._run = run;
-      const track = el.firstChild;
-      // About 40px per second regardless of how many symbols are on the strip.
-      requestAnimationFrame(() => track.style.setProperty("--tape-duration", Math.max(20, track.firstChild.scrollWidth / 40) + "s"));
-    } else {
-      const [first, second] = el.querySelectorAll(".tape-run");
-      if (first._run !== run) { first.innerHTML = first._run = run; second.innerHTML = copy; }
-    }
+      el._run = run;
+      const r = el._ring;
+      if (r.watch) {
+        if (r.first) r.watch.unobserve(r.first);
+        r.watch.observe((r.first = el.firstElementChild.firstElementChild));
+      }
+    } else if (el._run !== run) {
+      el._run = run;
+      const runs = el.firstElementChild.children;
+      runs[0].innerHTML = run;
+      for (let i = 1; i < runs.length; i++) runs[i].innerHTML = copy;
+    } else return;
+    fill(el);
   }
   function cards(tape) {
     const items = tape?.items || [];

@@ -105,6 +105,8 @@ npm ci --prefix desktop
 
 Lab은 오너 로그인 뒤 서버에서 `GET http://host.docker.internal:18776/api/lab/reports`를 호출한다. 이 자격은 운영 모의계좌의 발행 보고서 조회에만 사용한다. 대시보드와 Lab은 한국 거래일 08:30 시장 보고서와 18:00 매매·포트폴리오 보고서를 같은 저장소에서 조회한다. 보고서 시각은 한국 표준시 기준이다.
 
+같은 키로 `GET /api/lab/desk`도 조회할 수 있다. Lab의 공개 운용 데스크용 요약으로, 금액·수량·가격 없이 누적 수익률(%), 자산 비중(%), 체결 방향, 전략 성적표, 발행된 보고서 제목만 담는다. 모든 값은 한국 시간 전날까지의 기록이며 당일 주문과 평가는 다음 날 반영된다([src/lab-desk.ts](../src/lab-desk.ts)).
+
 ### 브랜치별 배포
 
 `develop`은 개발, `main`은 운영에 대응한다. 두 브랜치의 정상 push와 pull request에서 서버·DB 검증과 Windows x64 Release 빌드가 동작한다. 브랜치 push의 서버 검증이 통과하면 GHCR 이미지와 해당 커밋의 digest를 게시한다. Windows 워크플로의 `TradingDesk-Windows-x64-…` artifact에는 실행 파일, DLL, 리소스와 번들이 들어 있다. 다운로드한 ZIP을 풀고 `TradingDesk.exe`를 실행한다. Windows App Runtime 1.8 x64 및 Microsoft Visual C++ x64 재배포 패키지가 필요하다.

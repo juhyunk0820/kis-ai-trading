@@ -28,6 +28,7 @@ import { GurusView } from "./GurusView";
 import { DisclosuresView } from "./DisclosuresView";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
+import { AxDock } from "./AxDock";
 import { NavGroup } from "./NavGroup";
 import { groupOpen, toggleGroup, visitGroup, type NavFold } from "./ui-motion";
 import { ArchiveView } from "./ArchiveView";
@@ -78,6 +79,12 @@ const menus = [
   "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
 ] as const;
 type Page = (typeof menus)[number];
+// Page ids the server understands in the AX panel's screen context (same names as the web pages).
+const pageKey: Partial<Record<Page, string>> = {
+  "운용 데스크": "home", "시그널": "signals", "전략 만들기": "lab", "전략 보관함": "library", "전략 설정": "strategy",
+  "시장·후보": "markets", "포트폴리오": "portfolio", "보유 자산": "assets", "거래 일지": "journal", "AX·보고서": "ax", "운영·계좌": "account",
+  "구루 포트폴리오": "gurus", "공시 보드": "disclosures",
+};
 // Renewal IA: pages are grouped under the six top-level menus.
 const ownerPages = new Set<Page>(["시그널", "전략 만들기", "전략 보관함", "전략 설정"]);
 const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
@@ -1012,6 +1019,10 @@ function Dashboard({
           )}
         </ScrollView>
       </View>
+      {data && <AxDock session={session} owner={data.canManageStrategy === true} hidden={page === "AX·보고서"}
+        context={() => ({ page: pageKey[page] ?? "home", title: page })}
+        onNavigate={(to) => { if ((menus as readonly string[]).includes(to)) change(to as Page); }}
+        onOpenReport={(id) => { setOpenedChatReport(id); setAxTab("reports"); change("AX·보고서"); }} />}
     </View>
   );
 }

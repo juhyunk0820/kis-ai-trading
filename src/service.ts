@@ -20,7 +20,7 @@ export async function runAction(
     if (typeof input.question !== 'string' || !input.question.trim() || input.question.length > 3000)
       return error(400, '질문을 1~3,000자로 입력하세요.');
     try {
-      return { status: 200, body: await chat(input.question.trim(), owner, input.threadId, input.requestId) };
+      return { status: 200, body: await chat(input.question.trim(), owner, input.threadId, input.requestId, input.context) };
     } catch (e) {
       if (e instanceof AxError) return error(e.status, e.message);
       throw e;

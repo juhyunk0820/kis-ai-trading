@@ -228,6 +228,7 @@ function signOut() {
   archiveView.reset();
   byId("archive").hidden = true;
   chatView.reset();
+  axDock.reset();
   page = "home";
   dirty = false;
   loading = false;
@@ -265,6 +266,7 @@ async function login(path, body) {
     navigate("home");
     connect(epoch);
     await refresh();
+    if (snapshot) axDock.start(snapshot);
     checkpoint = setInterval(refresh, 30000);
   } catch (e) {
     feedback(e.message, true);
@@ -445,6 +447,11 @@ function drawMenu() {
     })
     .join("");
 }
+/** What the owner is looking at, sent with questions from the floating AX panel. */
+function screenContext() {
+  const symbol = page === "markets" ? marketView.focus() : null;
+  return { page, title: titles[page], ...(symbol || {}) };
+}
 function navigate(to) {
   if (!Object.hasOwn(titles, to) || (ownerPages.has(to) && snapshot?.canManageStrategy !== true)) return;
   if (page === "markets" && to !== page) marketView.leave();
@@ -453,6 +460,7 @@ function navigate(to) {
   byId("marketIndices").hidden = page !== "markets";
   byId("archive").hidden = page !== "ax";
   byId("chatPage").hidden = page !== "ax";
+  axDock.page(page);
   byId("heading").textContent = titles[page];
   drawMenu();
   byId("strategy").hidden = page !== "strategy";

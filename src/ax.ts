@@ -79,8 +79,27 @@ async function context() {
   ];
   return { s, sources, articles };
 }
-async function answer(question: string, report = false, turn?: {threadId:string; id:string}, formatPrompt = '') {
-  const { s, sources, articles } = await context();
+/** What the owner is looking at when they ask from the floating AX panel (page, and the symbol on screen if any). */
+export type ScreenContext = { page: string; title?: string; market?: 'KR' | 'US'; symbol?: string; name?: string };
+export function screenContext(raw: unknown): ScreenContext | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() && v.length <= max ? v.trim() : undefined);
+  const page = text(r.page, 40);
+  if (!page || !/^[a-z-]+$/.test(page)) return undefined;
+  const market = r.market === 'KR' || r.market === 'US' ? r.market : undefined;
+  const symbol = market && typeof r.symbol === 'string' && /^[A-Z0-9.-]{1,12}$/.test(r.symbol) ? r.symbol : undefined;
+  return { page, title: text(r.title, 40), ...(symbol ? { market, symbol, name: text(r.name, 60) ?? symbol } : {}) };
+}
+/** "이거 10주 사줘" on a chart → the symbol on screen. Only a leading pronoun is replaced, and only when a symbol is on screen. */
+export function withScreenSymbol(question: string, screen?: ScreenContext) {
+  if (!screen?.symbol) return question;
+  const term = screen.market === 'KR' ? screen.name ?? screen.symbol : screen.symbol;
+  return question.replace(/^\s*(?:이거|이것|이 종목|이 주식|이 회사|얘)(?=\s|$|[을를은는도])\s*(?:을|를|은|는|도)?/u, term + ' ');
+}
+async function answer(question: string, report = false, turn?: {threadId:string; id:string}, formatPrompt = '', screen?: ScreenContext) {
+  const { s, sources: base, articles } = await context();
+  const sources = screen ? [{ id: 'screen', label: '지금 보는 화면', data: screen }, ...base] : base;
   if (mode === 'fixture') {
     const o = s.orders[0];
     const h = s.holdings[0];
@@ -146,13 +165,14 @@ async function answer(question: string, report = false, turn?: {threadId:string;
     sources: sources.filter((s) => out.evidence.includes(s.id)).map(({ id, label }) => ({ id, label })),
   };
 }
-export async function chat(question: string, owner = true, threadId?:unknown, requestId?:unknown) {
+export async function chat(question: string, owner = true, threadId?:unknown, requestId?:unknown, screenInput?: unknown) {
+  const screen = screenContext(screenInput);
   const reservation = owner ? await reserveTurn(question,threadId,requestId) : null;
   if (reservation && !reservation.fresh) return (await presentTurns([reservation.turn]))[0];
   const turn=reservation?.turn;
   try {
-    const proposal = turn ? await routeChatAction(question,{threadId:turn.threadId,messageId:turn.id}) : null;
-    const r = proposal ?? await answer(question, false, turn);
+    const proposal = turn ? await routeChatAction(withScreenSymbol(question, screen),{threadId:turn.threadId,messageId:turn.id}) : null;
+    const r = proposal ?? await answer(question, false, turn, '', screen);
     if (turn) await db.query("UPDATE chat_messages SET status='answered',answer=$2,sources=$3 WHERE id=$1",
       [turn.id, r.answer, JSON.stringify(r.sources)]);
     return { ...r, id:turn?.id ?? null,threadId:turn?.threadId,requestId:turn?.requestId,

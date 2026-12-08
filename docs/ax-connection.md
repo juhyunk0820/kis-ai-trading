@@ -77,3 +77,11 @@ registerActions(strategyAdopt);
 | `adopted` | 채택한 전략의 매매 의도에서 온 주문 (실행 라우터가 씀) | 채택 전략 |
 
 주문 일지·후보 화면(웹, Windows)과 이벤트, AX 도구에 "장전 AI" 또는 전략 이름이 출처로 표시됩니다. 기존 `origin='strategy'` 후보는 서버 시작 때 `preopen`으로 채워집니다.
+
+## 오른쪽 아래 AX 패널
+
+웹(`web/dock.js`, `web/dock.css`)과 Windows 앱(`desktop/src/AxDock.tsx`)은 모든 화면의 오른쪽 아래에 AX 버튼을 둡니다. AX·보고서 화면에서는 버튼을 숨깁니다.
+
+- 대화 탭은 AX 화면과 같은 대화방을 씁니다. 웹은 대화방 요소를 패널로 옮기고 "전체 화면"을 누르면 AX 화면으로 되돌립니다.
+- 패널에서 보낸 질문에는 지금 보는 화면(`context`: page, title, market, symbol, name)이 붙습니다. 서버는 `screenContext`로 값을 검사하고, "이거/이 종목/얘"로 시작하는 질문은 고른 종목 이름으로 바꿔 읽습니다(`withScreenSymbol`). 근거 목록에는 "지금 보는 화면"이 붙습니다.
+- 알림 탭은 `GET /api/events`를 20초마다 읽습니다. info보다 높은 새 이벤트 수를 버튼 배지로 보여 주고, 주문·보고서·시그널·전략 이벤트는 해당 화면을 엽니다.

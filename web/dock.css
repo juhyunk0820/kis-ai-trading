@@ -1,0 +1,63 @@
+/* 오른쪽 아래 AX 버튼과 패널. 웹 CSP(style-src 'self')라 모양은 모두 여기서 정한다. */
+#axFab {
+  position: fixed; right: 22px; bottom: 22px; z-index: 30;
+  width: 58px; height: 58px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center;
+  background: #1d3a5c; border: 1px solid #3f6a95; color: var(--mint);
+  box-shadow: 0 6px 18px rgba(3, 10, 20, 0.55);
+}
+#axFab svg { width: 30px; height: 30px; pointer-events: none; }
+#axFab[aria-expanded="true"] { background: #24476e; border-color: var(--mint); }
+#axFab:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+#axFabBadge {
+  position: absolute; top: -3px; right: -3px; min-width: 21px; height: 21px; padding: 0 5px;
+  border-radius: 11px; background: var(--up); color: #fff; font-size: 12px; font-weight: 700;
+  display: grid; place-items: center; border: 2px solid var(--bg);
+}
+#axFabBadge[hidden] { display: none; }
+#axDock {
+  position: fixed; right: 18px; bottom: 92px; z-index: 29;
+  width: min(410px, calc(100vw - 36px)); height: min(640px, calc(100vh - 120px));
+  display: flex; flex-direction: column; gap: 6px; padding: 12px;
+  background: var(--nav); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 14px 40px rgba(2, 8, 16, 0.6);
+}
+#axDock[hidden] { display: none; }
+.dock-head { display: flex; align-items: center; gap: 8px; }
+.dock-head b { font-size: 16px; margin-right: 2px; }
+.dock-head .controls { margin: 0; flex: 1; gap: 4px; }
+.dock-head button { padding: 5px 10px; font-size: 13px; }
+.dock-head button[aria-pressed="true"] { border-color: var(--mint); color: #9af1d9; background: #21473d; }
+#axDockClose { padding: 4px 9px; }
+#axDockContext { margin: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#axDockChat, #axDockAlerts { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#axDockChat[hidden], #axDockAlerts[hidden] { display: none; }
+#axDock .thread-room { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 0; padding: 0; }
+#axDock .thread-room h2 { font-size: 14px; margin: 2px 0 6px; color: var(--muted); }
+#axDock #threadTurns { flex: 1; min-height: 0; max-height: none; }
+#axDock #threadForm { margin-top: 8px; }
+#axDock .thread-user, #axDock .thread-answer { max-width: 100%; }
+#axDockAlerts { overflow: auto; overscroll-behavior: contain; }
+.dock-events { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.dock-event { border: 1px solid var(--line); border-left: 3px solid #4f6d8f; border-radius: 8px; padding: 8px 10px; background: var(--panel); overflow-wrap: anywhere; }
+.dock-event[data-severity="notice"] { border-left-color: var(--mint); }
+.dock-event[data-severity="warning"] { border-left-color: var(--gold); }
+.dock-event[data-severity="critical"] { border-left-color: var(--up); }
+.dock-event p { margin: 4px 0 2px; font-weight: 600; }
+.dock-event small { color: var(--muted); }
+.dock-event-head { display: flex; align-items: center; gap: 8px; }
+.dock-sev { font-size: 11px; padding: 1px 6px; border-radius: 9px; background: #23384f; color: var(--muted); }
+.dock-event[data-severity="warning"] .dock-sev { color: var(--gold); }
+.dock-event[data-severity="critical"] .dock-sev { color: #ffb8b8; background: #4a2530; }
+.dock-event-links { display: flex; gap: 6px; margin-top: 6px; }
+.dock-event-links:empty { display: none; }
+.dock-event-links button { padding: 3px 8px; font-size: 12px; }
+.dock-error { color: #ffb8a5; margin: 0 0 6px; }
+@media (max-width: 570px) {
+  #axDock { right: 8px; left: 8px; width: auto; bottom: 84px; height: calc(100vh - 110px); }
+  #axFab { right: 14px; bottom: 14px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #axDock:not([hidden]) { animation: dock-in 160ms ease-out; }
+  @keyframes dock-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+}

@@ -2,12 +2,13 @@
 const chatView = (() => {
   let installed = false, owner = false, tab = "chat", generation = 0, listVersion = 0, readVersion = 0;
   let threads = [], nextList = null, current = "", turns = [], older = null;
-  let sending = false, loading = false, actionBusy = "", initialized = false, pollTimer;
+  let sending = false, loading = false, actionBusy = "", initialized = false, pollTimer, docked = false;
   // passwords: typed into live order cards, kept only in memory until the card is answered (redraws rebuild the card).
   const drafts = new Map(), tickets = new Map(), selections = new Map(), passwords = new Map();
   const freshKey = () => typeof crypto.randomUUID === "function" ? crypto.randomUUID() :
     Array.from(crypto.getRandomValues(new Uint8Array(16)), x=>x.toString(16).padStart(2,"0")).join("");
-  const active = () => installed && page==="ax" && tab==="chat" && !!session;
+  // The conversation room lives on the AX page, or in the floating panel (docked) on any other page.
+  const active = () => installed && (docked || (page==="ax" && tab==="chat")) && !!session;
   const currentRequest = (run,id) => installed && generation===run && current===id;
   const err = message => { byId("threadError").textContent=message; };
   const busy = () => sending || !!actionBusy || loading || turns.some(t=>t.status==="pending");
@@ -117,7 +118,9 @@ const chatView = (() => {
     const local={id:requestId,requestId,question,answer:"",sources:[],status:"pending"};
     turns.push(local);textarea.value="";drawTurns(true);
     try {
-      const reply=await request("/api/ax",{question,threadId:id,requestId});
+      // From the floating panel the server also gets what is on screen ("이거 10주 사줘" on a chart).
+      const context=docked && typeof screenContext==="function" ? screenContext() : undefined;
+      const reply=await request("/api/ax",context?{question,threadId:id,requestId,context}:{question,threadId:id,requestId});
       if(!currentRequest(run,id))return;
       turns=turns.map(t=>t===local?reply:t);tickets.delete(id);drafts.delete(id);drawTurns(true);
     } catch(e) {
@@ -207,14 +210,28 @@ const chatView = (() => {
   }
   function sync(s) {
     if(!installed)install(s);
+    if(docked)undock();
     show();
-
+  }
+  /** Moves the conversation room (same thread, same state) into the floating panel. */
+  function dock(holder, s) {
+    if(!installed)install(s);
+    const room=document.querySelector("#turnWorkspace .thread-room") || byId("threadTurns").closest(".thread-room");
+    if(!room)return;
+    holder.appendChild(room);docked=true;
+    if(current && owner && !turns.length)void read(false,true);
+    drawTurns(true);
+  }
+  function undock() {
+    const room=document.querySelector("#axDock .thread-room");
+    if(room)byId("turnWorkspace")?.appendChild(room);
+    docked=false;
   }
   function reset() {
-    clearInterval(pollTimer);pollTimer=undefined;
+    clearInterval(pollTimer);pollTimer=undefined;docked=false;
     installed=false;owner=false;generation++;listVersion++;tab="chat";threads=[];turns=[];current="";
     nextList=null;older=null;initialized=false;sending=false;actionBusy="";loading=false;drafts.clear();tickets.clear();selections.clear();
     byId("chatPage").hidden=true;byId("chatPage").replaceChildren();
   }
-  return {sync,reset};
+  return {sync,reset,dock,undock};
 })();

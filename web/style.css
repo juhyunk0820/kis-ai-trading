@@ -230,15 +230,91 @@ nav button[aria-current="page"] {
   background: #193c3c;
   color: var(--mint);
 }
-.nav-group {
-  margin: 12px 13px 2px;
+/* Folding menu groups: hover opens a group for a moment, a click pins it. Heights animate through grid rows. */
+.nav-section + .nav-section {
+  margin-top: 4px;
+}
+nav .nav-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 9px 13px;
+  border-radius: 5px;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
   color: #6f86a0;
 }
-.nav-group:first-child {
-  margin-top: 0;
+nav .nav-group:hover,
+nav .nav-group:focus-visible {
+  color: #e8f0f8;
+  background: var(--surface-2);
+}
+.nav-section.here > .nav-group {
+  color: var(--mint);
+}
+.nav-chevron {
+  width: 6px;
+  height: 6px;
+  margin-right: 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 220ms ease;
+}
+.nav-section.pinned > .nav-group .nav-chevron {
+  border-color: var(--mint);
+}
+.nav-items {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 220ms ease 120ms,
+    opacity 160ms ease 120ms,
+    visibility 0s linear 340ms;
+}
+.nav-items > div {
+  display: grid;
+  gap: 5px;
+  min-height: 0;
+  overflow: hidden;
+}
+.nav-section.open > .nav-items {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 240ms ease,
+    opacity 200ms ease 40ms,
+    visibility 0s;
+}
+.nav-section.open > .nav-group .nav-chevron {
+  transform: rotate(45deg);
+}
+@media (hover: hover) {
+  .nav-section:not(.hush):hover > .nav-items {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+    transition:
+      grid-template-rows 240ms ease 120ms,
+      opacity 200ms ease 160ms,
+      visibility 0s 120ms;
+  }
+  .nav-section:not(.hush):hover > .nav-group .nav-chevron {
+    transform: rotate(45deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-items,
+  .nav-section.open > .nav-items,
+  .nav-section:hover > .nav-items,
+  .nav-chevron {
+    transition: none !important;
+  }
 }
 .rail-end {
   margin-top: auto;
@@ -682,8 +758,18 @@ dialog::backdrop {
     font-size: 12px;
     padding: 7px;
   }
-  .nav-group {
+  nav .nav-group {
     display: none;
+  }
+  /* The phone menu is one scrolling row, so every page stays listed there. */
+  .nav-section,
+  .nav-items,
+  .nav-items > div {
+    display: contents;
+  }
+  .nav-items {
+    visibility: visible;
+    opacity: 1;
   }
   .rail-end {
     display: flex;
@@ -739,11 +825,7 @@ dialog::backdrop {
 .tape-track {
   display: flex;
   width: max-content;
-  animation: tape-scroll var(--tape-duration, 40s) linear infinite;
-}
-.tape:hover .tape-track,
-.tape:focus-within .tape-track {
-  animation-play-state: paused;
+  will-change: transform;
 }
 .tape-run {
   display: flex;
@@ -800,21 +882,13 @@ button.tape-item:hover {
   color: var(--muted);
   font-size: 13px;
 }
-@keyframes tape-scroll {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(-50%);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .tape {
     overflow-x: auto;
     mask-image: none;
   }
   .tape-track {
-    animation: none;
+    transform: none !important;
   }
   .tape-run[aria-hidden="true"] {
     display: none;

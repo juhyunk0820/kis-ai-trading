@@ -354,16 +354,66 @@ const menuGroups = [
   ["내 투자", ["portfolio", "assets", "journal", "ax"]],
   ["설정", ["account"]],
 ];
+// Sidebar groups fold away so the menu fits without scrolling. Hovering a group header opens it for a moment;
+// clicking it pins it open (kept across visits) or folds it again. The group of the current page opens on its own
+// until it is folded by hand.
+const navPinned = new Set(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem("kis.nav.pinned") || "[]");
+    } catch {
+      return [];
+    }
+  })(),
+);
+const navFolded = new Set();
+const groupOf = (key) => menuGroups.find(([, keys]) => keys.includes(key))?.[0];
+const groupOpen = (group) => navPinned.has(group) || (groupOf(page) === group && !navFolded.has(group));
+function toggleGroup(button) {
+  const group = button.dataset.navGroup;
+  const section = button.parentElement;
+  if (groupOpen(group)) {
+    navPinned.delete(group);
+    if (groupOf(page) === group) navFolded.add(group);
+    // Folding under the pointer must not be undone by the hover rule until the pointer leaves.
+    section.classList.add("hush");
+    section.addEventListener("mouseleave", () => section.classList.remove("hush"), { once: true });
+  } else {
+    navPinned.add(group);
+    navFolded.delete(group);
+  }
+  try {
+    localStorage.setItem("kis.nav.pinned", JSON.stringify([...navPinned]));
+  } catch {}
+  const open = groupOpen(group);
+  section.classList.toggle("open", open);
+  section.classList.toggle("pinned", navPinned.has(group));
+  button.setAttribute("aria-expanded", String(open));
+}
 function drawMenu() {
   const allowed = (key) => !ownerPages.has(key) || snapshot?.canManageStrategy === true;
   byId("menu").innerHTML = menuGroups
-    .map(([group, keys]) => {
+    .map(([group, keys], n) => {
       const items = keys.filter(allowed);
       if (!items.length) return "";
+      const open = groupOpen(group);
+      const here = items.includes(page);
       return (
-        '<p class="nav-group">' +
+        '<div class="nav-section' +
+        (open ? " open" : "") +
+        (navPinned.has(group) ? " pinned" : "") +
+        (here ? " here" : "") +
+        '"><button type="button" class="nav-group" data-nav-group="' +
         esc(group) +
-        "</p>" +
+        '" aria-expanded="' +
+        open +
+        '" aria-controls="nav-items-' +
+        n +
+        '"><span>' +
+        esc(group) +
+        '</span><i class="nav-chevron" aria-hidden="true"></i></button><div class="nav-items" id="nav-items-' +
+        n +
+        '"><div>' +
         items
           .map(
             (key) =>
@@ -375,7 +425,8 @@ function drawMenu() {
               esc(titles[key]) +
               "</button>",
           )
-          .join("")
+          .join("") +
+        "</div></div></div>"
       );
     })
     .join("");
@@ -384,6 +435,7 @@ function navigate(to) {
   if (!Object.hasOwn(titles, to) || (ownerPages.has(to) && snapshot?.canManageStrategy !== true)) return;
   if (page === "markets" && to !== page) marketView.leave();
   page = to;
+  navFolded.delete(groupOf(page));
   byId("marketIndices").hidden = page !== "markets";
   byId("archive").hidden = page !== "ax";
   byId("chatPage").hidden = page !== "ax";
@@ -1083,7 +1135,8 @@ document.addEventListener("click", (event) => {
     assetCurrency=el.dataset.assetCurrency;
     drawData();
     document.querySelector('button[data-asset-currency][aria-pressed="true"]')?.focus({preventScroll:true});
-  } else if (el.dataset.page) navigate(el.dataset.page);
+  } else if (el.dataset.navGroup) toggleGroup(el);
+  else if (el.dataset.page) navigate(el.dataset.page);
   else if (el.dataset.detail) details(el.dataset.detail, el.dataset.key);
 });
 byId("auth").onsubmit = (e) => {

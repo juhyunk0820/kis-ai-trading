@@ -105,3 +105,12 @@ registerActions(strategyAdopt);
 | 카드 | `order_place`, `controls_change` | `src/chat-actions.ts` |
 
 돈이 움직이는 카드(`moneyMoving`: 주문, 제안 확인, 위임 한도 변경)는 실전 계좌에서 카드 안에 오너 비밀번호를 받습니다.
+
+## 담당 AI 등록부 (`src/ai-roles.ts`)
+
+앱의 AI 호출은 모두 한 역할의 일입니다. 역할은 총괄 AI(AX), 장전 판단 AI, 보고서 AI, 주간 리뷰 AI, 전략 연구 AI입니다. 각 호출의 작업 이름(`askModel`의 schema name)이 역할을 정합니다(`taskRoles`). 새 AI 작업을 만들면 작업 이름을 여기에 넣고, 넣지 않으면 '기타'로 기록됩니다.
+
+- 역할마다 모델을 따로 정할 수 있습니다(`ai_roles`, 비우면 등록된 OpenAI 키의 기본 모델). AX 패널의 담당 AI 탭, `POST /api/ai-roles {role, model|null}`, 또는 대화의 `ai_role_model_set` 카드로 바꿉니다.
+- 모든 호출은 `ai_calls`에 역할, 작업, 모델, 걸린 시간, 성공 여부, 오류, 토큰 수로 남습니다. 담당 AI 탭과 `ai_roles_status` 도구가 이것으로 역할별 마지막 호출과 오늘 호출 수를 보여 줍니다.
+- 연결 방식은 `model.ts`의 `setModelRouting` 하나입니다. 호출부 코드는 바꾸지 않았고, 등록부가 없으면(테스트·스크립트) 키의 모델을 그대로 쓰고 기록하지 않습니다.
+- 다른 제공자(예: Claude)는 다음 단계에서 이 등록부에 제공자 항목을 더해 붙입니다.

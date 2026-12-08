@@ -32,6 +32,23 @@ function dates(end: string, lookback: number) {
   const start = dateValue(end); start.setUTCDate(start.getUTCDate() - lookback);
   return { FID_INPUT_DATE_1:start.toISOString().slice(0,10).replaceAll('-',''), FID_INPUT_DATE_2:end, FID_PERIOD_DIV_CODE:'D' };
 }
+export type IndexDay = {tradingDate:string; open:number|null; high:number|null; low:number|null; close:number; volume:number|null};
+export function parseIndexDays(input: unknown, prefix: 'bstp_nmix_'|'ovrs_nmix_', asOf: string): IndexDay[] {
+  const out = new Map<string,IndexDay>();
+  for (const row of rows(input)) {
+    const tradingDate = string(row.stck_bsop_date);
+    if (!/^\d{8}$/.test(tradingDate) || tradingDate > asOf) continue;
+    const close = number(row[prefix+'prpr']);
+    if (close === null || close <= 0) continue;
+    const positive = (key: string) => { const v = number(row[prefix+key]); return v !== null && v > 0 ? v : null; };
+    const open = positive('oprc'), high = positive('hgpr'), low = positive('lwpr');
+    const whole = open !== null && high !== null && low !== null && high >= Math.max(open,close) && low <= Math.min(open,close);
+    const volume = number(row.acml_vol);
+    out.set(tradingDate, {tradingDate, open:whole ? open : null, high:whole ? high : null, low:whole ? low : null, close,
+      volume:volume !== null && volume >= 0 ? volume : null});
+  }
+  return [...out.values()].sort((a,b) => a.tradingDate.localeCompare(b.tradingDate));
+}
 function readHolding(row: Record<string,unknown>, market: Market): Holding {
   const kr = market === 'KR';
   const symbol = string(row[kr ? 'pdno':'ovrs_pdno']);
@@ -122,6 +139,15 @@ export class KisClient implements BrokerGateway {
     const recent = rows(body.output2).map(r => string(r.stck_bsop_date)).filter(Boolean).sort().at(-1);
     return {symbol,value,changePercent:number(row[kr ? 'bstp_nmix_prdy_ctrt':'prdy_ctrt']),
       tradingDate:recent ?? null,receivedAt:new Date().toISOString(),kind:'snapshot' as const};
+  }
+  /** Index daily bars up to asOf (YYYYMMDD), oldest first: about 100 sessions per call. Used to keep index history. */
+  async indexDaily(symbol: IndexSymbol, asOf: string): Promise<IndexDay[]> {
+    if (!Object.hasOwn(indexCodes,symbol)) throw new Error('지수 코드 오류');
+    dateValue(asOf);
+    const kr = symbol === 'KOSPI' || symbol === 'KOSDAQ', p = kr ? 'bstp_nmix_' : 'ovrs_nmix_';
+    const {body} = await this.http.request(kr ? KR+'quotations/inquire-daily-indexchartprice' : US_PRICE+'inquire-daily-chartprice',
+      kr ? 'FHKUP03500100':'FHKST03030100', {...dates(asOf,140), FID_COND_MRKT_DIV_CODE:kr ? 'U':'N', FID_INPUT_ISCD:indexCodes[symbol]});
+    return parseIndexDays(body.output2, p, asOf);
   }
   stream(items: Instrument[], onQuote:(quote:Quote)=>void, signal:AbortSignal) {
     return streamTrades(this.http, items, onQuote, signal);

@@ -2,6 +2,24 @@
 
 프로젝트 루트에서 PowerShell 7을 사용한다. 로컬 검증 환경에는 Node.js 26.14.0, Docker Desktop의 WSL2 Linux 엔진, Docker Compose가 필요하다. 서버와 데이터베이스는 컨테이너에서 실행된다. React Native 앱과 브라우저를 닫아도 서버는 계속 동작한다. Windows 절전·종료 중에는 시세 수신과 주문이 중단된다. 재로그인 시 자동 복구하려면 Docker Desktop의 로그인 시 실행 설정을 사용한다.
 
+## 앱 실행과 빌드
+
+홈 서버 PC에서 Windows 앱을 실행하면 기본 주소는 [운영 모의계좌](http://127.0.0.1:18776)다. `production / paper`에 등록한 오너 비밀번호로 로그인한다. 처음이면 [키 등록](#키-등록) 순서대로 오너 비밀번호와 KIS·OpenAI(필수), DART·SEC(선택)를 홈 서버 PowerShell에서 등록한다.
+
+Windows에서 `./ops/Stack.ps1 -Action up`을 실행하면 개발용 합성 계좌가 [운용 데스크](http://127.0.0.1:18765)에 열린다. 샘플을 보려면 Windows 앱의 홈 서버 주소를 `http://127.0.0.1:18765`로 바꾸고 **검증용 합성 계좌 열기**를 선택한다. 새 환경에서 소스를 빌드할 때는 아래 순서를 사용한다.
+
+```powershell
+npm ci
+npm ci --prefix desktop
+npm --prefix desktop run bundle
+npm --prefix desktop run build:windows
+& './desktop/windows/x64/Release/TradingDesk.exe'
+```
+
+Windows x64 앱은 Windows App SDK 1.8 런타임 및 Microsoft Visual C++ 런타임이 필요하다. 빌드에는 Visual Studio 2022 C++ 도구와 Windows SDK가 필요하다. GitHub Actions의 Windows 작업은 실행 파일, 모듈과 번들을 함께 제공한다.
+
+웹 머리줄의 **앱 받기**와 GitHub 릴리스 [`desktop-latest`](https://github.com/juhyunk0820/kis-ai-trading/releases/tag/desktop-latest)는 `main` 빌드마다 덮어쓰는 `TradingDesk-Windows-x64.zip`을 내려받는다. 릴리스의 git 태그는 처음 만든 커밋에 머물러 있으므로, 어느 커밋의 빌드인지는 릴리스 설명에서 확인한다.
+
 ## 개발과 운영
 
 | 계좌 데이터 | 개발 주소 | 운영 주소 |
@@ -99,7 +117,7 @@ npm ci --prefix desktop
 
 ## GitHub Actions와 홈 서버 반영
 
-### 오너 전용 Lab 보고서 연결
+### Lab 보고서·공개 운용 데스크 연결
 
 홈 서버에서 `./ops/Initialize-LabReportReader.ps1`을 실행하면 운영 모의계좌 보고서 조회용 키를 한 번 생성한다. 다시 실행해도 같은 키를 유지한다. 파일 위치는 `%LOCALAPPDATA%\KisAiTrading\production\paper\data\lab-report-token`이다. Lab 배포에서는 해당 파일 하나를 웹 컨테이너의 `/run/secrets/kis_report_reader`에 읽기 전용으로 연결한다. 토큰 값은 Compose 환경 변수나 브라우저에 전달하지 않는다.
 

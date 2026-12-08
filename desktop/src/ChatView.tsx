@@ -16,7 +16,9 @@ type Thread={id:string;title:string};
 type ActionItem={id:number;title:string;description:string;state:string;result?:string;orderStatus?:string;reportId?:string;
   currency?:"KRW"|"USD";amount?:number};
 type Action={id:string;title:string;description:string;status:string;confirmLabel:string;expiresAt:string;result?:string;
-  items?:ActionItem[];orderStatus?:string;reportId?:string};
+  items?:ActionItem[];orderStatus?:string;reportId?:string;
+  /** Live account orders: the owner's password goes in this card, once, and the order is sent right away. */
+  passwordRequired?:boolean};
 type Turn=Answer & {id:string; requestId:string; question:string; status:string; action?:Action};
 type Detail=Thread & {items:Turn[];next:string|null};
 const statusText:Record<string,string>={pending:"확인 대기",processing:"처리 중",done:"처리 완료",cancelled:"거부",
@@ -34,6 +36,7 @@ const stamp=(v:string)=>new Date(v).toLocaleString("ko-KR",{timeZone:"Asia/Seoul
 
 export function ChatView({session,owner,onOpenReport}:{session:Session;owner:boolean;onOpenReport:(id:string)=>void}) {
   const [selected,setSelected]=useState<Record<string,number[]>>({});
+  const [passwords,setPasswords]=useState<Record<string,string>>({});
   const [threads,setThreads]=useState<Thread[]>([]),[listNext,setListNext]=useState<string|null>(null);
   const [current,setCurrent]=useState(newKey),[turns,setTurns]=useState<Turn[]>([]),[next,setNext]=useState<string|null>(null);
   const [question,setQuestion]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
@@ -112,16 +115,21 @@ export function ChatView({session,owner,onOpenReport}:{session:Session;owner:boo
   }
   async function act(id:string,operation:"confirm"|"cancel"){
     if(!owner || lock.current)return;
+    const action=turns.find(t=>t.id===id)?.action;
+    const password=passwords[id]??"";
+    if(operation==="confirm" && action?.passwordRequired && !password){setError("실전 주문은 카드에 오너 비밀번호를 입력한 뒤 승인하세요.");return;}
     lock.current=true;setBusy(true);setError("");
     const ver=navigation.current;
+    const forget=()=>setPasswords(old=>{const next={...old};delete next[id];return next;});
     try {
-      const out=await request<{action:Action}>(session.base,"/api/chat-actions/"+id+"/"+operation,session.token,{selected:selected[id]??[]});
+      const out=await request<{action:Action}>(session.base,"/api/chat-actions/"+id+"/"+operation,session.token,
+        operation==="confirm" && action?.passwordRequired ? {selected:selected[id]??[],password} : {selected:selected[id]??[]});
       if(mounted.current && navigation.current===ver){
         setTurns(old=>old.map(t=>t.id===id?{...t,action:out.action}:t));
         setSelected(old=>{const next={...old};delete next[id];return next;});
       }
     } catch(e){if(mounted.current && navigation.current===ver)setError(message(e));}
-    finally {if(mounted.current && navigation.current===ver){await read(current,ver,undefined,true);lock.current=false;setBusy(false);}}
+    finally {forget();if(mounted.current && navigation.current===ver){await read(current,ver,undefined,true);lock.current=false;setBusy(false);}}
   }
   const sendDisabled=busy || loading || pending || !question.trim();
   return <View style={[s.layout,width<1050 && s.stacked]}>
@@ -151,6 +159,7 @@ export function ChatView({session,owner,onOpenReport}:{session:Session;owner:boo
             {t.status==="failed" && <Text style={s.error}>답변 실패</Text>}
             {t.sources?.map(source=><Text key={source.id} selectable style={s.meta}>근거 · {source.label} · {source.id}</Text>)}
             {t.action && <ActionCard action={t.action} owner={owner} busy={busy} selected={selected[t.action.id]??[]}
+              password={passwords[t.action.id]??""} onPassword={value=>{const id=t.action!.id;setPasswords(old=>({...old,[id]:value}));}}
               onToggle={item=>{
                 const id=t.action!.id;
                 setSelected(previous=>{
@@ -175,8 +184,8 @@ export function ChatView({session,owner,onOpenReport}:{session:Session;owner:boo
     </View>
   </View>;
 }
-function ActionCard({action,owner,busy,selected,onToggle,onAction,onOpenReport}:{
-  action:Action;owner:boolean;busy:boolean;selected:number[];onToggle:(item:number)=>void;
+function ActionCard({action,owner,busy,selected,password,onPassword,onToggle,onAction,onOpenReport}:{
+  action:Action;owner:boolean;busy:boolean;selected:number[];password:string;onPassword:(value:string)=>void;onToggle:(item:number)=>void;
   onAction:(operation:"confirm"|"cancel")=>void;onOpenReport:(id:string)=>void;
 }) {
   const pending=action.status==="pending";
@@ -199,6 +208,8 @@ function ActionCard({action,owner,busy,selected,onToggle,onAction,onOpenReport}:
     </View>)}
     {pending && totals.size>0 && <Text style={s.meta}>선택 주문 예상 금액 · {[...totals].map(([unit,total])=>
       new Intl.NumberFormat("ko-KR",{maximumFractionDigits:8}).format(total)+" "+unit).join(" · ")}</Text>}
+    {pending && owner && action.passwordRequired && <TextInput accessibilityLabel="실전 주문 오너 비밀번호" secureTextEntry
+      value={password} onChangeText={onPassword} editable={!busy} placeholder="실전 주문 · 오너 비밀번호" placeholderTextColor={theme.muted} style={s.password}/>}
     {pending && owner && <View style={s.buttons}>
       <Button disabled={busy||!!action.items&&!selected.length} onPress={()=>onAction("confirm")}>{action.confirmLabel||"승인"}</Button>
       <Button secondary disabled={busy} onPress={()=>onAction("cancel")}>거부</Button>
@@ -220,5 +231,6 @@ const s=StyleSheet.create({
   input:{flex:1,minWidth:0,minHeight:40,maxHeight:124,color:theme.text,backgroundColor:theme.field,borderWidth:0,paddingHorizontal:9,paddingVertical:8},
   send:{alignItems:"center",justifyContent:"center",width:42,height:42,borderRadius:21,backgroundColor:"#77e5cc"},
   sendDisabled:{backgroundColor:"#2c4260"},sendPressed:{backgroundColor:"#a0f2df"},plane:{width:22,height:22},
+  password:{color:theme.text,backgroundColor:theme.field,borderWidth:1,borderColor:theme.fieldBorder,borderRadius:5,paddingHorizontal:9,paddingVertical:7},
   card:{borderRadius:5,borderWidth:1,borderColor:theme.border,padding:10,gap:6},buttons:{flexDirection:"row",flexWrap:"wrap",gap:7},
 });

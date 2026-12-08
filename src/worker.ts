@@ -13,6 +13,7 @@ import { tradeSession, reconcile } from './execution.ts';
 import { expireSignals, generateSignals, scoreSignals } from './signals.ts';
 import { expireIntents } from './adoption.ts';
 import { checkWatchAlerts } from './watchlist.ts';
+import { computeBreadth } from './market-temperature.ts';
 import { routeIntents } from './intent-router.ts';
 import { refreshScorecards } from './scorecards.ts';
 import { weeklyReview } from './weekly-review.ts';
@@ -163,6 +164,10 @@ export async function startWorker(changed: () => void) {
     // 시장 신호: recomputed for instruments whose stored daily history changed, outside each market's session.
     await data.task('market-signals', 5 * 60_000, async () => {
       for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await scanSignals(market, now);
+    });
+    // 시장 온도계: market breadth from stored daily bars, recomputed while the market is closed.
+    await data.task('market-temperature', 6 * 3600_000, async () => {
+      for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await computeBreadth(market, now);
     });
     // 관심종목 알림: close-based checks against the last settled session, after that session's bars and signals are stored.
     await data.task('watch-alerts', 10 * 60_000, async () => {

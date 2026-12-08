@@ -18,6 +18,12 @@ export type Overview = {
   highs: { window: number; high: Listed[]; low: Listed[]; surge: Listed[] };
 };
 
+export type Temperature = {
+  market: "KR" | "US"; day: string | null; score: number | null; label: string | null; index: string; note: string;
+  change: { d1: number | null; d5: number | null };
+  components: { key: string; label: string; value: number | null; unit: string; pct: number | null; text: string }[];
+  history: { day: string; score: number }[];
+};
 const sign = (v: number | null | undefined, d = 2) => (v == null ? "—" : (v > 0 ? "+" : "") + v.toFixed(d));
 const tone = (v: number | null | undefined) => (v == null || v === 0 ? theme.muted : v > 0 ? theme.up : theme.down);
 export function tileColor(change: number) {
@@ -37,9 +43,36 @@ function List({ title, items, value }: { title: string; items: Listed[]; value: 
       : <Text style={s.small}>해당 종목 없음</Text>}</View>;
 }
 
+/** 시장 온도계: 0 공포 ~ 100 탐욕, matching web/overview.js. */
+function TemperatureBlock({ t }: { t?: Temperature }) {
+  if (!t) return null;
+  if (t.score == null) return <Block title="시장 온도계"><Text style={s.small}>지난 1년 비교에 쓸 일봉이 아직 부족합니다(과거 일봉 채우는 중).</Text></Block>;
+  const color = t.score < 40 ? theme.down : t.score < 60 ? theme.muted : theme.up;
+  const ch = (v: number | null, n: string) => (v == null ? "" : n + " " + (v > 0 ? "+" : "") + v);
+  return (
+    <Block title="시장 온도계" note={t.day + " · " + t.index + " 기준 지수"}>
+      <Text style={[s.tempScore, { color }]}>{t.score} <Text style={s.tempLabel}>{t.label}</Text></Text>
+      <Text style={s.small}>{[ch(t.change.d1, "전일"), ch(t.change.d5, "5일 전")].filter(Boolean).join(" · ")}</Text>
+      <View style={s.tempBar}>
+        <View style={{ flex: 1, backgroundColor: theme.down }} /><View style={{ flex: 1, backgroundColor: "#3a4f6b" }} /><View style={{ flex: 1, backgroundColor: theme.up }} />
+        <View style={[s.tempMark, { left: `${t.score}%` }]} />
+      </View>
+      {t.components.map((c) => (
+        <View key={c.key} style={s.tempPart}>
+          <View style={s.row}><Text style={s.rowName}>{c.label}</Text><Text style={s.rowValue}>{c.pct ?? "—"}</Text></View>
+          <View style={s.tempPct}><View style={{ width: `${c.pct ?? 0}%`, height: "100%", backgroundColor: theme.mint }} /></View>
+          <Text style={s.small}>{c.text}</Text>
+        </View>
+      ))}
+      <Text style={s.small}>{t.note}</Text>
+    </Block>
+  );
+}
+
 export function MarketOverview({ session, onExpired }: { session: Session; onExpired: () => void }) {
   const [market, setMarket] = useState<"KR" | "US">("KR");
   const [data, setData] = useState<Partial<Record<"KR" | "US", Overview>>>({});
+  const [temp, setTemp] = useState<Partial<Record<"KR" | "US", Temperature>>>({});
   const [error, setError] = useState("");
   const expiry = useRef(onExpired); expiry.current = onExpired;
   useEffect(() => {
@@ -47,8 +80,10 @@ export function MarketOverview({ session, onExpired }: { session: Session; onExp
     const load = () => request<Overview>(session.base, "/api/market-overview/" + market, session.token)
       .then((o) => { if (active) { setData((d) => ({ ...d, [market]: o })); setError(""); } })
       .catch((e) => { if (!active) return; if (e instanceof HttpError && e.status === 401) expiry.current(); else setError(e instanceof Error ? e.message : "시장 개관 조회 실패"); });
-    void load();
-    const timer = setInterval(() => void load(), 5 * 60_000);
+    const loadTemp = () => request<Temperature>(session.base, "/api/market-temperature?market=" + market, session.token)
+      .then((t) => { if (active) setTemp((d) => ({ ...d, [market]: t })); }).catch(() => {});
+    void load(); void loadTemp();
+    const timer = setInterval(() => { void load(); void loadTemp(); }, 5 * 60_000);
     return () => { active = false; clearInterval(timer); };
   }, [market, session.base, session.token]);
 
@@ -67,6 +102,7 @@ export function MarketOverview({ session, onExpired }: { session: Session; onExp
     <Box title={"시장 개관 · " + o.day}>
       {head}
       <Text style={s.small}>{o.source} · 측정 {o.coverage.measured}/{o.coverage.total}종목. 수집이 끝난 종목만 반영합니다.</Text>
+      <TemperatureBlock t={temp[market]} />
       <Block title="시장 폭">
         <View style={s.breadth}>
           {up ? <View style={{ flex: up, backgroundColor: theme.up }} /> : null}
@@ -119,6 +155,12 @@ export function MarketOverview({ session, onExpired }: { session: Session; onExp
 }
 
 const s = StyleSheet.create({
+  tempScore: { fontSize: 34, fontWeight: "700" },
+  tempLabel: { fontSize: 15, color: theme.text },
+  tempBar: { flexDirection: "row", height: 10, borderRadius: 5, overflow: "visible", marginVertical: 8, position: "relative" },
+  tempMark: { position: "absolute", top: -4, width: 4, height: 18, marginLeft: -2, borderRadius: 2, backgroundColor: theme.text },
+  tempPart: { gap: 2, marginTop: 4 },
+  tempPct: { height: 6, borderRadius: 3, overflow: "hidden", backgroundColor: theme.panel2 },
   tabs: { flexDirection: "row", gap: 6, marginBottom: 6 },
   block: { marginTop: 12, gap: 6 },
   h4: { color: theme.text, fontSize: 14, fontWeight: "700" },

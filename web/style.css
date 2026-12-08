@@ -1440,3 +1440,23 @@ select {
 .watch-card .status-note { font-size: 13px; padding: 6px 10px; }
 .watch-card > button, .watch-alert-form button { justify-self: start; padding: 4px 12px; }
 .watch-alert-form :is(select, input) { font-size: 13px; min-height: 32px; padding: 4px 8px; }
+
+/* 시장 온도계 (stage 5) */
+.ov-temp-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.ov-temp-score { font-size: 40px; line-height: 1; }
+.ov-temp-score.temp-0, .ov-temp-score.temp-1 { color: var(--down); }
+.ov-temp-score.temp-2 { color: var(--muted); }
+.ov-temp-score.temp-3, .ov-temp-score.temp-4 { color: var(--up); }
+.ov-temp-label { font-weight: 600; margin-left: 6px; }
+.ov-temp-line { width: 240px; height: 44px; flex: none; }
+.ov-temp-line polyline { fill: none; stroke: var(--mint); stroke-width: 1.5; }
+.ov-temp-line .mid { stroke: var(--line); stroke-dasharray: 3 3; }
+.ov-temp-bar { position: relative; height: 10px; border-radius: 5px; margin: 10px 0 4px;
+  background: linear-gradient(90deg, var(--down), #3a4f6b 50%, var(--up)); }
+.ov-temp-bar i { position: absolute; top: -4px; width: 4px; height: 18px; margin-left: -2px; background: #e8f0f8; border-radius: 2px; }
+.ov-temp .ov-legend { display: flex; justify-content: space-between; }
+.ov-temp-parts { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.ov-temp-parts li { display: grid; grid-template-columns: 170px 1fr 36px; gap: 8px; align-items: center; }
+.ov-temp-parts small { grid-column: 1 / -1; color: var(--muted); }
+.ov-temp-pct { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
+.ov-temp-pct i { display: block; height: 100%; background: var(--mint); }

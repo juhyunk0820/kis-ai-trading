@@ -1,11 +1,11 @@
 // 오른쪽 아래 AX 패널 (Windows). 어느 화면에서든 총괄 AI와 대화하고, 앱의 알림(이벤트 기록)을 본다. 웹 web/dock.js와 같은 동작.
 import React, { useCallback, useEffect, useState } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
-import { fromByteArray } from "base64-js";
 import { request, type Session } from "./connection";
 import { Button } from "./controls";
 import { ChatView } from "./ChatView";
 import { theme } from "./theme";
+import { axBot } from "./icons";
 
 export type AppEvent = {
   id: string; at: string; kind: string; severity: "info" | "notice" | "warning" | "critical";
@@ -14,11 +14,8 @@ export type AppEvent = {
 const severityName = { info: "알림", notice: "확인", warning: "주의", critical: "긴급" } as const;
 const severityColor = { info: "#4f6d8f", notice: theme.mint, warning: theme.focus, critical: theme.up } as const;
 const stamp = (v: string) => new Date(v).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", hour12: false }) + " KST";
-// AX 캐릭터: 웹 web/index.html #axFab과 같은 그림.
-const icon = (() => {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="3 1 42 45"><path d="M24 10V5.5" stroke="#9fd9cb" stroke-width="2" stroke-linecap="round"/><circle cx="24" cy="4.6" r="2.6" fill="#f3c977"/><rect x="5.5" y="19" width="5" height="9" rx="2.5" fill="#77e5cc"/><rect x="37.5" y="19" width="5" height="9" rx="2.5" fill="#77e5cc"/><path d="M16 45c0-4.4 3.6-7.5 8-7.5s8 3.1 8 7.5z" fill="#77e5cc"/><path d="M20.2 43.2l2.6-2.4 2.1 1.4 3-3" fill="none" stroke="#0f1b2d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><rect x="9" y="10" width="30" height="27" rx="12" fill="#e4f7f1"/><rect x="12.5" y="15" width="23" height="14" rx="7" fill="#0f1b2d"/><g class="ax-eyes" fill="#77e5cc"><ellipse cx="19.5" cy="21.2" rx="2.3" ry="2.9"/><ellipse cx="28.5" cy="21.2" rx="2.3" ry="2.9"/></g><path d="M21.2 25.3q2.8 2 5.6 0" fill="none" stroke="#77e5cc" stroke-width="1.5" stroke-linecap="round"/><circle cx="14.6" cy="32.2" r="1.7" fill="#f2a3ad" opacity=".8"/><circle cx="33.4" cy="32.2" r="1.7" fill="#f2a3ad" opacity=".8"/></svg>`;
-  return { uri: "data:image/svg+xml;base64," + fromByteArray(Uint8Array.from(svg, (c) => c.charCodeAt(0))), width: 44, height: 44 };
-})();
+// AX 캐릭터: 웹 web/index.html #axFab과 같은 그림. SVG를 바로 쓰면 투명한 곳에 다른 화면 글자가 비쳐서 PNG로 굽는다(scripts/icons.mjs).
+const icon = axBot;
 
 export type AiRole = {
   id: string; label: string; does: string; when: string; model: string | null; modelOverride: string | null; state: string | null;

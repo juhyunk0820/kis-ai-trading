@@ -1,16 +1,13 @@
 import { theme } from "./theme";
 import React,{useCallback,useEffect,useRef,useState} from "react";
 import {Image,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
-import {fromByteArray} from "base64-js";
+import {planeDisabled,planeEnabled} from "./icons";
 import {request,type Answer,type Session,HttpError} from "./connection";
 import {Button} from "./controls";
 import {ArchiveMarkdown} from "./ArchiveView";
 
-function planeIcon(stroke:string) {
-  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 9.6 21 3l-6.2 18-4.1-7.7L3 9.6ZM10.7 13.3 21 3"/></svg>`;
-  return {uri:"data:image/svg+xml;base64,"+fromByteArray(Uint8Array.from(svg,c=>c.charCodeAt(0))),width:22,height:22};
-}
-const enabledPlane=planeIcon("#103d34"),disabledPlane=planeIcon("#b2c2cf");
+// 보내기 종이비행기는 PNG로 굽는다(scripts/icons.mjs): Windows가 SVG data URL의 투명한 곳에 남은 화면을 비춘다.
+const enabledPlane=planeEnabled,disabledPlane=planeDisabled;
 
 type Thread={id:string;title:string};
 type ActionItem={id:number;title:string;description:string;state:string;result?:string;orderStatus?:string;reportId?:string;

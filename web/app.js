@@ -97,6 +97,7 @@ const sourceText = (x) =>
   x.source === "adopted" ? x.strategyName || "채택 전략" : x.source === "preopen" ? "장전 AI" : "";
 const sourcePrefix = (x) => (sourceText(x) ? sourceText(x) + " · " : "");
 const proposalBadge = '<span class="class-badge proposal">제안</span>';
+const proposalTitles = { alert: "채택 전략 알림", budget: "전략 예산 초과 제안" };
 const proposalStates = { pending: "확인 대기", accepted: "확인함 · 지시 주문", dismissed: "거절함" };
 const pendingProposals = (s) => (s.candidates || []).filter((c) => c.proposal?.status === "pending");
 const limitText = (v, market) =>
@@ -1087,9 +1088,9 @@ function details(kind, id) {
         marketName(rec.market) + " · " + rec.symbol,
       ) +
       row("거래일", marketName(rec.side), rec.tradingDate) +
-      row("주문 구분", rec.orderClass === "autonomous" ? "AI가 정한 주문 · 위임 한도 안에서 전송" : "오너가 정했거나 확인한 주문", classNames[rec.orderClass] || "—") +
+      row("주문 구분", rec.orderClass === "autonomous" ? (rec.source === "adopted" ? "채택 전략이 정한 주문 · 위임 한도 안에서 전송" : "AI가 정한 주문 · 위임 한도 안에서 전송") : "오너가 정했거나 확인한 주문", classNames[rec.orderClass] || "—") +
       (rec.proposal
-        ? row("자율 주문 제안", rec.proposal.reason, proposalStates[rec.proposal.status] || rec.proposal.status)
+        ? row(proposalTitles[rec.proposal.code] || "자율 주문 제안", rec.proposal.reason, proposalStates[rec.proposal.status] || rec.proposal.status)
         : "") +
       (rec.strategyVersion == null ? "" : row("적용 전략", marketName(rec.market), "v" + rec.strategyVersion)) +
       row("수량", "", fmt(rec.quantity) + "주") +

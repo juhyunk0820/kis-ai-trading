@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {db,initDb} from '../../src/db.ts';
 import {listRecommended,recommendTick,runRecommendations} from '../../src/recommend.ts';
+import {listStrategies} from '../../src/strategy-lab.ts';
 import {axTool} from '../../src/ax-registry.ts';
 
 assert.equal(process.env.APP_MODE,'paper');
@@ -56,6 +57,13 @@ try {
   assert.equal(list.active[0].since.trades,3);
   assert.match(list.demoted[0].demoteReason,/단순 보유보다 5%p/);
   assert.equal((await db.query('SELECT status FROM strategies WHERE id=$1',[golden.strategyId])).rows[0].status,'paused');
+  // 보관함 shows both as 추천; the demoted one says not to use it, the active one says to switch it on.
+  const cards=await listStrategies(db);
+  const card=(id)=>cards.find((x)=>x.id===String(id));
+  assert.equal(card(golden.strategyId).kind,'recommended');assert.equal(card(golden.strategyId).recommend.status,'demoted');
+  assert.equal(card(golden.strategyId).next.action,'drop');assert.match(card(golden.strategyId).next.text,/추천에서 내려갔습니다/);
+  const kept=card(list.active[0].strategyId);
+  assert.equal(kept.recommend.basket,'코스피 대형 50');assert.ok('validatePct' in kept.recommend);assert.equal(kept.next.action,'signal');
 
   // Week 3: breakout fails twice in a row (demoted); golden passes but waits 8 weeks before it can return.
   const third=await runRecommendations('KR',now,db,fake([[goldenTrendLong,pass(1.5)]]));

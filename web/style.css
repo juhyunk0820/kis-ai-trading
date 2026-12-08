@@ -1417,3 +1417,13 @@ select {
 .rec-chart { height: 120px; }
 .rec-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 13px; }
 .rec-sub { margin: 18px 0 0; font-size: 15px; }
+
+/* 전략 보관함 · 다음에 할 일 (stage 3) */
+.lab-next { margin: 0; line-height: 1.6; }
+.lab-next .chip { font-size: 11px; padding: 1px 6px; margin-right: 4px; }
+.lab-next.next-signal .chip { color: var(--mint); border-color: var(--mint); }
+.lab-next.next-drop .chip, .lab-next.next-improve .chip { color: var(--up); border-color: var(--up); }
+.lab-next.next-retest .chip, .lab-next.next-watch .chip, .lab-next.next-test .chip { color: var(--warn); border-color: var(--warn); }
+.rec-chip { font-size: 11px; padding: 1px 6px; color: var(--mint); border-color: var(--mint); }
+.rec-chip.demoted { color: var(--muted); border-color: var(--line); }
+.lab-check { display: flex; gap: 6px; align-items: center; margin: 6px 0; }

@@ -28,6 +28,7 @@ test('해설: 매매가 없으면 평가하지 않는다', () => {
   const never: Rules = { ...rules, entry: { all: [{ left: { ind: 'close' }, op: '>', right: { value: 1e9 } }] } };
   const e = explainRun(card(wave(120), never));
   assert.equal(e.tone, 'weak'); assert.match(e.verdict, /평가할 수 없습니다/);
+  assert.equal(e.next.action, 'improve'); assert.match(e.next.text, /완화/);
 });
 
 test('해설: 다른 종목 비교가 약하면 한 종목 운일 수 있다고 쓴다', () => {

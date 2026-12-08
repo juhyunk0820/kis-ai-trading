@@ -6,6 +6,7 @@ import type { PoolClient } from 'pg';
 import type { backtest, Rules } from './backtest.ts';
 import { askModel, objectSchema, textField, type ModelKey } from './model.ts';
 import { LabError, readRun } from './strategy-lab.ts';
+import { nextStep, type Next } from './strategy-next.ts';
 
 type Client = Pick<PoolClient, 'query'>;
 type Card = ReturnType<typeof backtest>;
@@ -13,7 +14,7 @@ export type RunCard = Card & {
   symbol: string; name: string; market: 'KR' | 'US'; rules: Rules; version: number;
   others: { symbol: string; name: string; totalReturnPct: number; buyHoldPct: number; trades: number; maxDrawdownPct: number }[];
 };
-export type Explanation = { verdict: string; tone: 'good' | 'mixed' | 'weak'; points: string[]; cautions: string[] };
+export type Explanation = { verdict: string; tone: 'good' | 'mixed' | 'weak'; points: string[]; cautions: string[]; next: Next };
 
 const sign = (v: number) => (v > 0 ? '+' : '') + v.toFixed(2) + '%';
 const regimeNames = { up: '상승장', sideways: '횡보장', down: '하락장' } as const;
@@ -29,7 +30,8 @@ export function explainRun(run: RunCard): Explanation {
 
   if (m.trades === 0) {
     points.push('이 기간에 체결된 매매가 없습니다. 진입 조건이 한 번도 맞지 않았거나, 1회 투입 금액으로 한 주도 살 수 없었을 수 있습니다. 조건·투입 비율·기간·종목을 확인해 보세요.');
-    return { verdict: '매매가 없어 평가할 수 없습니다.', tone: 'weak', points, cautions: ['과거 시세로 계산한 결과이며 앞으로의 수익을 보장하지 않습니다.'] };
+    return { verdict: '매매가 없어 평가할 수 없습니다.', tone: 'weak', points, cautions: ['과거 시세로 계산한 결과이며 앞으로의 수익을 보장하지 않습니다.'],
+      next: nextStep({ status: 'verified', grade: g.letter, trades: 0 }) };
   }
   const gap = m.excessPct;
   points.push('총수익 ' + sign(m.totalReturnPct) + '로 같은 기간 단순 보유(' + sign(m.buyHoldPct) + ')보다 ' +
@@ -65,7 +67,8 @@ export function explainRun(run: RunCard): Explanation {
   if (concentration && concentration.state !== 'pass') cautions.push(concentration.detail + '를 차지합니다. 그 한 번이 없었다면 결과가 크게 달라집니다.');
   if (m.maxLosingStreak >= 5) cautions.push('최대 ' + m.maxLosingStreak + '번 연속 손실이 있었습니다. 실전에서 이 구간을 견딜 수 있는지 생각해 보세요.');
   cautions.push('과거 시세와 가정한 비용으로 계산한 결과이며 앞으로의 수익을 보장하지 않습니다.');
-  return { verdict, tone, points, cautions };
+  const next = nextStep({ status: 'verified', grade: g.letter, trades: m.trades, split: split?.state ?? null });
+  return { verdict, tone, points, cautions, next };
 }
 
 /** What the model reads: the card without the bar-by-bar equity and with at most the 20 latest trades. */

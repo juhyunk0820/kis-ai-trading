@@ -24,7 +24,10 @@ try {
   const s = await transaction((c) => createStrategy(c, { name: '20일선 돌파', market: 'KR', rules }));
   await assert.rejects(transaction((c) => updateStrategy(c, s.id, { status: 'signal' })), /종목을 정하거나/);
   await transaction((c) => runBacktest(c, { strategyId: s.id, symbol: '005930', years: 0 }));
-  await transaction((c) => updateStrategy(c, s.id, { status: 'signal', signalSymbols: ['005930', '000660'] }));
+  // The flat synthetic series grades F: switching on needs the owner's explicit risk confirmation (stage 3 rule).
+  await assert.rejects(transaction((c) => updateStrategy(c, s.id, { status: 'signal', signalSymbols: ['005930', '000660'] })),
+    (e) => e.status === 409 && /신뢰도가 F/.test(e.message));
+  await transaction((c) => updateStrategy(c, s.id, { status: 'signal', signalSymbols: ['005930', '000660'], confirmLowGrade: true }));
   assert.equal(await transaction((c) => generateSignals(c, 'KR', new Date(Date.now() + 20 * 86400000))), 0, 'a stale close proposes nothing');
   assert.equal(await transaction((c) => generateSignals(c, 'KR')), 2);
   assert.equal(await transaction((c) => generateSignals(c, 'KR')), 0, 'one signal per strategy, symbol, bar and side');

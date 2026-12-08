@@ -14,9 +14,10 @@ export type AppEvent = {
 const severityName = { info: "알림", notice: "확인", warning: "주의", critical: "긴급" } as const;
 const severityColor = { info: "#4f6d8f", notice: theme.mint, warning: theme.focus, critical: theme.up } as const;
 const stamp = (v: string) => new Date(v).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", hour12: false }) + " KST";
+// AX 캐릭터: 웹 web/index.html #axFab과 같은 그림.
 const icon = (() => {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="${theme.mint}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 8.5A3.5 3.5 0 0 1 9.5 5h13A3.5 3.5 0 0 1 26 8.5v9a3.5 3.5 0 0 1-3.5 3.5H14l-5.5 5v-5h0A3.5 3.5 0 0 1 6 17.5Z"/><path d="M11 15.5 13 10l2 5.5M11.7 13.6h2.6M18 10l4 5.5M22 10l-4 5.5"/></svg>`;
-  return { uri: "data:image/svg+xml;base64," + fromByteArray(Uint8Array.from(svg, (c) => c.charCodeAt(0))), width: 30, height: 30 };
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="3 1 42 45"><path d="M24 10V5.5" stroke="#9fd9cb" stroke-width="2" stroke-linecap="round"/><circle cx="24" cy="4.6" r="2.6" fill="#f3c977"/><rect x="5.5" y="19" width="5" height="9" rx="2.5" fill="#77e5cc"/><rect x="37.5" y="19" width="5" height="9" rx="2.5" fill="#77e5cc"/><path d="M16 45c0-4.4 3.6-7.5 8-7.5s8 3.1 8 7.5z" fill="#77e5cc"/><path d="M20.2 43.2l2.6-2.4 2.1 1.4 3-3" fill="none" stroke="#0f1b2d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><rect x="9" y="10" width="30" height="27" rx="12" fill="#e4f7f1"/><rect x="12.5" y="15" width="23" height="14" rx="7" fill="#0f1b2d"/><g class="ax-eyes" fill="#77e5cc"><ellipse cx="19.5" cy="21.2" rx="2.3" ry="2.9"/><ellipse cx="28.5" cy="21.2" rx="2.3" ry="2.9"/></g><path d="M21.2 25.3q2.8 2 5.6 0" fill="none" stroke="#77e5cc" stroke-width="1.5" stroke-linecap="round"/><circle cx="14.6" cy="32.2" r="1.7" fill="#f2a3ad" opacity=".8"/><circle cx="33.4" cy="32.2" r="1.7" fill="#f2a3ad" opacity=".8"/></svg>`;
+  return { uri: "data:image/svg+xml;base64," + fromByteArray(Uint8Array.from(svg, (c) => c.charCodeAt(0))), width: 44, height: 44 };
 })();
 
 export type AiRole = {
@@ -145,7 +146,7 @@ const s = StyleSheet.create({
   fab: { position: "absolute", right: 22, bottom: 22, width: 58, height: 58, borderRadius: 29, alignItems: "center", justifyContent: "center",
     backgroundColor: "#1d3a5c", borderWidth: 1, borderColor: "#3f6a95" },
   fabOpen: { backgroundColor: "#24476e", borderColor: theme.mint }, fabPressed: { backgroundColor: "#2a5582" },
-  icon: { width: 30, height: 30 },
+  icon: { width: 44, height: 44 },
   badge: { position: "absolute", top: -3, right: -3, minWidth: 21, height: 21, borderRadius: 11, paddingHorizontal: 5,
     backgroundColor: theme.up, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: theme.background },
   badgeText: { color: "#fff", fontSize: 12, fontWeight: "700" },

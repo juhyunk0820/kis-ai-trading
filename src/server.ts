@@ -1,3 +1,4 @@
+import { listEvents } from './events.ts';
 import { marketOverview } from './market-overview.ts';
 import { parseStrategy, templates } from './strategy-parse.ts';
 import { decideSignal, expireSignals, generateSignals, listSignals } from './signals.ts';
@@ -186,6 +187,15 @@ const server = http.createServer(async (req, res) => {
       const id = /^\/api\/gurus\/(\d{1,18})$/.exec(path)?.[1];
       const guru = id ? await readGuru(db, id) : null;
       return reply(res, guru ? 200 : 404, guru ?? {error:'투자자를 찾을 수 없습니다.'});
+    }
+    if (path === '/api/events' && method === 'GET') {
+      // 이벤트 기록: AX 알림 피드. after=마지막으로 받은 id(새 것만), before=더 이전 페이지.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'알림은 오너 로그인이 필요합니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      const min = q.get('min');
+      return reply(res, 200, {events: await listEvents({after: q.get('after'), before: q.get('before'),
+        kinds: q.getAll('kind'), limit: Number(q.get('limit') ?? 50) || 50,
+        minSeverity: min === 'notice' || min === 'warning' || min === 'critical' ? min : 'info'})});
     }
     if (path === '/api/signals' && method === 'GET') {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'시그널은 오너 로그인이 필요합니다.'});

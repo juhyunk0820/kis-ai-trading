@@ -14,11 +14,15 @@ import {automationSession} from './automation-status.ts';
 import {riskFlags} from './dart.ts';
 import {validPassword} from './auth.ts';
 import type {Market} from './kis/types.ts';
+import './ax-tools.ts';
+import {axAction,checkInput,AxActionError,type AxContext} from './ax-registry.ts';
 import {approveChatBatch,chatBatchViews,orderLabels,processNextChatBatch,storeChatBatch,type AxItemDraft,type AxItemView,type AxOrder} from './chat-batch.ts';
 
 type Order = AxOrder;
 type Payload = Order | {kind:'pause'|'resume'|'halt'|'unhalt';version:string} | {kind:'report'} | {kind:'batch'} |
-  {kind:'strategy';market:Market;version:number;settings:StrategyDraft};
+  {kind:'strategy';market:Market;version:number;settings:StrategyDraft} |
+  /** A card registered by a feature module (src/ax-registry.ts). */
+  {kind:'action';name:string;input:Record<string,unknown>;moneyMoving:boolean};
 export type ChatActionView = {id:string;title:string;description:string;status:'pending'|'processing'|'done'|'cancelled'|'failed'|'expired';result?:string;expiresAt:string;confirmLabel:string;items?:AxItemView[];orderStatus?:string;reportId?:string;
   /** Live account orders: the owner's password goes in the card itself, once, and the order is sent right away. */
   passwordRequired?:boolean};
@@ -36,7 +40,8 @@ export async function getChatActions(ids:string[]) {
   const out = new Map<string,ChatActionView>();
   if (!ids.length) return out;
   const {rows} = await db.query(`SELECT a.message_id::text AS id,a.title,a.description,a.confirm_label AS "confirmLabel",a.expires_at AS "expiresAt",
-    (a.payload->>'kind'='order' OR EXISTS(SELECT 1 FROM chat_action_items x WHERE x.message_id=a.message_id AND x.payload->>'kind'='order')) AS has_order,
+    (a.payload->>'kind'='order' OR (a.payload->>'kind'='action' AND a.payload->>'moneyMoving'='true')
+      OR EXISTS(SELECT 1 FROM chat_action_items x WHERE x.message_id=a.message_id AND x.payload->>'kind'='order')) AS has_order,
     CASE WHEN a.status='pending' AND a.expires_at<=now() THEN 'expired'
          WHEN o.status IN ('sending','uncertain','unknown') THEN 'processing'
          WHEN o.status IN ('rejected','not_sent') THEN 'failed'
@@ -182,6 +187,28 @@ export async function routeChatAction(question:string, turn:{threadId:string;mes
   return say('아래 내용을 확인하고 승인 또는 거부를 선택하세요.',action);
 }
 
+/**
+ * Stores a card for a registered action on a chat message (the supervisor AI's tool call, or a panel button).
+ * Returns the card, or the sentence the action gave when it cannot be done now. Nothing changes until the owner presses the button.
+ */
+export async function draftActionCard(turn:{threadId:string;messageId:string}, name:string, raw:unknown, owner=true):Promise<ChatActionView|string> {
+  const action=axAction(name);
+  if (!action) return '이 작업은 아직 카드로 만들 수 없습니다: '+name;
+  if (!owner) return '작업 카드는 오너만 만들 수 있습니다.';
+  const input=checkInput(action.input,raw);
+  if (typeof input==='string') return input;
+  const card=await action.draft(input,{mode,owner,now:marketNow});
+  if (typeof card==='string') return card;
+  const expires=Math.min(Math.max(Math.trunc(card.expiresSec ?? 600),30),3600);
+  await db.query(`INSERT INTO chat_actions(message_id,account_mode,title,description,confirm_label,payload,expires_at)
+    SELECT id,$3,$4,$5,$6,$7,now()+make_interval(secs=>$8) FROM chat_messages WHERE id=$1 AND thread_id=$2
+    ON CONFLICT(message_id) DO NOTHING`,[turn.messageId,turn.threadId,mode,card.title,card.description,card.confirmLabel,
+    JSON.stringify({kind:'action',name,input,moneyMoving:action.moneyMoving}),expires]);
+  const view=(await getChatActions([turn.messageId])).get(turn.messageId);
+  if (!view) throw Error('대화의 작업 요청을 저장할 수 없습니다.');
+  return view;
+}
+
 class CommandError extends Error {}
 type Runtime = {account:Mode; gateway:ExecutionGateway|null; now:()=>Date};
 async function executeOrder(candidate:string,payload:Order,runtime:Runtime) {
@@ -233,6 +260,12 @@ async function executeApproved(id:string,payload:Payload,runtime:Runtime) {
   const {account}=runtime;
   if (payload.kind==='order') return await executeOrder('AXO-'+id,payload,runtime);
   if (payload.kind==='batch') throw new CommandError('승인할 항목을 선택해 주세요.');
+  if (payload.kind==='action') {
+    const action=axAction(payload.name);
+    if (!action) throw new CommandError('이 작업은 더 이상 지원하지 않습니다.');
+    const ctx:AxContext={mode:account,owner:true,now:runtime.now};
+    return await action.execute(payload.input,{...ctx,cardId:id});
+  }
   if (payload.kind==='report') {
     const reportId=await makeReport('R-AX-'+id);
     return '평가서를 발행했습니다. 평가서 보관함에서 확인하세요. '+reportId;
@@ -283,7 +316,7 @@ export async function changeChatAction(id:string, approve:boolean, runtime:Runti
     try { result=await executeApproved(id,claim.rows[0].payload,runtime); }
     catch(e) {
       status='failed';
-      result=e instanceof CommandError || e instanceof StrategyError || e instanceof ModelRequestError ? e.message :
+      result=e instanceof CommandError || e instanceof AxActionError || e instanceof StrategyError || e instanceof ModelRequestError ? e.message :
         '완료 여부를 확인할 수 없습니다. 거래 일지나 보관함에서 확인하세요.';
     }
     await db.query("UPDATE chat_actions SET status=$2,result=$3,updated_at=now() WHERE message_id=$1 AND status='processing'",[id,status,result]);

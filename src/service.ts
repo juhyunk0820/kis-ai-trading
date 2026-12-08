@@ -6,7 +6,7 @@ import { AxError, chat, makeReport } from './ax.ts';
 import { currentBroker } from './worker.ts';
 import { linkReceipt } from './execution.ts';
 import { marketClock } from './market-calendar.ts';
-import { liveMandateGaps, MandateError, readMandate, saveMandate, validateMandate } from './mandate.ts';
+import { decideProposal, liveMandateGaps, MandateError, readMandate, saveMandate, validateMandate } from './mandate.ts';
 export { startWorker } from './worker.ts';
 export type ActionResult = { status: number; body: unknown };
 const error = (status: number, message: string) => ({ status, body: { error: message } });
@@ -81,20 +81,7 @@ export async function runAction(
       return error(400, '제안과 결정을 확인하세요.');
     const accept = input.decision === 'accept';
     if (accept && mode === 'live' && !(await validPassword(input.password))) return error(403, '실전 주문은 오너 비밀번호로 확인합니다.');
-    const problem = await transaction(async (c) => {
-      const { rows: [p] } = await c.query(`SELECT p.status,c.market,c.trading_date::text AS day FROM order_proposals p
-        JOIN candidates c ON c.id=p.candidate_id WHERE p.candidate_id=$1 FOR UPDATE OF p`, [input.candidateId]);
-      if (!p || p.status !== 'pending') return '처리할 제안이 없습니다.';
-      if (accept) {
-        const session = marketClock(p.market, new Date());
-        if (p.day !== session.date || !['pre', 'open'].includes(session.phase) || !session.close) return '이 제안의 주문 가능 시간이 지났습니다.';
-        await c.query(`INSERT INTO live_approvals(candidate_id,expires_at) VALUES($1,$2)
-          ON CONFLICT(candidate_id) DO UPDATE SET approved_at=now(),expires_at=excluded.expires_at`, [input.candidateId, session.close]);
-      }
-      await c.query('UPDATE order_proposals SET status=$2,decided_at=now() WHERE candidate_id=$1', [input.candidateId, accept ? 'accepted' : 'dismissed']);
-      await c.query('INSERT INTO activity(action,detail) VALUES($1,$2)', ['proposal.' + input.decision, String(input.candidateId)]);
-      return null;
-    });
+    const problem = await decideProposal(input.candidateId, accept, new Date(), '설정 화면');
     if (problem) return error(409, problem);
   } else if (path === '/api/control') {
     if (!['pause', 'resume'].includes(String(input.action))) return error(400, '운용 명령을 확인하세요.');

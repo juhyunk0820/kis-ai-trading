@@ -69,6 +69,19 @@ test('실전 AX 주문은 카드 안 비밀번호 한 번으로 바로 제출된
       await c.query('UPDATE settings SET halted=false');
       const third = await card('035420');
       assert.equal((await changeChatAction(third, false, runtime)).status, 200);
+
+      // A registered money-moving card (제안 확인) asks for the password inside the card too.
+      const {draftActionCard} = await import('../src/chat-actions.ts');
+      await c.query(`INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,origin,source)
+        VALUES('P1','KR','005380','현대차','KRX','2026-12-03','buy',40,50000,'t','[]','strategy','preopen')`);
+      await c.query("INSERT INTO order_proposals(candidate_id,code,reason) VALUES('P1','order','1건 한도 초과')");
+      const {rows: [m]} = await c.query("INSERT INTO chat_messages(thread_id,question,answer,sources,status) VALUES('t','제안 확인','','[]','answered') RETURNING id::text");
+      const proposalCard = await draftActionCard({threadId: 't', messageId: m.id}, 'proposal_accept', {candidate_id: 'P1'});
+      assert.ok(typeof proposalCard !== 'string' && proposalCard.passwordRequired);
+      assert.equal((await changeChatAction(m.id, true, runtime)).status, 403);
+      assert.equal((await c.query("SELECT status FROM order_proposals WHERE candidate_id='P1'")).rows[0].status, 'pending');
+      assert.equal((await changeChatAction(m.id, true, runtime, undefined, 'correct horse')).status, 200);
+      assert.equal((await c.query("SELECT status FROM order_proposals WHERE candidate_id='P1'")).rows[0].status, 'accepted');
     } finally {
       await db.end();
     }

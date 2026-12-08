@@ -24,23 +24,25 @@ export async function snapshot() {
     );
     const history = series.map((v, i) => ({ ...v, returnPct: returns[i] })).slice(-365);
     const orders = await q(
-      `SELECT id,symbol,side,market,quantity,filled,price::float8,filled_amount::float8 AS "filledAmount",
-        (CASE WHEN side='sell' AND filled>0 THEN filled_amount-filled*cost_basis END)::float8 AS "realizedGross",
-        (SELECT origin FROM candidates c WHERE c.id=o.candidate_id) AS origin,
-        CASE WHEN (SELECT origin FROM candidates c WHERE c.id=o.candidate_id)='strategy' AND o.owner_approved_at IS NULL THEN 'autonomous' ELSE 'directed' END AS "orderClass",
-        status,created_at AS "createdAt"
-        FROM orders o ORDER BY created_at DESC LIMIT 200`,
+      `SELECT o.id,o.symbol,o.side,o.market,o.quantity,o.filled,o.price::float8,o.filled_amount::float8 AS "filledAmount",
+        (CASE WHEN o.side='sell' AND o.filled>0 THEN o.filled_amount-o.filled*o.cost_basis END)::float8 AS "realizedGross",
+        c.origin,c.source,s.name AS "strategyName",
+        CASE WHEN c.origin='strategy' AND o.owner_approved_at IS NULL THEN 'autonomous' ELSE 'directed' END AS "orderClass",
+        o.status,o.created_at AS "createdAt"
+        FROM orders o LEFT JOIN candidates c ON c.id=o.candidate_id LEFT JOIN strategies s ON s.id=c.strategy_id
+        ORDER BY o.created_at DESC LIMIT 200`,
     );
     const quotes = await q(
       'SELECT symbol,name,market,price::float8,currency,quality,as_of AS "asOf",source_time AS "sourceTime" FROM latest_quotes ORDER BY market,symbol',
     );
     const tape = await marketTape(c, v?.holdings ?? []);
     const candidates = (await c.query(
-      `SELECT c.id,c.symbol,c.name,c.market,c.reason,c.side,c.quantity,c.price::float8,c.evidence,c.origin,c.strategy_version AS "strategyVersion",feedback_note AS "feedbackNote",ai_gate AS "aiGate",trading_date::text AS "tradingDate",
-         CASE WHEN origin='strategy' AND NOT coalesce(a.expires_at>now(),false) THEN 'autonomous' ELSE 'directed' END AS "orderClass",
+      `SELECT c.id,c.symbol,c.name,c.market,c.reason,c.side,c.quantity,c.price::float8,c.evidence,c.origin,c.source,c.strategy_id::text AS "strategyId",s.name AS "strategyName",c.strategy_version AS "strategyVersion",c.feedback_note AS "feedbackNote",c.ai_gate AS "aiGate",c.trading_date::text AS "tradingDate",
+         CASE WHEN c.origin='strategy' AND NOT coalesce(a.expires_at>now(),false) THEN 'autonomous' ELSE 'directed' END AS "orderClass",
          CASE WHEN p.candidate_id IS NULL THEN NULL ELSE json_build_object('status',p.status,'code',p.code,'reason',p.reason,'createdAt',p.created_at) END AS proposal
        FROM candidates c LEFT JOIN live_approvals a ON a.candidate_id=c.id LEFT JOIN order_proposals p ON p.candidate_id=c.id
-       WHERE origin='strategy' OR $1='live' ORDER BY c.created_at DESC LIMIT 100`, [mode],
+       LEFT JOIN strategies s ON s.id=c.strategy_id
+       WHERE c.origin='strategy' OR $1='live' ORDER BY c.created_at DESC LIMIT 100`, [mode],
     )).rows;
     const reports = await q(
       `SELECT ${reportFields} FROM reports ORDER BY as_of DESC,id LIMIT 100`,

@@ -151,7 +151,7 @@ export async function seedFixture() {
       );
     }
     await c.query(
-      "INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,created_at) VALUES('D-024','KR','005930','삼성전자','KRX','2026-12-03','buy',10,78600,'장전 예시에서 거래량·가격 이력을 검토한 후보입니다. 실제 투자 판단이 아닙니다.', '[\"fixture-market\"]','2026-12-02T23:40Z')",
+      "INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,created_at,source) VALUES('D-024','KR','005930','삼성전자','KRX','2026-12-03','buy',10,78600,'장전 예시에서 거래량·가격 이력을 검토한 후보입니다. 실제 투자 판단이 아닙니다.', '[\"fixture-market\"]','2026-12-02T23:40Z','preopen')",
     );
     await c.query(
       "INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,filled,filled_amount,status,broker_id,trading_date,created_at,updated_at) VALUES('O-017','D-024','KR','005930','KRX','buy',10,78600,6,471600,'partial','SIM-017','2026-12-03','2026-12-03T00:00Z','2026-12-03T00:07Z')",

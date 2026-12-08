@@ -1,0 +1,79 @@
+# AX 연결 기반: 이벤트 기록, 도구·카드 등록부, 주문 출처
+
+시그널·전략·자동매매·AX를 잇는 연결 구조의 코드 쪽 설명입니다. 설계 전체(그림, 연결 지점, 규칙, 작업 분담)는 AX 설계 문서의 "시그널·전략·자동매매 연결 구조" 절에 있습니다. 주문 분류(자율·지시·제안)와 위임 한도는 [order-classes.md](order-classes.md)를 보세요.
+
+## 원칙
+
+- 돈이 움직이는 길은 서버 주문 관문 하나(`src/execution.ts` → `src/mandate.ts`)만 지납니다.
+- AX(총괄 AI, 알림 패널)는 **이벤트 기록**과 **등록된 도구·카드**로만 기능을 봅니다. 새 기능은 이 둘에 붙이기만 하면 AX에 연결되고, 총괄 AI 쪽 코드는 바뀌지 않습니다.
+- 도구와 카드는 화면(API)과 같은 서비스 함수를 부릅니다. 로직을 두 벌 만들지 않습니다.
+
+## 이벤트 기록 (`app_events`)
+
+| 열 | 뜻 |
+|---|---|
+| `kind` | `영역.동작` (예: `order.sent`, `strategy.demoted`, `data.backfill.progress`). 스키마 변경 없이 새 종류를 쓸 수 있고, `src/events.ts`의 `eventKinds`에 한 줄 설명을 더합니다. |
+| `severity` | `info` · `notice`(오너가 볼 것) · `warning`(확인 필요) · `critical`(즉시 확인) |
+| `market` | `KR` · `US` · 없음 |
+| `subject` | 무엇에 관한 일인지 `종류:id` (예: `order:O-…`, `strategy:12`, `candidate:…`). 패널이 해당 화면으로 연결합니다. |
+| `title`, `body` | 사람이 읽는 한 줄과 설명 |
+| `data` | 기계가 읽는 값 |
+| `dedupe` | 같은 키는 한 번만 기록 (반복 실행되는 작업용) |
+
+**트리거가 자동으로 쓰는 것** (`src/event-schema.sql`): 주문 상태 변화(`order.sent/partial/filled/rejected/not_sent/uncertain/cancelled`, 자율·지시와 출처 포함), 제안(`proposal.created/accepted/dismissed`), 운용 제어(`control.halted/unhalted/paused/resumed/autonomous_live/live`), 위임 한도(`mandate.changed`), 시그널 생성(`signal.created`), 전략 상태(`strategy.paused/started`), 보고서(`report.published`), 주간 리뷰 수정안(`review.proposed`). 어느 경로로 바뀌어도 빠지지 않고, 기록이 실패해도 본 작업은 막지 않습니다(경고만 남김).
+
+**직접 쓰는 것**: 그 밖의 일은 `recordEvent`로 남깁니다. 바뀌는 데이터와 같은 트랜잭션의 클라이언트를 넘기면 함께 커밋됩니다.
+
+```ts
+import { recordEvent } from './events.ts';
+await recordEvent({ kind: 'strategy.demoted', severity: 'warning', market: 'KR', subject: 'strategy:' + id,
+  title: '[추천 전략] ' + name + ' 강등', body: '추천 뒤 20거래일 성과가 기준 미달', data: { strategy: id } }, c);
+await recordEvent({ kind: 'data.backfill.progress', market: 'KR', title: '국내 일봉 40%', dedupe: 'backfill:KR:40', data: { pct: 40 } });
+```
+
+읽기: `GET /api/events?after=<id>&before=<id>&kind=order&kind=proposal&limit=50&min=notice` (오너 전용, 최신순). `after`는 마지막으로 받은 id 이후만(폴링), `before`는 이전 페이지입니다. `kind`는 앞부분 일치(`order`는 `order.*`)입니다. AX 답변 근거에도 최근 15건이 들어갑니다.
+
+## 도구·카드 등록부 (`src/ax-registry.ts`)
+
+각 기능 모듈이 자기 도구와 카드를 등록합니다. 이름은 `영역_동작` snake_case입니다(모델 도구 이름에 점을 쓸 수 없습니다).
+
+```ts
+import { registerTools, registerActions, AxActionError, type AxTool, type AxAction } from './ax-registry.ts';
+
+const dataCoverage: AxTool<{ market?: 'KR' | 'US' }> = {
+  name: 'data_coverage',
+  description: '시장별 일봉 수집 범위와 과거 채우기 진행률을 돌려줍니다. 추천 전략이 "데이터 수집 중"인 이유를 답할 때 씁니다.',
+  input: { type: 'object', properties: { market: { type: 'string', enum: ['KR', 'US'] } }, additionalProperties: false },
+  ownerOnly: true,
+  run: async (input, ctx) => coverage(input.market),          // 화면 API와 같은 함수
+};
+
+const strategyAdopt: AxAction<{ strategy_id: number; mode: 'auto' | 'alert' }> = {
+  name: 'strategy_adopt',
+  description: '전략을 채택해 자동매매에 씁니다.',
+  input: { type: 'object', properties: { strategy_id: { type: 'integer', minimum: 1 }, mode: { type: 'string', enum: ['auto', 'alert'] } },
+    required: ['strategy_id', 'mode'], additionalProperties: false },
+  moneyMoving: false,                    // 주문을 직접 보내거나 승인하는 카드만 true (실전에서 카드 안 비밀번호)
+  draft: async (input, ctx) => ({ title: '…', description: '무엇이 바뀌고 무엇은 그대로인지', confirmLabel: '승인 · 채택' }),  // 아무것도 바꾸지 않음
+  execute: async (input, ctx) => { /* 버튼을 누른 뒤 실행 */ return '채택했습니다.'; },  // 예상된 거절은 throw new AxActionError('…')
+};
+
+registerTools(dataCoverage);
+registerActions(strategyAdopt);
+```
+
+- 입력 형식은 JSON Schema의 작은 부분집합입니다: `string`(enum, maxLength, pattern), `integer`/`number`(minimum, maximum), `boolean`, 문자열 `array`. 정의에 없는 입력은 거절됩니다.
+- 조회 도구는 아무것도 바꾸지 않습니다. 바꾸는 일은 모두 카드로 만들고, 오너가 카드 버튼을 눌러야 `execute`가 실행됩니다. "승인해" 같은 문장은 버튼을 대신하지 않습니다.
+- 카드는 `draftActionCard(turn, name, input)`(`src/chat-actions.ts`)로 대화 메시지에 저장되고, 기존 카드와 같은 화면·승인 경로(`POST /api/chat-actions/:id/confirm`)를 씁니다. `moneyMoving` 카드는 실전 계좌에서 카드 안에 오너 비밀번호를 받습니다.
+- 지금 등록된 것(`src/ax-tools.ts`): 도구 `events_recent`, `orders_recent`, `proposals_pending`, `controls_get`, `portfolio_latest`; 카드 `proposal_accept`, `proposal_dismiss`. 모델이 도구를 골라 부르는 총괄 AI는 다음 단계에서 이 등록부를 그대로 씁니다(`toolSpecs`, `runTool`).
+
+## 주문 출처 (`candidates.source`, `candidates.strategy_id`)
+
+`origin = 'strategy'`(자율 주문)는 두 출처를 함께 뜻하므로 따로 기록합니다.
+
+| source | 뜻 | strategy_id |
+|---|---|---|
+| `preopen` | 장전 AI 판단 | 없음 |
+| `adopted` | 채택한 전략의 매매 의도에서 온 주문 (실행 라우터가 씀) | 채택 전략 |
+
+주문 일지·후보 화면(웹, Windows)과 이벤트, AX 도구에 "장전 AI" 또는 전략 이름이 출처로 표시됩니다. 기존 `origin='strategy'` 후보는 서버 시작 때 `preopen`으로 채워집니다.

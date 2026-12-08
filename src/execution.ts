@@ -154,7 +154,6 @@ export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',ma
       AND ($3='paper' OR a.expires_at>$5 OR (c.origin='strategy' AND $4)) ORDER BY c.created_at,c.id`,[market,day,account,controls.autonomous_live,clock()]);
   // A risk filing published after the pre-open decision still stops the automatic buy before it is sent.
   const risky = market==='KR' ? await riskFlags(db,r.rows.filter(x=>x.side==='buy'&&x.origin==='strategy').map(x=>x.symbol),day) : new Map();
-  const mandate = await readMandate();
   for (const {origin,ai_gate,owner,...row} of r.rows) {
     const autonomous=orderClass(origin,owner)==='autonomous';
     if (autonomous&&!controls.running) continue;
@@ -163,7 +162,9 @@ export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',ma
     if (origin==='strategy'&&row.side==='buy'&&risky.has(row.symbol)) { holds.risk = (holds.risk ?? 0) + 1; continue; }
     if (autonomous) {
       // Over the owner's mandate: kept as a proposal the owner can accept (then it is a directed order) instead of being dropped.
-      const hold=await checkMandate(db,row,mandate,clock());
+      // Read the mandate for each candidate: the owner may change it while an earlier one waits on the broker.
+      // The claim in sendIntent checks it once more under lock before anything is sent.
+      const hold=await checkMandate(db,row,await readMandate(),clock());
       if (hold) { await proposeOrder(db,row.id,hold); holds.mandate = (holds.mandate ?? 0) + 1; continue; }
     }
     const status = await sendIntent(gw,account,row as Intent,clock);

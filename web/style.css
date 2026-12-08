@@ -1132,6 +1132,14 @@ select {
 .hist-gain { fill: rgba(242, 97, 109, 0.75); }
 .hist-loss { fill: rgba(92, 155, 255, 0.75); }
 .mint { color: var(--mint); }
+.gold { color: var(--gold); }
+.score-path .score-band { fill: rgba(243, 201, 119, 0.3); stroke: rgba(243, 201, 119, 0.55); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.score-path .score-live, .score-path .score-p25, .score-path .score-zero, .score-path .score-rule { fill: none; vector-effect: non-scaling-stroke; }
+.score-path .score-live { stroke: var(--mint); stroke-width: 2.2; }
+.score-path .score-p25 { stroke: rgba(243, 201, 119, 0.7); stroke-width: 1; stroke-dasharray: 4 3; }
+.score-path .score-zero { stroke: #2c4260; stroke-width: 1; }
+.score-path .score-rule { stroke: #5b6b80; stroke-width: 1; stroke-dasharray: 2 4; }
+.score-path .score-dot { fill: var(--mint); }
 .lab-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));

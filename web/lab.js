@@ -196,6 +196,30 @@ const labView = (() => {
       (st.reviewMessage ? note(st.reviewMessage) : "") +
       (cards || note("아직 제안이 없습니다. 성적표가 표본 부족을 벗어난 전략만 정기 리뷰합니다.")) + "</div>";
   }
+  // 누적 비교: running average of the version's scored buy signals over its own backtest range for the same sample size.
+  function pathChart(d) {
+    const path = d.path ?? [];
+    if (path.length < 2) return "";
+    const w = 800, h = 180, last = path.at(-1), banded = path.filter((p) => p.p5Pct != null);
+    const values = path.flatMap((p) => [p.avgPct, p.p5Pct, p.p50Pct]).filter((v) => v != null).concat(0);
+    let min = Math.min(...values), max = Math.max(...values);
+    const pad = (max - min || 1) * 0.08; min -= pad; max += pad;
+    const x = (n) => ((n - path[0].n) / Math.max(1, last.n - path[0].n)) * w, y = (v) => (h - ((v - min) / (max - min)) * h).toFixed(1);
+    const line = (rows, key, cls) => rows.length > 1 ? '<polyline class="' + cls + '" points="' + rows.map((p) => x(p.n).toFixed(1) + "," + y(p[key])).join(" ") + '"/>' : "";
+    const band = banded.length > 1 ? '<polygon class="score-band" points="' + banded.map((p) => x(p.n).toFixed(1) + "," + y(p.p50Pct)).join(" ") + " " +
+      banded.slice().reverse().map((p) => x(p.n).toFixed(1) + "," + y(p.p5Pct)).join(" ") + '"/>' : "";
+    const rule = last.n >= d.minSample && path[0].n < d.minSample ? '<line class="score-rule" x1="' + x(d.minSample).toFixed(1) + '" x2="' + x(d.minSample).toFixed(1) + '" y1="0" y2="' + h + '"/>' : "";
+    const dot = '<circle class="score-dot" cx="' + x(last.n).toFixed(1) + '" cy="' + y(last.avgPct) + '" r="4"/>';
+    const label = "시그널 " + last.n + "건 누적 평균 " + pct(last.avgPct) + (last.p5Pct != null ? ", 백테스트 같은 표본 하위 5% " + pct(last.p5Pct) + " · 중앙 " + pct(last.p50Pct) : "");
+    return '<h3>누적 비교 <small><span class="mint">━ 실전 평균</span> · <span class="gold">▒ 백테스트 하위 5~50%</span> · <span class="meta">┅ 하위 25%</span></small></h3>' +
+      '<svg class="lab-chart score-path" viewBox="0 -8 800 196" preserveAspectRatio="none" role="img" aria-label="' + esc(label) + '">' +
+      '<line class="score-zero" x1="0" x2="' + w + '" y1="' + y(0) + '" y2="' + y(0) + '"/>' + band + rule +
+      line(banded, "p25Pct", "score-p25") + line(path, "avgPct", "score-live") + dot + "</svg>" +
+      '<div class="split meta"><span>' + esc(path[0].n + "건째" + (path[0].day ? " · " + path[0].day : "")) + "</span>" +
+      (rule ? "<span>세로선: 규칙 적용 " + d.minSample + "건</span>" : "") +
+      "<span>" + esc(last.n + "건째" + (last.day ? " · " + last.day : "")) + "</span></div>" +
+      note("선이 금색 범위 아래로 내려가면 백테스트가 그 표본 수에서 거의 내지 않던 성적입니다. " + d.minSample + "건부터 범위 하위 5% 아래면 서버가 시그널을 멈춥니다.");
+  }
   // 피드백 v1: the server's 성적표 for the newest version that has signals.
   const scoreNames = { insufficient: "표본 부족", ok: "정상", watch: "주의", stop: "정지 기준" };
   function scoreBlock() {
@@ -215,7 +239,7 @@ const labView = (() => {
         ["적중률·승률", rate(sg.hitPct), e ? rate(e.winRatePct) : "—"],
         ["같은 표본의 하위 5% · 25%", "—", e?.p5Pct != null ? pct(e.p5Pct) + " · " + pct(e.p25Pct) : "표본 " + d.minSample + "건부터"],
         ["1 · 5 · 20거래일 평균(매수·매도)", pct(sg.avg1dPct) + " · " + pct(sg.avg5dPct) + " · " + pct(sg.avg20dPct), e ? esc(e.symbol) + " · 등급 " + esc(e.grade ?? "—") + " · " + e.trades + "거래" : "백테스트 없음"],
-      ]) +
+      ]) + pathChart(d) +
       '<p class="meta">채택 ' + dc.adopted + " · 거절 " + dc.rejected + " · 만료 " + dc.expired + " · 대기 " + dc.open +
       (dc.adoptedAvgPct != null || dc.rejectedAvgPct != null ? " · 채택한 것 " + pct(dc.adoptedAvgPct) + ", 거절한 것 " + pct(dc.rejectedAvgPct) : "") + "</p>" +
       (dc.reasons.length ? '<p class="meta">거절 이유 ' + dc.reasons.map((r) => esc(r.label) + " " + num(r.pct, 0) + "%").join(" · ") + "</p>" : "") +

@@ -43,7 +43,8 @@ const marketView = (() => {
   function candidates(s) {
     const list = s.candidates.filter(x=>x.market===market);
     return panel("장전 판단",list.length ? list.slice(0,candidateCount).map(c=>
-      '<div class="row"><div>'+ticker(c.symbol,c.name||c.symbol)+'<small>'+esc(c.tradingDate+' · '+marketName(c.side)+' · '+c.reason)+'</small></div>'+
+      '<div class="row"><div>'+ticker(c.symbol,c.name||c.symbol)+'<small>'+(c.proposal?.status==="pending"?proposalBadge:classBadge(c.orderClass))+
+        esc(c.tradingDate+' · '+marketName(c.side)+' · '+c.reason)+'</small></div>'+
       detailButton("candidate",c.id,"판단 근거")+'</div>').join("")+
       (list.length>candidateCount?'<button type="button" data-market-more>이전 판단 더 보기</button>':'') : note("이 시장에 저장된 장전 판단이 없습니다."));
   }

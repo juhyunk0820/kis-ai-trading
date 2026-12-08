@@ -3,7 +3,7 @@ import type {Market} from './kis/types.ts';
 export type ChatOrder = {kind:'order'; term:string; symbol?:string; market:Market|null; side:'buy'|'sell'; quantity:number; price:number|null; currency:string|null};
 export type ChatReport = {kind:'market_report'; market:Market};
 export type ChatRequest = ChatOrder | ChatReport | {kind:'batch'; orders:ChatOrder[]; report?:ChatReport | {kind:'report'}} |
-  {kind:'order_help'|'pause'|'resume'|'report'} | {kind:'strategy';market:Market;instruction:string};
+  {kind:'order_help'|'pause'|'resume'|'halt'|'unhalt'|'report'} | {kind:'strategy';market:Market;instruction:string};
 
 const orderEnding = /(매수|매도|구매|사|팔)(?:\s*주문)?(?:\s*(?:해\s*(?:줘|주세요|봐(?:\s*줘)?|주실래요)|아\s*(?:줘|주세요|봐)|세요|하세요|해라|하기|해|줘|주세요|봐))?$/u;
 const pricePart = String.raw`(?:지정가\s*)?([\d,]+(?:\.\d+)?)\s*(원|달러|USD|KRW)(?:에|로)?`;
@@ -66,8 +66,11 @@ export function parseChatCommand(message:string):ChatRequest|null {
   const strategy = /^(국내|한국|미국|해외)\s+((?:시장\s*)?(?:전략|후보|정렬|보유|최소|최대|등락률|거래량|프롬프트|고려사항|일봉|추가\s*조건)[\s\S]{1,2600}?(?:바꿔|설정|변경|수정|저장|추가|삭제|제거)(?:\s*(?:해\s*)?(?:줘|주세요|봐))?)$/u.exec(line);
   if (strategy) return {kind:'strategy',market:regionMarket(strategy[1]),instruction:strategy[2]};
   if (/[?？"'“”‘’`]/u.test(line) || hypothetical.test(line)) return null;
-  const control = new RegExp('^(?:자동\\s*(?:매매|주문)|신규\\s*주문)(?:을|를)?\\s*(일시\\s*중지|중지|정지|재개)\\s*'+run+'$','u').exec(line);
+  const control = new RegExp('^(?:자동\\s*(?:매매|주문)|자율\\s*(?:매매|주문)|신규\\s*주문)(?:을|를)?\\s*(일시\\s*중지|중지|정지|재개)\\s*'+run+'$','u').exec(line);
   if (control) return {kind:control[1]==='재개'?'resume':'pause'};
+  // 비상 정지 stops every new order, including the owner's own; it is lifted by an explicit 해제.
+  if (new RegExp('^비상\\s*정지(?:를|을)?\\s*(?:해제|풀어)\\s*'+run+'(?:\\s*줘)?$','u').test(line)) return {kind:'unhalt'};
+  if (new RegExp('^(?:비상\\s*정지|모든\\s*(?:신규\\s*)?주문(?:을|를)?\\s*(?:중지|정지))\\s*'+run+'$','u').test(line)) return {kind:'halt'};
   const reportOnly=parseReport(line);
   if (reportOnly) return reportOnly;
 

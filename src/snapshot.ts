@@ -6,6 +6,7 @@ import { reportFields } from './report-store.ts';
 import { readAutomationStatus } from './automation-status.ts';
 import { assetAllocation } from './asset-allocation.ts';
 import { marketTape } from './market-tape.ts';
+import { readMandate } from './mandate.ts';
 export async function snapshot() {
   const s = await transaction(async (c) => {
     await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
@@ -25,7 +26,9 @@ export async function snapshot() {
     const orders = await q(
       `SELECT id,symbol,side,market,quantity,filled,price::float8,filled_amount::float8 AS "filledAmount",
         (CASE WHEN side='sell' AND filled>0 THEN filled_amount-filled*cost_basis END)::float8 AS "realizedGross",
-        (SELECT origin FROM candidates c WHERE c.id=o.candidate_id) AS origin, status,created_at AS "createdAt"
+        (SELECT origin FROM candidates c WHERE c.id=o.candidate_id) AS origin,
+        CASE WHEN (SELECT origin FROM candidates c WHERE c.id=o.candidate_id)='strategy' AND o.owner_approved_at IS NULL THEN 'autonomous' ELSE 'directed' END AS "orderClass",
+        status,created_at AS "createdAt"
         FROM orders o ORDER BY created_at DESC LIMIT 200`,
     );
     const quotes = await q(
@@ -33,8 +36,11 @@ export async function snapshot() {
     );
     const tape = await marketTape(c, v?.holdings ?? []);
     const candidates = (await c.query(
-      `SELECT id,symbol,name,market,reason,side,quantity,price::float8,evidence,origin,strategy_version AS "strategyVersion",feedback_note AS "feedbackNote",ai_gate AS "aiGate",trading_date::text AS "tradingDate"
-       FROM candidates WHERE origin='strategy' OR $1='live' ORDER BY created_at DESC LIMIT 100`, [mode],
+      `SELECT c.id,c.symbol,c.name,c.market,c.reason,c.side,c.quantity,c.price::float8,c.evidence,c.origin,c.strategy_version AS "strategyVersion",feedback_note AS "feedbackNote",ai_gate AS "aiGate",trading_date::text AS "tradingDate",
+         CASE WHEN origin='strategy' AND NOT coalesce(a.expires_at>now(),false) THEN 'autonomous' ELSE 'directed' END AS "orderClass",
+         CASE WHEN p.candidate_id IS NULL THEN NULL ELSE json_build_object('status',p.status,'code',p.code,'reason',p.reason,'createdAt',p.created_at) END AS proposal
+       FROM candidates c LEFT JOIN live_approvals a ON a.candidate_id=c.id LEFT JOIN order_proposals p ON p.candidate_id=c.id
+       WHERE origin='strategy' OR $1='live' ORDER BY c.created_at DESC LIMIT 100`, [mode],
     )).rows;
     const reports = await q(
       `SELECT ${reportFields} FROM reports ORDER BY as_of DESC,id LIMIT 100`,
@@ -51,7 +57,8 @@ export async function snapshot() {
        ) ORDER BY j.occurred_at DESC,j.id DESC LIMIT 100`,
     );
     const state = await q('SELECT key,value,updated_at AS "updatedAt" FROM worker_state ORDER BY key');
-    const automation = await readAutomationStatus(c, {running:settings.running, liveEnabled:settings.live_enabled, mode}, state);
+    const automation = await readAutomationStatus(c, {running:settings.running, liveEnabled:settings.live_enabled, halted:settings.halted, mode}, state);
+    const mandate = await readMandate(c);
     const reportDelays = await q(`SELECT j.kind,j.period_date::text AS day,j.last_error AS message
       FROM daily_report_jobs j LEFT JOIN reports r ON r.id=j.id CROSS JOIN report_policy p
       WHERE p.enabled AND (p.resume_after IS NULL OR j.scheduled_for>p.resume_after) AND j.last_error IS NOT NULL AND (r.id IS NULL OR r.analysis_status='pending')
@@ -84,6 +91,9 @@ export async function snapshot() {
       automation,
       running: settings.running,
       liveEnabled: settings.live_enabled,
+      halted: settings.halted,
+      autonomousLive: settings.autonomous_live,
+      mandate,
       reportTimes: settings.report_times,
       scheduledReportsEnabled: (await q('SELECT enabled FROM report_policy WHERE singleton'))[0].enabled as boolean,
       dailySchedule,

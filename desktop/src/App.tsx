@@ -35,6 +35,7 @@ import { ReportSettings } from "./ReportSettings";
 import { StrategySettings } from "./StrategySettings";
 import { AssetAllocation } from "./AssetAllocation";
 import { theme } from "./theme";
+import { OrderControls } from "./OrderControls";
 
 const number = (n: number | null | undefined) =>
   typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("ko-KR") : "—";
@@ -323,7 +324,6 @@ function Dashboard({
     [error, setError] = useState("");
   const [selected, setSelected] = useState(""),
     [busy, setBusy] = useState(false),
-    [confirm, setConfirm] = useState(""),
     [archiveRevision, setArchiveRevision] = useState(0);
   const [axTab,setAxTab] = useState<"chat"|"reports">("chat");
   const [openedChatReport,setOpenedChatReport] = useState("");
@@ -376,7 +376,6 @@ function Dashboard({
     setPage(to);
     setNavFold((fold) => visitGroup(fold, groupOfPage(to)));
     setSelected("");
-    setConfirm("");
     setOwnerAction(null);
     setVerification("");
     setNotice("");
@@ -385,21 +384,6 @@ function Dashboard({
   function failure(e: unknown) {
     if (e instanceof HttpError && e.status === 401) logout(e.message);
     else setError(e instanceof Error ? e.message : "요청 실패");
-  }
-  async function control() {
-    if (!confirm || busy) return;
-    setBusy(true);
-    try {
-      await request(session.base, "/api/control", session.token, {
-        action: confirm,
-      });
-      setConfirm("");
-      watcher.current?.refresh();
-    } catch (e) {
-      failure(e);
-    } finally {
-      setBusy(false);
-    }
   }
   async function mutate(path: string, payload: unknown, message: string) {
     if (busy) return;
@@ -497,7 +481,8 @@ function Dashboard({
                 (o.side.toLowerCase() === "buy" ? "매수" : "매도")
               }
               sub={
-                (o.origin === "owner_chat" ? "AX 오너 주문 " : "주문 ") +
+                (o.orderClass === "autonomous" ? "자율 · " : o.orderClass === "directed" ? "지시 · " : "") +
+                (o.origin === "owner_chat" ? "AX 주문 " : o.origin === "signal" ? "시그널 주문 " : "주문 ") +
                 number(o.quantity) +
                 "주 · 체결 " +
                 number(o.filled) +
@@ -890,8 +875,8 @@ function Dashboard({
                     <Row left="홈 서버" right={session.base} />
                     <Row left="화면 수신" right={link} />
                     <Row
-                      left="신규 주문 허용 설정"
-                      right={data.running ? "허용" : "일시중지"}
+                      left="자율 주문"
+                      right={data.halted ? "비상 정지 중" : data.running ? "허용" : "일시중지"}
                     />
                     <Row
                       left="KIS API 키"
@@ -938,43 +923,8 @@ function Dashboard({
                       )}
                     </Box>
                   )}
-                  <Box title="신규 주문 제어">
-                    <Text style={s.note}>
-                      중지를 요청해도 접수된 주문은 체결 상태를 계속 대조합니다.
-                    </Text>
-                    {confirm ? (
-                      <>
-                        <Text style={s.rowTitle}>
-                          {modes[data.mode]}에서 신규 주문을{" "}
-                          {confirm === "pause" ? "중지" : "재개"}할까요?
-                        </Text>
-                        <View style={s.chips}>
-                          <Button
-                            onPress={() => void control()}
-                            disabled={busy}
-                          >
-                            요청 확인
-                          </Button>
-                          <Button
-                            secondary
-                            onPress={() => setConfirm("")}
-                            disabled={busy}
-                          >
-                            취소
-                          </Button>
-                        </View>
-                      </>
-                    ) : (
-                      <Button
-                        secondary
-                        onPress={() =>
-                          setConfirm(data.running ? "pause" : "resume")
-                        }
-                      >
-                        {data.running ? "신규 주문 중지" : "신규 주문 재개"}
-                      </Button>
-                    )}
-                  </Box>
+                  <OrderControls data={data} session={session}
+                    onDone={(message) => { setNotice(message); watcher.current?.refresh(); }} onFailure={failure} />
                 </>
               )}
               {ownerAction && data.mode === "live" && (

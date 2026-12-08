@@ -1388,3 +1388,11 @@ select {
 .lab-ai ul {
   margin: 0;
 }
+/* 주문 분류 배지: 자율 = AI·규칙이 정한 주문, 지시 = 오너가 정하거나 확인한 주문, 제안 = 한도를 넘어 오너 확인을 기다림. */
+.class-badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 700; margin-right: 4px; border: 1px solid; }
+.class-badge.autonomous { color: var(--mint, #5fd3b3); border-color: currentColor; }
+.class-badge.directed { color: #c9d4e5; border-color: #5d7393; }
+.class-badge.proposal { color: #f2c46d; border-color: currentColor; }
+.checks { display: flex; gap: 16px; flex-wrap: wrap; }
+.checks label { display: flex; align-items: center; gap: 6px; }
+.split-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }

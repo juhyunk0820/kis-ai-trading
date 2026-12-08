@@ -82,7 +82,7 @@ export async function startWorker(changed: () => void) {
     }
     const gateway = current!,
       data = feed!;
-    const controls = (await db.query('SELECT running,live_enabled FROM settings')).rows[0];
+    const controls = (await db.query('SELECT running,live_enabled,halted FROM settings')).rows[0];
     for (const market of ['KR', 'US'] as const) {
       if (closed || leader !== owner) return;
       const session = marketClock(market, now);
@@ -111,7 +111,8 @@ export async function startWorker(changed: () => void) {
       if (closed || leader !== owner) return;
       let stage: 'reconcile' | 'execution' = 'reconcile';
       try {
-        if (session.phase === 'open' && controls.running) {
+        // Directed orders (adopted signals, accepted proposals) still go out while only 자율 주문 is paused; 비상 정지 stops all.
+        if (session.phase === 'open' && !controls.halted) {
           await reconcile(gateway, market, session.date);
           if (!closed && leader === owner) {
             stage = 'execution';
@@ -119,7 +120,7 @@ export async function startWorker(changed: () => void) {
             await observe('execution-' + market, { day: session.date, ok: true, holds });
           }
         }
-        if (!controls.running || session.phase !== 'open') {
+        if (controls.halted || session.phase !== 'open') {
           await data.task('reconcile-' + market, 120_000, async () => {
             if (
               session.open ||

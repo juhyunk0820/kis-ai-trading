@@ -1,0 +1,230 @@
+// 주문 제어, 운용 위임 한도, 실전 자율 운용, 자율 주문 제안 (docs/order-classes.md).
+// 자율 주문 = 장전 AI가 정한 주문: 건별 승인 없이 위임 한도 안에서 나가고, 넘으면 제안으로 남는다.
+import { theme } from "./theme";
+import React, { useState } from "react";
+import { StyleSheet, Text, TextInput, View } from "react-native";
+import { Box, Button } from "./controls";
+import { request, type Candidate, type Mandate, type Session, type Snapshot } from "./connection";
+
+type Props = { data: Snapshot; session: Session; onDone: (message: string) => void; onFailure: (e: unknown) => void };
+const marketNames: Record<string, string> = { KR: "국내", US: "미국" };
+const limitText = (v: number | null, unit: string) =>
+  v == null ? "제한 없음" : new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 2 }).format(v) + unit;
+
+function Line({ left, sub, right }: { left: string; sub?: string; right: string }) {
+  return (
+    <View style={s.line}>
+      <View style={s.flex}>
+        <Text style={s.left}>{left}</Text>
+        {!!sub && <Text style={s.sub}>{sub}</Text>}
+      </View>
+      <Text style={s.right}>{right}</Text>
+    </View>
+  );
+}
+function Secret({ value, onChange, label = "오너 비밀번호 재확인" }: { value: string; onChange: (v: string) => void; label?: string }) {
+  return (
+    <TextInput accessibilityLabel={label} secureTextEntry value={value} onChangeText={onChange}
+      placeholder={label} placeholderTextColor={theme.muted} style={s.input} />
+  );
+}
+
+export function OrderControls({ data, session, onDone, onFailure }: Props) {
+  const owner = data.canManageStrategy === true;
+  const live = data.mode === "live";
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<"" | "pause" | "resume" | "halt" | "unhalt">("");
+  const [editing, setEditing] = useState<Record<string, string> | null>(null);
+  const [markets, setMarkets] = useState<string[]>([]);
+  const [secret, setSecret] = useState("");
+  const [autoLive, setAutoLive] = useState(false);
+  const [reviewing, setReviewing] = useState("");
+  const proposals = data.candidates.filter((c) => c.proposal?.status === "pending");
+
+  async function send(path: string, body: unknown, message: string) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await request(session.base, path, session.token, body);
+      setConfirm(""); setEditing(null); setAutoLive(false); setReviewing("");
+      onDone(message);
+    } catch (e) {
+      onFailure(e);
+    } finally {
+      setBusy(false);
+      setSecret("");
+    }
+  }
+  function startEdit(m: Mandate) {
+    const str = (v: number | null) => (v == null ? "" : String(v));
+    setMarkets(m.markets);
+    setEditing({
+      krOrderMax: str(m.orderMax.KR), krDailyBuyMax: str(m.dailyBuyMax.KR),
+      usOrderMax: str(m.orderMax.US), usDailyBuyMax: str(m.dailyBuyMax.US),
+      maxWeightPct: str(m.maxWeightPct), dailyLossPct: str(m.dailyLossPct),
+    });
+  }
+  function saveMandate(m: Mandate) {
+    if (!editing) return;
+    const n = (v: string) => (v.trim() === "" ? null : Number(v.replaceAll(",", "")));
+    void send("/api/mandate", {
+      expectedVersion: m.version, markets,
+      orderMax: { KR: n(editing.krOrderMax), US: n(editing.usOrderMax) },
+      dailyBuyMax: { KR: n(editing.krDailyBuyMax), US: n(editing.usDailyBuyMax) },
+      maxWeightPct: n(editing.maxWeightPct), dailyLossPct: n(editing.dailyLossPct),
+      ...(live ? { password: secret } : {}),
+    }, "위임 한도를 저장했습니다.");
+  }
+  const controlText = {
+    pause: "AI가 정한 자율 주문을 멈춥니다. 대화로 지시한 주문과 채택한 시그널은 계속 나갑니다.",
+    resume: "장전 판단과 자율 주문을 다시 허용합니다.",
+    halt: "자율·지시를 가리지 않고 모든 신규 주문을 멈춥니다. 접수된 주문의 체결 대사는 계속합니다.",
+    unhalt: "지시 주문을 다시 받습니다. 자율 주문은 자율 주문 허용 설정을 따릅니다.",
+  };
+  const controlName = { pause: "자율 주문 일시중지", resume: "자율 주문 재개", halt: "비상 정지", unhalt: "비상 정지 해제" };
+  const field = (key: string, label: string) => (
+    <View style={s.field} key={key}>
+      <Text style={s.sub}>{label}</Text>
+      <TextInput accessibilityLabel={label} keyboardType="numeric" value={editing?.[key] ?? ""} placeholder="비우면 제한 없음"
+        placeholderTextColor={theme.muted} onChangeText={(v) => setEditing((old) => ({ ...(old ?? {}), [key]: v }))} style={s.input} />
+    </View>
+  );
+  const m = data.mandate;
+  return (
+    <>
+      <Box title="주문 제어">
+        <Text style={s.note}>
+          자율 주문 일시중지는 AI가 정한 주문만 멈춥니다. 비상 정지는 대화로 지시한 주문까지 모든 신규 주문을 멈춥니다.
+        </Text>
+        <Line left="자율 주문" sub="AI가 정한 주문" right={data.running ? "허용" : "일시중지"} />
+        <Line left="비상 정지" sub="모든 신규 주문" right={data.halted ? "정지 중" : "해제"} />
+        {confirm ? (
+          <>
+            <Text style={s.left}>{controlName[confirm]}</Text>
+            <Text style={s.note}>{controlText[confirm]}</Text>
+            <View style={s.row}>
+              <Button disabled={busy} onPress={() => void send("/api/control", { action: confirm }, controlName[confirm] + "을(를) 적용했습니다.")}>변경 확인</Button>
+              <Button secondary disabled={busy} onPress={() => setConfirm("")}>취소</Button>
+            </View>
+          </>
+        ) : (
+          <View style={s.row}>
+            <Button secondary onPress={() => setConfirm(data.running ? "pause" : "resume")}>
+              {data.running ? "자율 주문 일시중지" : "자율 주문 재개"}
+            </Button>
+            <Button secondary onPress={() => setConfirm(data.halted ? "unhalt" : "halt")}>
+              {data.halted ? "비상 정지 해제" : "비상 정지"}
+            </Button>
+          </View>
+        )}
+      </Box>
+      {m && (
+        <Box title="운용 위임 한도">
+          <Text style={s.note}>자율 주문은 건별 승인 없이 이 한도 안에서만 나갑니다. 넘는 주문은 제안으로 남습니다.</Text>
+          {editing ? (
+            <>
+              <View style={s.row}>
+                {["KR", "US"].map((code) => (
+                  <Button key={code} secondary selected={markets.includes(code)}
+                    onPress={() => setMarkets((old) => (old.includes(code) ? old.filter((x) => x !== code) : [...old, code]))}>
+                    {(markets.includes(code) ? "☑ " : "☐ ") + marketNames[code]}
+                  </Button>
+                ))}
+              </View>
+              <View style={s.grid}>
+                {field("krOrderMax", "국내 1건 최대 (원)")}
+                {field("krDailyBuyMax", "국내 하루 매수 최대 (원)")}
+                {field("usOrderMax", "미국 1건 최대 (USD)")}
+                {field("usDailyBuyMax", "미국 하루 매수 최대 (USD)")}
+                {field("maxWeightPct", "종목당 최대 비중 (%)")}
+                {field("dailyLossPct", "하루 손실 한도 (%)")}
+              </View>
+              {live && <Secret value={secret} onChange={setSecret} />}
+              <View style={s.row}>
+                <Button disabled={busy || (live && !secret)} onPress={() => saveMandate(m)}>한도 저장</Button>
+                <Button secondary disabled={busy} onPress={() => setEditing(null)}>취소</Button>
+              </View>
+            </>
+          ) : (
+            <>
+              <Line left="위임 시장" right={m.markets.map((x) => marketNames[x] ?? x).join(" · ") || "없음"} />
+              <Line left="1건 최대" sub="국내 · 미국" right={limitText(m.orderMax.KR, "원") + " · " + limitText(m.orderMax.US, " USD")} />
+              <Line left="하루 매수 최대" sub="국내 · 미국" right={limitText(m.dailyBuyMax.KR, "원") + " · " + limitText(m.dailyBuyMax.US, " USD")} />
+              <Line left="종목당 최대 비중" sub="매수 후 순자산 대비" right={limitText(m.maxWeightPct, "%")} />
+              <Line left="하루 손실 한도" sub="도달하면 그날 자율 매수 중지" right={m.dailyLossPct == null ? "제한 없음" : "-" + m.dailyLossPct + "%"} />
+              {owner && <Button secondary onPress={() => startEdit(m)}>한도 수정</Button>}
+            </>
+          )}
+        </Box>
+      )}
+      {live && data.liveEnabled && owner && (
+        <Box title="실전 자율 운용">
+          <Line left="상태" right={data.autonomousLive ? "켜짐 · 건별 승인 없음" : "꺼짐 · 자율 주문도 건별 승인"} />
+          {autoLive ? (
+            <>
+              <Text style={s.note}>
+                {data.autonomousLive
+                  ? "끄면 실전 자율 주문은 다시 건별 비밀번호 승인을 받아야 나갑니다."
+                  : "켜면 장전 AI의 실전 주문이 건별 승인 없이 위임 한도 안에서 바로 나갑니다. 한도를 넘는 주문은 제안으로 남습니다."}
+              </Text>
+              <Secret value={secret} onChange={setSecret} />
+              <View style={s.row}>
+                <Button disabled={busy || !secret} onPress={() => void send("/api/autonomous-live", { enabled: !data.autonomousLive, password: secret },
+                  data.autonomousLive ? "실전 자율 운용을 껐습니다." : "실전 자율 운용을 켰습니다.")}>
+                  {data.autonomousLive ? "끄기 확인" : "켜기 확인"}
+                </Button>
+                <Button secondary disabled={busy} onPress={() => setAutoLive(false)}>취소</Button>
+              </View>
+            </>
+          ) : (
+            <Button secondary onPress={() => { setSecret(""); setAutoLive(true); }}>
+              {data.autonomousLive ? "실전 자율 운용 끄기" : "실전 자율 운용 켜기"}
+            </Button>
+          )}
+        </Box>
+      )}
+      {proposals.length > 0 && (
+        <Box title="자율 주문 제안">
+          <Text style={s.note}>위임 한도를 넘어 보내지 않은 자율 주문입니다. 확인하면 지시 주문으로 이 조건 그대로 전송됩니다.</Text>
+          {proposals.map((c: Candidate) => (
+            <View key={c.id} style={s.card}>
+              <Line left={c.name + " " + (c.side === "buy" ? "매수" : "매도") + " " + c.quantity + "주"}
+                sub={c.proposal!.reason} right={c.tradingDate} />
+              {owner && (reviewing === c.id ? (
+                <>
+                  {live && <Secret value={secret} onChange={setSecret} label="실전 주문 · 오너 비밀번호" />}
+                  <View style={s.row}>
+                    <Button disabled={busy || (live && !secret)} onPress={() => void send("/api/proposals",
+                      { candidateId: c.id, decision: "accept", ...(live ? { password: secret } : {}) }, c.name + " 제안을 확인했습니다.")}>
+                      제안 확인 · 주문
+                    </Button>
+                    <Button secondary disabled={busy} onPress={() => void send("/api/proposals", { candidateId: c.id, decision: "dismiss" }, c.name + " 제안을 거절했습니다.")}>
+                      제안 거절
+                    </Button>
+                    <Button secondary disabled={busy} onPress={() => setReviewing("")}>닫기</Button>
+                  </View>
+                </>
+              ) : (
+                <Button secondary onPress={() => { setSecret(""); setReviewing(c.id); }}>검토</Button>
+              ))}
+            </View>
+          ))}
+        </Box>
+      )}
+    </>
+  );
+}
+
+const s = StyleSheet.create({
+  line: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: theme.border },
+  flex: { flex: 1, minWidth: 0 },
+  left: { color: theme.text, fontWeight: "600" },
+  sub: { color: theme.muted, fontSize: 12 },
+  right: { color: theme.text },
+  note: { color: theme.muted, lineHeight: 19 },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  field: { width: 220, gap: 4 },
+  input: { color: theme.text, backgroundColor: theme.field, borderWidth: 1, borderColor: theme.fieldBorder, borderRadius: 5, paddingHorizontal: 10, paddingVertical: 7 },
+  card: { borderWidth: 1, borderColor: theme.border, borderRadius: 6, padding: 10, gap: 6 },
+});

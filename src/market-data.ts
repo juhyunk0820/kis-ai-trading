@@ -1,5 +1,6 @@
 import type { AccountBalances, DailyPrice, Instrument, Market, SectorCode } from './kis/types.ts';
 import { db, transaction } from './db.ts';
+import { lastClosedSession } from './market-calendar.ts';
 import {writeQuoteBatch, type QueryClient, type QualityQuote} from './quote-store.ts';
 export type {QualityQuote} from './quote-store.ts';
 export async function recordQuoteBatch(orderedQuotes: readonly QualityQuote[], client:QueryClient=db) {
@@ -59,7 +60,9 @@ export async function saveSectorCodes(codes:SectorCode[]){
 /** Upserts daily bars. touchScan=false for history backfill, which must not reset the daily rotating scan. */
 export async function saveHistory(item:Pick<Instrument,'market'|'symbol'>&Partial<Instrument>,prices:DailyPrice[],asOf:Date,touchScan=true){
   await transaction(async c=>{
-    const valid=prices.filter(p=>/^(\d{8}|\d{4}-\d{2}-\d{2})$/.test(p.tradingDate)&&p.close>0);
+    // Only settled sessions: a candle of a session still trading would be read as a final close downstream.
+    const last=lastClosedSession(item.market,asOf)?.date.replaceAll('-','');
+    const valid=prices.filter(p=>/^(\d{8}|\d{4}-\d{2}-\d{2})$/.test(p.tradingDate)&&p.close>0&&(!last||p.tradingDate.replaceAll('-','')<=last));
     const positive=(v:number|null|undefined)=>typeof v==='number'&&v>0?v:null;
     const rows=valid.map(p=>({day:p.tradingDate,open:positive(p.open),high:positive(p.high),low:positive(p.low),close:p.close,volume:p.volume}));
     // A later fetch without extrema never erases ones already stored for that day.

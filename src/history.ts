@@ -53,8 +53,24 @@ async function prioritySymbols(c: Client, market: Market) {
   return [...new Set([...held, ...tape, ...used])];
 }
 
+/** Longest calendar gap between two stored days that still counts as continuous (holidays, long breaks). */
+const continuousGapDays = 12;
+/**
+ * Oldest day of the newest run of stored days without a gap longer than continuousGapDays, if that run ends
+ * within continuousGapDays of `today`. Null means nothing usable is stored and the backfill starts from today.
+ */
+export async function contiguousStart(c: Client, market: Market, symbol: string, today: string) {
+  const { rows: [r] } = await c.query<{ start: string | null }>(
+    `WITH d AS (SELECT day, day - lag(day) OVER (ORDER BY day) AS gap FROM daily_prices WHERE market=$1 AND symbol=$2),
+          head AS (SELECT max(day) AS latest FROM d)
+     SELECT CASE WHEN head.latest >= $3::date - $4::int
+       THEN coalesce((SELECT max(day) FROM d WHERE gap > $4::int), (SELECT min(day) FROM d)) END::text AS start
+     FROM head`, [market, symbol, today, continuousGapDays]);
+  return r?.start ?? null;
+}
+
 /** The next instrument of a market whose stored history does not reach the target yet. */
-export async function nextBackfill(c: Client, market: Market, target: string) {
+export async function nextBackfill(c: Client, market: Market, target: string, now: Date) {
   const first = await prioritySymbols(c, market);
   const { rows } = await c.query<{ exchange: string; symbol: string; name: string; earliest: string | null; known: boolean }>(
     `SELECT i.exchange,i.symbol,i.name,h.earliest::text AS earliest,h.symbol IS NOT NULL AS known
@@ -66,9 +82,9 @@ export async function nextBackfill(c: Client, market: Market, target: string) {
      ORDER BY i.symbol=ANY($3::text[]) DESC, m.market_cap_krw DESC NULLS LAST, i.symbol LIMIT 1`, [market, target, first]);
   const item = rows[0];
   if (!item) return null;
-  // First visit: what the rotating daily scan already stored is the starting point.
-  if (!item.known) item.earliest = (await c.query<{ d: string | null }>(
-    'SELECT min(day)::text AS d FROM daily_prices WHERE market=$1 AND symbol=$2', [market, item.symbol])).rows[0]?.d ?? null;
+  // First visit: start below the newest gap-free run of stored days, and only when that run reaches the present.
+  // Older isolated pages (a chart scrolled far back) are not proof of the days between them and today.
+  if (!item.known) item.earliest = await contiguousStart(c, market, item.symbol, exchangeDay(market, now));
   return { market, exchange: item.exchange, symbol: item.symbol, name: item.name, earliest: item.earliest };
 }
 
@@ -90,7 +106,7 @@ async function putCoverage(c: Client, market: string, symbol: string, v: { earli
  */
 export async function backfillStep(source: HistorySource, market: Market, now: Date, c: Client = db) {
   const target = historyTarget(now);
-  const item = await nextBackfill(c, market, target);
+  const item = await nextBackfill(c, market, target, now);
   if (!item) return null;
   const asOf = item.earliest ? dayBefore(item.earliest) : exchangeDay(market, now);
   let prices: DailyPrice[];

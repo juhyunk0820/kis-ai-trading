@@ -1,6 +1,7 @@
 import { listEvents } from './events.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
+import { marketSignalDay, signalKinds, signalScorecard, type Period, type SignalKind } from './market-signals.ts';
 import { parseStrategy, templates } from './strategy-parse.ts';
 import { decideSignal, expireSignals, generateSignals, listSignals } from './signals.ts';
 import { createStrategy, LabError, listStrategies, readRun, readStrategy, runBacktest, updateStrategy } from './strategy-lab.ts';
@@ -197,6 +198,21 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, {events: await listEvents({after: q.get('after'), before: q.get('before'),
         kinds: q.getAll('kind'), limit: Number(q.get('limit') ?? 50) || 50,
         minSeverity: min === 'notice' || min === 'warning' || min === 'critical' ? min : 'info'})});
+    }
+    if (path === '/api/market-signals' || path === '/api/market-signals/scorecard') {
+      // 시장 신호·신호 성적표: market-wide signals (no orders). Owner only because holdings are flagged.
+      if (method !== 'GET') return reply(res, 405, {error:'시장 신호 조회 전용입니다.'});
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'시장 신호는 오너 로그인이 필요합니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      const market = q.get('market') === 'US' ? 'US' : 'KR';
+      if (path.endsWith('/scorecard')) {
+        const p = q.get('period');
+        return reply(res, 200, await signalScorecard(market, p === '3m' || p === '3y' || p === '5y' ? p as Period : '1y'));
+      }
+      const kind = q.get('kind'), day = q.get('day');
+      if (kind && !Object.hasOwn(signalKinds, kind)) return reply(res, 400, {error:'알 수 없는 신호 종류입니다.'});
+      if (day && !/^\d{4}-\d\d-\d\d$/.test(day)) return reply(res, 400, {error:'날짜 형식은 YYYY-MM-DD입니다.'});
+      return reply(res, 200, await marketSignalDay(market, {kind: kind as SignalKind | null, day}));
     }
     if (path === '/api/signals' && method === 'GET') {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'시그널은 오너 로그인이 필요합니다.'});

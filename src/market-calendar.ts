@@ -120,3 +120,13 @@ export function marketClock(market: Market, now: Date): Session {
   else if (now.getTime() >= open.getTime() - 4 * 3600_000) phase = 'pre';
   return {date, phase, open: open.toISOString(), close: close.toISOString()};
 }
+
+/** The most recent session of a market that has closed by `now`. */
+export function lastClosedSession(market: Market, now: Date) {
+  for (let i = 0; i <= 12; i++) {
+    const s = marketClock(market, new Date(+now - i * 86_400_000));
+    if (s.phase === 'unknown') return null;
+    if (s.close && +now >= Date.parse(s.close)) return {date: s.date, close: s.close};
+  }
+  return null;
+}

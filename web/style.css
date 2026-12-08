@@ -1396,3 +1396,19 @@ select {
 .checks { display: flex; gap: 16px; flex-wrap: wrap; }
 .checks label { display: flex; align-items: center; gap: 6px; }
 .split-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+
+/* 시장 신호 · 신호 성적표 */
+.sig-group { border-top: 1px solid var(--line); padding: 14px 0 6px; display: grid; gap: 8px; }
+.sig-group p { margin: 0; }
+.sig-kinds { flex-wrap: wrap; margin: 8px 0; }
+.sig-table td { vertical-align: top; }
+.sig-checks { display: grid; gap: 2px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sig-check { white-space: nowrap; }
+.sig-verdict { min-width: 220px; font-size: 13px; }
+.sig-toggle button[aria-pressed="true"] { border-color: var(--mint); color: var(--mint); }
+.sig-table th, .sig-table td:first-child { white-space: nowrap; }
+.sig-list { table-layout: fixed; }
+.sig-list th:nth-child(1) { width: 30%; }
+.sig-list th:nth-child(2) { width: 14%; }
+.sig-list th:nth-child(4) { width: 84px; }
+.sig-list td:first-child { overflow: hidden; text-overflow: ellipsis; }

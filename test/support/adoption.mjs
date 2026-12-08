@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { db, initDb, transaction } from '../../src/db.ts';
 import { createStrategy, listStrategies, readStrategy, runBacktest, updateStrategy } from '../../src/strategy-lab.ts';
-import { generateSignals } from '../../src/signals.ts';
+import { generateSignals, listSignals } from '../../src/signals.ts';
 import { adoptStrategy, expireIntents, listAllocations, listIntents, unadoptStrategy } from '../../src/adoption.ts';
 import { axTool } from '../../src/ax-registry.ts';
 
@@ -60,6 +60,8 @@ try {
   assert.equal(intents.find((i) => i.strategyId === other.id).mode, 'alert');
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM signals WHERE checks <> '[]'`)).rows[0].n, 3, 'signals keep the checklist too');
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM app_events WHERE kind='intent.created'`)).rows[0].n, 3);
+  const shown = (await listSignals(db, { market: 'KR', tab: 'today' })).items.find((x) => x.strategyId === s.id && x.side === 'buy');
+  assert.equal(shown.intentMode, 'auto'); assert.equal(shown.intentStatus, 'new'); assert.equal(shown.checks[0].pass, true);
   assert.equal(await transaction((c) => generateSignals(c, 'KR')), 0, 'no second signal or intent for the same bar');
   assert.equal((await listIntents(db)).length, 3);
 

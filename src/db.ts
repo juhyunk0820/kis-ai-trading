@@ -32,6 +32,29 @@ export async function transaction<T>(fn: (client: pg.PoolClient) => Promise<T>) 
     c.release();
   }
 }
+/**
+ * Runs fn as one unit on whatever the caller holds: a pool gets its own transaction, a client already inside a
+ * transaction gets a savepoint (so a failure undoes only this unit), and a bare client gets BEGIN/COMMIT.
+ */
+let savepoints = 0;
+export async function atomic<T>(c: Pick<pg.PoolClient, 'query'>, fn: (c: Pick<pg.PoolClient, 'query'>) => Promise<T>): Promise<T> {
+  if (c instanceof pg.Pool) {
+    const client = await c.connect();
+    try { return await atomic(client, fn); } finally { client.release(); }
+  }
+  const name = 'unit_' + ++savepoints;
+  let nested = true;
+  try { await c.query('SAVEPOINT ' + name); }
+  catch (e) { if ((e as { code?: string }).code !== '25P01') throw e; nested = false; await c.query('BEGIN'); }
+  try {
+    const result = await fn(c);
+    await c.query(nested ? 'RELEASE SAVEPOINT ' + name : 'COMMIT');
+    return result;
+  } catch (e) {
+    await c.query(nested ? 'ROLLBACK TO SAVEPOINT ' + name : 'ROLLBACK').catch(() => {});
+    throw e;
+  }
+}
 export async function initDb() {
   await transaction(async (c) => {
     await c.query('SELECT pg_advisory_xact_lock(4172501)');

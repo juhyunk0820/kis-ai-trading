@@ -3,9 +3,10 @@
 // enough, and earned more per unit of drawdown than simply holding the basket. After promotion its real performance is
 // tracked separately and it is demoted automatically when it stops working. Recommendations never trade by themselves.
 import type { PoolClient } from 'pg';
-import { db } from './db.ts';
+import { atomic, db } from './db.ts';
 import { defaultCosts, initialCapital, simulate, type Bar, type Condition, type Rules, type Trade } from './backtest.ts';
 import { createStrategy } from './strategy-lab.ts';
+import { isoWeek } from './weekly-review.ts';
 import { lastClosedSession, marketClock } from './market-calendar.ts';
 import { recordEvent } from './events.ts';
 import { signalKinds } from './market-signals.ts';
@@ -131,10 +132,13 @@ export function sinceTest(series: Bar[][], rules: Rules, since: string) {
   let start = 0, end = 0, holdStart = 0, holdEnd = 0;
   const trades: Trade[] = [];
   for (const bars of usable) {
-    const run = simulate(bars, rules, defaultCosts[rules.market], sleeve);
-    const from = run.equity.findLast((e) => e.day <= since) ?? run.equity[0];
-    start += from.equity; holdStart += from.hold; end += run.equity.at(-1)!.equity; holdEnd += run.equity.at(-1)!.hold;
-    trades.push(...run.trades.filter((t) => t.entryDay > since));
+    // Every sleeve starts in cash on the promotion day: earlier bars only warm up the indicators, so a position opened
+    // before promotion and its profits never enter the follower's result or change the sleeve weights.
+    const first = bars.findIndex((b) => b.day > since);
+    const run = simulate(bars, rules, defaultCosts[rules.market], sleeve, first);
+    const from = run.equity[first - 1] ?? run.equity[0];
+    start += sleeve; holdStart += from.hold; end += run.equity.at(-1)!.equity; holdEnd += run.equity.at(-1)!.hold;
+    trades.push(...run.trades);
   }
   return { since, trades: trades.length, winRatePct: tradeStats(trades).winRatePct,
     returnPct: r2((end / start - 1) * 100), holdPct: r2((holdEnd / holdStart - 1) * 100) };
@@ -180,8 +184,12 @@ export async function runRecommendations(market: Market, now = new Date(), c: Cl
   const { baskets: ready, waiting } = await baskets(market, c);
   const summary = { market, day, baskets: [] as { id: string; label: string; symbols: number; tested: number; passed: number }[], waiting,
     promoted: [] as string[], demoted: [] as string[] };
-  const active = (await c.query<{ key: string; strategy_id: string; promoted_at: string; fails: number; basket: string }>(
-    `SELECT key,strategy_id::text,promoted_at::text,fails,basket FROM recommended_strategies WHERE market=$1 AND status='active'`, [market])).rows;
+  const active = (await c.query<{ key: string; strategy_id: string; promoted_at: string; fails: number; fail_week: string | null; basket: string; edited: boolean }>(
+    `SELECT r.key,r.strategy_id::text,r.promoted_at::text,r.fails,r.fail_week,r.basket,
+       (SELECT v.rules FROM strategy_versions v WHERE v.strategy_id=r.strategy_id ORDER BY v.version DESC LIMIT 1)
+         IS DISTINCT FROM (SELECT v.rules FROM strategy_versions v WHERE v.strategy_id=r.strategy_id AND v.version=r.version) AS edited
+     FROM recommended_strategies r WHERE r.market=$1 AND r.status='active'`, [market])).rows;
+  const week = isoWeek(day);
   for (const basket of ready) {
     const series = await loadSeries(c, market, basket.symbols, from.toISOString().slice(0, 10));
     const tested: { combo: Combo; result: BasketResult | null }[] = [];
@@ -191,23 +199,35 @@ export async function runRecommendations(market: Market, now = new Date(), c: Cl
     // 1. Re-check what is already recommended.
     let kept = 0;
     for (const rec of active.filter((a) => a.basket === basket.id)) {
+      if (rec.edited) {
+        // The owner changed the rules: the tests below are for the original combination, so the recommendation lets go of
+        // the strategy (which stays the owner's, still running) instead of judging or pausing rules it no longer describes.
+        await c.query(`UPDATE recommended_strategies SET status='demoted',demoted_at=now(),last_run=$2::date,updated_at=now(),
+          demote_reason='오너가 규칙을 고쳐 추천에서 분리했습니다. 고친 전략은 내 전략으로 계속 씁니다.' WHERE key=$1`, [rec.key, day]);
+        summary.demoted.push(rec.key);
+        continue;
+      }
       const result = byKey.get(rec.key) ?? null;
       const since = tests.since(series, comboRules(market, comboOf(rec.key)), rec.promoted_at.slice(0, 10));
-      const fails = result?.passed ? 0 : rec.fails + 1;
+      // A failing week counts once: running the test again in the same week refreshes results without advancing the streak.
+      const failed = !result?.passed;
+      const fails = !failed ? 0 : rec.fail_week === week ? rec.fails : rec.fails + 1;
       const reason = fails >= 2 ? '검증 기준을 2주 연속 통과하지 못했습니다.'
         : since && since.trades >= 10 && since.returnPct < since.holdPct - 5 ? '추천 뒤 단순 보유보다 5%p 넘게 뒤처졌습니다(' + since.returnPct + '% vs ' + since.holdPct + '%).'
         : since && since.trades >= 5 && since.returnPct <= -10 ? '추천 뒤 손실이 10%를 넘었습니다(' + since.returnPct + '%).' : null;
-      await c.query(`UPDATE recommended_strategies SET result=coalesce($2,result),since=$3,fails=$4,last_run=$5::date,updated_at=now()
-        ${reason ? ",status='demoted',demoted_at=now(),demote_reason=$6" : ''} WHERE key=$1`,
-        reason ? [rec.key, result && JSON.stringify(result), since && JSON.stringify(since), fails, day, reason] : [rec.key, result && JSON.stringify(result), since && JSON.stringify(since), fails, day]);
-      if (reason) {
-        summary.demoted.push(rec.key);
+      // Demotion and the pause of its signals commit together, so a failed pause leaves the recommendation active to retry.
+      await atomic(c, async (u) => {
+        await u.query(`UPDATE recommended_strategies SET result=coalesce($2,result),since=$3,fails=$4,fail_week=$5,last_run=$6::date,updated_at=now()
+          ${reason ? ",status='demoted',demoted_at=now(),demote_reason=$7" : ''} WHERE key=$1`,
+          [rec.key, result && JSON.stringify(result), since && JSON.stringify(since), fails, failed ? week : null, day, ...(reason ? [reason] : [])]);
+        if (!reason) return;
         // A demoted strategy stops producing rule-strategy signals; the owner can switch it back on.
-        const paused = (await c.query(`UPDATE strategies SET status='paused',updated_at=now() WHERE id=$1 AND status='signal' RETURNING id`, [rec.strategy_id])).rowCount;
+        const paused = (await u.query(`UPDATE strategies SET status='paused',updated_at=now() WHERE id=$1 AND status='signal' RETURNING id`, [rec.strategy_id])).rowCount;
         await recordEvent({ kind: 'strategy.demoted', severity: 'notice', market, subject: 'strategy:' + rec.strategy_id,
           title: '추천 전략 강등: ' + comboName(comboOf(rec.key)), body: basket.label + ' · ' + reason + (paused ? ' 켜져 있던 시그널은 일시정지했습니다.' : ''),
-          data: { key: rec.key, strategyId: rec.strategy_id, reason, since }, dedupe: 'demote:' + rec.key + ':' + day }, c);
-      } else kept++;
+          data: { key: rec.key, strategyId: rec.strategy_id, reason, since }, dedupe: 'demote:' + rec.key + ':' + day }, u);
+      });
+      if (reason) summary.demoted.push(rec.key); else kept++;
     }
     // 2. Promote new winners up to the basket's limit. A combination demoted in the last 8 weeks waits.
     const blocked = new Set((await c.query<{ key: string }>(
@@ -217,13 +237,18 @@ export async function runRecommendations(market: Market, now = new Date(), c: Cl
       const key = keyOf(basket.id, pick.combo);
       if (blocked.has(key)) continue;
       const name = '[추천] ' + comboName(pick.combo);
-      const known = (await c.query<{ strategy_id: string }>('SELECT strategy_id::text FROM recommended_strategies WHERE key=$1', [key])).rows[0];
+      // Reuse the earlier strategy only while its rules are still the recommended ones; an owner-edited one stays the owner's.
+      const known = (await c.query<{ strategy_id: string }>(
+        `SELECT r.strategy_id::text FROM recommended_strategies r WHERE r.key=$1 AND
+           (SELECT v.rules FROM strategy_versions v WHERE v.strategy_id=r.strategy_id ORDER BY v.version DESC LIMIT 1)
+             = (SELECT v.rules FROM strategy_versions v WHERE v.strategy_id=r.strategy_id AND v.version=r.version)`, [key])).rows[0];
       const strategyId = known?.strategy_id ?? (await createStrategy(c, { name: name.slice(0, 80), market, source: 'ai', rules: comboRules(market, pick.combo),
         prompt: basket.label + '에서 매주 자동 검증한 추천 전략입니다. 진입: ' + signalKinds[pick.combo.kind as keyof typeof signalKinds].label +
           (filters[pick.combo.filter].label ? ' + ' + filters[pick.combo.filter].label : '') + '. 청산: ' + exits[pick.combo.exit].label + '.' })).id;
-      await c.query(`INSERT INTO recommended_strategies(key,market,basket,basket_label,strategy_id,status,promoted_at,last_run,fails,result,since,updated_at)
-        VALUES($1,$2,$3,$4,$5,'active',now(),$6::date,0,$7,NULL,now())
-        ON CONFLICT(key) DO UPDATE SET status='active',promoted_at=now(),demoted_at=NULL,demote_reason=NULL,last_run=excluded.last_run,fails=0,result=excluded.result,since=NULL,updated_at=now()`,
+      await c.query(`INSERT INTO recommended_strategies(key,market,basket,basket_label,strategy_id,version,status,promoted_at,last_run,fails,result,since,updated_at)
+        VALUES($1,$2,$3,$4,$5,(SELECT max(version) FROM strategy_versions WHERE strategy_id=$5),'active',now(),$6::date,0,$7,NULL,now())
+        ON CONFLICT(key) DO UPDATE SET strategy_id=excluded.strategy_id,version=excluded.version,status='active',promoted_at=now(),demoted_at=NULL,demote_reason=NULL,
+          last_run=excluded.last_run,fails=0,fail_week=NULL,result=excluded.result,since=NULL,updated_at=now()`,
         [key, market, basket.id, basket.label, strategyId, day, JSON.stringify(pick.result)]);
       summary.promoted.push(key); kept++;
       await recordEvent({ kind: 'strategy.recommended', severity: 'notice', market, subject: 'strategy:' + strategyId,

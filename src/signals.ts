@@ -2,6 +2,7 @@
 // Adopting one creates an order candidate (origin 'signal'); the worker sends it in the paper account at the open,
 // and the live account still needs the owner's password approval, exactly like other live candidates.
 import type { PoolClient } from 'pg';
+import { atomic } from './db.ts';
 import { evaluate, indicator, krTick, type Bar, type Condition, type Operand, type Rules } from './backtest.ts';
 import { loadBars, LabError } from './strategy-lab.ts';
 import { marketClock } from './market-calendar.ts';
@@ -101,15 +102,19 @@ export async function generateSignals(c: Client, market: Market, now = new Date(
       const checks: Check[] = priceExit
         ? [{ label: reason, value: last.close, target: round(position!.averagePrice! * (1 + (reason.startsWith('손절') ? -s.rules.stopLossPct! : s.rules.takeProfitPct!) / 100), 4), pass: true }]
         : conditionChecks(bars, conditions, i, cache);
-      const { rows: [row] } = await c.query<{ id: string }>(
-        `INSERT INTO signals(strategy_id,version,market,symbol,name,side,bar_day,reference_price,quantity,limit_price,trading_date,reason,evidence,expires_at,checks)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT DO NOTHING RETURNING id::text`,
-        [s.id, s.version, market, symbol, name, side, last.day, last.close, quantity, price, session.date, reason, JSON.stringify(evidence), session.close, JSON.stringify(checks)]);
-      if (!row) continue;
-      added++;
-      // 채택한 전략이면 같은 시그널로 매매 의도를 쓴다. 실행 라우터(AX)가 자동은 후보로, 알림은 제안으로 바꾼다.
-      await writeIntent(c, { id: row.id, strategyId: s.id, strategyName: s.name, version: s.version, market, symbol, name, side, barDay: last.day,
-        tradingDate: session.date, referencePrice: last.close, reason, checks, positionPct: s.rules.positionPct ?? null, expiresAt: session.close });
+      // The signal and its intent commit together: a failed intent leaves no signal behind, so the next pass makes both.
+      const made = await atomic(c, async (u) => {
+        const { rows: [row] } = await u.query<{ id: string }>(
+          `INSERT INTO signals(strategy_id,version,market,symbol,name,side,bar_day,reference_price,quantity,limit_price,trading_date,reason,evidence,expires_at,checks)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT DO NOTHING RETURNING id::text`,
+          [s.id, s.version, market, symbol, name, side, last.day, last.close, quantity, price, session.date, reason, JSON.stringify(evidence), session.close, JSON.stringify(checks)]);
+        if (!row) return false;
+        // 채택한 전략이면 같은 시그널로 매매 의도를 쓴다. 실행 라우터(AX)가 자동은 후보로, 알림은 제안으로 바꾼다.
+        await writeIntent(u, { id: row.id, strategyId: s.id, strategyName: s.name, version: s.version, market, symbol, name, side, barDay: last.day,
+          tradingDate: session.date, referencePrice: last.close, reason, checks, positionPct: s.rules.positionPct ?? null, expiresAt: session.close });
+        return true;
+      });
+      if (made) added++;
     }
   }
   return added;

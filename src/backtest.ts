@@ -192,7 +192,8 @@ function regimes(bars: Bar[]): Regime[] {
  * Stops and targets trigger inside a bar from its low/high; a gap through the level fills at the open. If both could
  * trigger in one bar the stop wins, the conservative reading. KR opens at the ±30% limit do not fill on that side.
  */
-export function simulate(bars: Bar[], rules: Rules, costs: Costs = defaultCosts[rules.market], capital: number = initialCapital[rules.market]) {
+/** `start`: the first bar a new position may be bought on. Earlier bars only warm up the indicators (used to measure from a promotion day). */
+export function simulate(bars: Bar[], rules: Rules, costs: Costs = defaultCosts[rules.market], capital: number = initialCapital[rules.market], start = 0) {
   const cache = new Map<string, Series>();
   const enter = evaluate(bars, rules.entry, cache);
   const hasExit = (rules.exit?.all?.length ?? 0) + (rules.exit?.any?.length ?? 0) > 0;
@@ -232,7 +233,7 @@ export function simulate(bars: Bar[], rules: Rules, costs: Costs = defaultCosts[
     }
     if (i < bars.length - 1) {
       if (quantity > 0 && (leave[i] || (rules.maxHoldDays != null && i - entryIndex + 1 >= rules.maxHoldDays))) pending = 'sell';
-      else if (quantity === 0 && enter[i]) pending = 'buy';
+      else if (quantity === 0 && enter[i] && i + 1 >= start) pending = 'buy';
     }
     const value = cash + quantity * b.close;
     peak = Math.max(peak, value);

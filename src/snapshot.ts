@@ -2,7 +2,7 @@ import { db, transaction } from './db.ts';
 import { mode, credentials } from './config.ts';
 import { portfolioHistory } from './performance.ts';
 import { dailySchedule, scheduleText } from './report-schedule.ts';
-import { reportFields } from './report-store.ts';
+import { reportListFields } from './report-store.ts';
 import { readAutomationStatus } from './automation-status.ts';
 import { assetAllocation } from './asset-allocation.ts';
 import { marketTape } from './market-tape.ts';
@@ -26,10 +26,11 @@ export async function snapshot() {
     const orders = await q(
       `SELECT o.id,o.symbol,o.side,o.market,o.quantity,o.filled,o.price::float8,o.filled_amount::float8 AS "filledAmount",
         (CASE WHEN o.side='sell' AND o.filled>0 THEN o.filled_amount-o.filled*o.cost_basis END)::float8 AS "realizedGross",
-        c.origin,c.source,s.name AS "strategyName",
+        coalesce(c.name,i.name) AS name,c.origin,c.source,s.name AS "strategyName",
         CASE WHEN c.origin='strategy' AND o.owner_approved_at IS NULL THEN 'autonomous' ELSE 'directed' END AS "orderClass",
         o.status,o.created_at AS "createdAt"
         FROM orders o LEFT JOIN candidates c ON c.id=o.candidate_id LEFT JOIN strategies s ON s.id=c.strategy_id
+        LEFT JOIN instruments i ON i.market=o.market AND i.symbol=o.symbol
         ORDER BY o.created_at DESC LIMIT 200`,
     );
     const quotes = await q(
@@ -44,8 +45,10 @@ export async function snapshot() {
        LEFT JOIN strategies s ON s.id=c.strategy_id
        WHERE c.origin='strategy' OR $1='live' ORDER BY c.created_at DESC LIMIT 100`, [mode],
     )).rows;
+    // Titles and status only: screens open a report's body through /api/archive/reports/:id, so the snapshot
+    // that every open screen re-reads stays small.
     const reports = await q(
-      `SELECT ${reportFields} FROM reports ORDER BY as_of DESC,id LIMIT 100`,
+      `SELECT ${reportListFields} FROM reports ORDER BY as_of DESC,id LIMIT 30`,
     );
     const events = await q(
       `SELECT j.id::text,j.order_id AS "orderId",j.occurred_at AS "asOf",j.event,j.detail FROM journal j
@@ -67,6 +70,7 @@ export async function snapshot() {
       ORDER BY j.scheduled_for DESC,j.kind LIMIT 3`);
     const cash = v?.cash_krw == null ? null : Number(v.cash_krw);
     const nav = v?.nav == null ? null : Number(v.nav);
+    const allocation = assetAllocation(v ? {holdings:v.holdings, account_details:v.account_details, fx:v.fx, cash_krw:v.cash_krw} : null);
     const news = await q(
       `SELECT id,market,title,summary,source_url AS url,as_of AS "asOf" FROM research
          WHERE id NOT LIKE 'SBH-%' ORDER BY as_of DESC LIMIT 60`,
@@ -75,9 +79,11 @@ export async function snapshot() {
       mode,
       news,
       accountDetails: v?.account_details ?? {},
-      assetAllocation: assetAllocation(v ? {holdings:v.holdings, account_details:v.account_details, fx:v.fx, cash_krw:v.cash_krw} : null),
+      assetAllocation: allocation,
       asOf: v?.as_of ?? null,
       navKrw: nav,
+      /** The home value card: the account's net asset value, or the won total of the asset table when the broker gave none. */
+      homeValue: homeValue(nav, allocation),
       cashKrw: cash,
       returnPct: returns.at(-1) ?? null,
       valuationNote: v?.note ?? '계좌 자료 대기',
@@ -114,4 +120,11 @@ export async function snapshot() {
 }
 export async function audit(action: string, detail: string) {
   await db.query('INSERT INTO activity(action,detail) VALUES($1,$2)', [action, detail]);
+}
+
+export function homeValue(nav: number | null, allocation: ReturnType<typeof assetAllocation> | null):
+  { krw: number | null; basis: 'nav' | 'assets' | null } {
+  if (nav != null) return { krw: nav, basis: 'nav' };
+  const krw = allocation?.scope === 'combined' ? allocation.groups.find((g) => g.currency === 'KRW')?.total ?? null : null;
+  return krw == null ? { krw: null, basis: null } : { krw, basis: 'assets' };
 }

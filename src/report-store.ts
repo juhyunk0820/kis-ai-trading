@@ -4,6 +4,8 @@ import { db } from './db.ts';
 // Legacy assessments stay visible in the dashboard. Lab receives only the three scheduled types.
 export const reportFields = `id,kind,title,body,as_of AS "asOf",scheduled_for AS "scheduledFor",
   period_date::text AS "periodDate",sources,analysis_status AS "analysisStatus"`;
+/** reportFields without the body, for lists. */
+export const reportListFields = reportFields.replace('title,body,', 'title,');
 
 export async function publishedLabReports() {
   const { rows } = await db.query(`SELECT ${reportFields} FROM reports

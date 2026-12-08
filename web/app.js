@@ -36,6 +36,8 @@ const states = {
   rejected: "거절",
   unknown: "전송 결과 확인 중",
   uncertain: "전송 결과 확인 중",
+  sending: "전송 중",
+  open: "접수",
 };
 const labels = {
   KR: "국내",
@@ -554,43 +556,48 @@ function allocationContent(s,compact) {
   return '<div class="allocation">'+selector+(switchCurrency?[active]:groups).map(renderGroup).join("")+
     (allocation.notice?'<p class="allocation-note">'+esc(allocation.notice)+'</p>':'')+'</div>';
 }
+// 홈 카드: 웹과 Windows 앱이 같은 다섯 장을 같은 이름으로 보여 준다 (평가액, 최근 주문, 운용 상태, 보유 자산, 최근 매매 일지).
+// 배치는 style.css의 .home-grid가 화면 폭에 따라 1·2·3열로 바꾼다.
+const orderName = (o) => (o.name ? o.name + " · " + o.symbol : o.symbol);
+function homeValueCard(s) {
+  const hv = s.homeValue || { krw: s.navKrw, basis: s.navKrw == null ? null : "nav" };
+  const hasReturn = s.returnPct != null;
+  return panel(
+    "원화 환산 평가액",
+    '<div class="metric">' + esc(hv.krw == null ? "자료 대기" : krw(hv.krw)) + "</div>" +
+      (hv.basis === "assets" ? '<p class="metric-note">계좌 순자산 자료가 없어 보유 자산 합계로 표시합니다.</p>' : "") +
+      (hasReturn
+        ? '<p class="' + (s.returnPct < 0 ? "loss" : "gain") + '">' + esc(percent(s.returnPct)) + " 기간 수익률</p>" + chart(s.history, "valueKrw", krw)
+        : '<p class="metric-note">기간 수익률은 평가 기록이 이틀 이상 쌓이면 표시합니다.</p>'),
+    go("portfolio", "포트폴리오"),
+  );
+}
+function recentOrders(s, n) {
+  const list = (s.orders || []).slice(0, n);
+  return list.length
+    ? list.map((o) => row(orderName(o) + " · " + (labels[o.side] || o.side),
+        (o.orderClass === "autonomous" ? "자율 · " : "지시 · ") + sourcePrefix(o) + fmt(o.quantity) + "주 · 체결 " + fmt(o.filled) + "주",
+        states[o.status] || o.status)).join("")
+    : note("접수된 주문이 없습니다.");
+}
 function home(s) {
   const latest = s.orders[0];
   return (
     automationPanel(s.automation) +
-    '<div class="grid">' +
-    panel(
-      "원화 환산 평가액",
-      '<div class="metric">' +
-        esc(krw(s.navKrw)) +
-        '</div><p class="' +
-        (s.returnPct < 0 ? "loss" : "gain") +
-        '">' +
-        esc(percent(s.returnPct)) +
-        " 기간 수익률</p>" +
-        chart(s.history, "valueKrw", krw),
-      go("portfolio", "포트폴리오"),
-    ) +
+    '<div class="home-grid">' +
+    '<div class="home-value">' + homeValueCard(s) + "</div>" +
+    '<div class="home-order">' +
     panel(
       "최근 주문",
       latest
-        ? '<div class="metric">' +
-            esc(latest.symbol) +
-            "</div>" +
-            row(
-              marketName(latest.side),
-              states[latest.status] || latest.status,
-              fmt(latest.filled) + " / " + fmt(latest.quantity) + "주",
-            ) +
+        ? '<div class="metric metric-name">' + esc(latest.name || latest.symbol) + "</div>" +
+            (latest.name ? '<p class="metric-note">' + esc(latest.symbol) + "</p>" : "") +
+            row(labels[latest.side] || latest.side, states[latest.status] || latest.status,
+              fmt(latest.filled) + " / " + fmt(latest.quantity) + "주") +
             detailButton("order", latest.id, "주문 추적")
         : note("접수된 주문이 없습니다."),
-    ) +
-    '</div><div class="grid home-assets-row">' +
-    panel(
-      "보유 자산",
-      allocationContent(s,true),
-      go("assets", "전체 보기"),
-    ) +
+    ) + "</div>" +
+    '<div class="home-status">' +
     panel(
       "운용 상태",
       (s.halted ? row("비상 정지", "모든 신규 주문", "정지 중") : "") +
@@ -599,7 +606,9 @@ function home(s) {
         (pendingProposals(s).length ? row("자율 주문 제안", "위임 한도 초과 · 확인 대기", pendingProposals(s).length + "건") : "") +
         row("최근 평가서", "", s.reports[0]?.title || "발행 대기"),
       go("account", "계좌 관리"),
-    ) +
+    ) + "</div>" +
+    '<div class="home-assets">' + panel("보유 자산", allocationContent(s, true), go("assets", "전체 보기")) + "</div>" +
+    '<div class="home-journal">' + panel("최근 매매 일지", recentOrders(s, 4), go("journal", "거래 일지")) + "</div>" +
     "</div>"
   );
 }

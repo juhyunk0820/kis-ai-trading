@@ -13,11 +13,14 @@ import { decideSignal, expireSignals, generateSignals, listSignals } from './sig
 import { createStrategy, LabError, listStrategies, readRun, readStrategy, runBacktest, updateStrategy } from './strategy-lab.ts';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { authorized, authorizedReportReader, createSession, revoke, validPassword } from './auth.ts';
 import { db, initDb, transaction } from './db.ts';
 import { credentials, demoEnabled, mode, port, secAgentOf } from './config.ts';
-import { audit, snapshot } from './snapshot.ts';
+import { audit } from './snapshot.ts';
+import { dropSharedSnapshot, resetFingerprint, sharedSnapshot, snapshotChanged } from './snapshot-feed.ts';
 import { runAction, startWorker } from './service.ts';
 import { publishedLabReports } from './report-store.ts';
 import { labDesk } from './lab-desk.ts';
@@ -41,14 +44,34 @@ import { financialHealth } from './financials.ts';
 
 const peers = new Map<WebSocket, string>();
 let notification: NodeJS.Timeout | undefined;
+function notify() {
+  for (const [ws, token] of peers) {
+    if (!authorized(token)) ws.close(1008);
+    else if (ws.readyState === WebSocket.OPEN) ws.send('{"type":"changed"}');
+  }
+}
+/** Something the owner did changed the data: every open screen reloads. */
 function changed() {
+  dropSharedSnapshot();
   if (notification) return;
   notification = setTimeout(() => {
     notification = undefined;
-    for (const [ws, token] of peers) {
-      if (!authorized(token)) ws.close(1008);
-      else if (ws.readyState === WebSocket.OPEN) ws.send('{"type":"changed"}');
-    }
+    notify();
+  }, 200);
+}
+// The worker and report loops call this after every turn. Screens reload only when what they show changed (src/snapshot-feed.ts).
+let workerCheck: NodeJS.Timeout | undefined;
+let checking = false;
+function workerChanged() {
+  if (workerCheck || checking) return;
+  workerCheck = setTimeout(() => {
+    workerCheck = undefined;
+    if (!peers.size) { resetFingerprint(); return; }
+    checking = true;
+    snapshotChanged()
+      .then((yes) => { if (yes) notify(); })
+      .catch(() => notify())
+      .finally(() => { checking = false; });
   }, 200);
 }
 function reply(res: ServerResponse, code: number, body: unknown) {
@@ -96,6 +119,21 @@ const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
   '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js']);
+// Web files are read once: their bytes, gzip copy and ETag stay in memory until the server restarts with a new image.
+const assetCache = new Map<string, Promise<{ data: Buffer; gzip: Buffer; etag: string }>>();
+function webAsset(name: string) {
+  let hit = assetCache.get(name);
+  if (!hit) {
+    hit = readFile(new URL('../web/' + name, import.meta.url)).then((data) => ({
+      data,
+      gzip: gzipSync(data, { level: 9 }),
+      etag: '"' + createHash('sha256').update(data).digest('base64url').slice(0, 27) + '"',
+    }));
+    hit.catch(() => assetCache.delete(name));
+    assetCache.set(name, hit);
+  }
+  return hit;
+}
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
   const method = req.method;
@@ -106,8 +144,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (method === 'GET' && path && webAssets.has(path)) {
       const name = path === '/' ? 'index.html' : path.slice(1);
-      const data = await readFile(new URL('../web/' + name, import.meta.url));
-      res.writeHead(200, {
+      const asset = await webAsset(name);
+      const headers: http.OutgoingHttpHeaders = {
         'Content-Type': name.endsWith('.html')
           ? 'text/html; charset=utf-8'
           : name.endsWith('.js')
@@ -115,10 +153,20 @@ const server = http.createServer(async (req, res) => {
             : 'text/css; charset=utf-8',
         'Content-Security-Policy':
           "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
-        'Cache-Control': 'no-store',
+        // Files only change with a new image: the browser keeps them and asks with the ETag (a 304 has no body).
+        'Cache-Control': 'no-cache',
+        ETag: asset.etag,
+        Vary: 'Accept-Encoding',
         'X-Content-Type-Options': 'nosniff',
-      });
-      return res.end(data);
+      };
+      if (req.headers['if-none-match'] === asset.etag) {
+        res.writeHead(304, headers);
+        return res.end();
+      }
+      const gzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''));
+      if (gzip) headers['Content-Encoding'] = 'gzip';
+      res.writeHead(200, headers);
+      return res.end(gzip ? asset.gzip : asset.data);
     }
     if (!sameOrigin(req)) return reply(res, 403, { error: '허용되지 않은 출처입니다.' });
     if (path === '/api/lab/reports') {
@@ -160,7 +208,7 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, { ok: true });
     }
     if (path === '/api/snapshot' && method === 'GET')
-      return reply(res, 200, { ...(await snapshot()), canManageStrategy: authorized(token, 'owner') });
+      return reply(res, 200, { ...(await sharedSnapshot()), canManageStrategy: authorized(token, 'owner') });
     if (path === '/api/threads' || path?.startsWith('/api/threads/')) {
       if (method !== 'GET') return reply(res, 405, {error:'대화 조회 전용입니다.'});
       const result = await readThreads(path, new URL(req.url!, 'http://localhost').searchParams, authorized(token, 'owner'));
@@ -527,8 +575,8 @@ const janitor = setInterval(() => {
 }, 30_000);
 janitor.unref();
 await initDb();
-const stop = await startWorker(changed);
-const stopReports = startReportWorker(changed);
+const stop = await startWorker(workerChanged);
+const stopReports = startReportWorker(workerChanged);
 server.listen(port, process.env.HOST ?? '0.0.0.0', () =>
   console.log('거래 서버 준비 · ' + mode + ' · ' + port),
 );
@@ -536,6 +584,8 @@ let stopping = false;
 async function shutdown() {
   if (stopping) return;
   stopping = true;
+  clearTimeout(workerCheck);
+  clearTimeout(notification);
   clearInterval(janitor);
   for (const ws of peers.keys()) ws.terminate();
   server.close();

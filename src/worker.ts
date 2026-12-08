@@ -12,6 +12,7 @@ import { isPlanningWindow, marketClock } from './market-calendar.ts';
 import { tradeSession, reconcile } from './execution.ts';
 import { expireSignals, generateSignals, scoreSignals } from './signals.ts';
 import { expireIntents } from './adoption.ts';
+import { computeBreadth } from './market-temperature.ts';
 import { refreshScorecards } from './scorecards.ts';
 import { weeklyReview } from './weekly-review.ts';
 import { planSession } from './strategy.ts';
@@ -154,6 +155,10 @@ export async function startWorker(changed: () => void) {
     // 시장 신호: recomputed for instruments whose stored daily history changed, outside each market's session.
     await data.task('market-signals', 5 * 60_000, async () => {
       for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await scanSignals(market, now);
+    });
+    // 시장 온도계: market breadth from stored daily bars, recomputed while the market is closed.
+    await data.task('market-temperature', 6 * 3600_000, async () => {
+      for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await computeBreadth(market, now);
     });
     // 추천 전략: weekly basket tests of signal + exit combinations; promotes and demotes recommendations.
     await data.task('recommend', 3 * 3600_000, () => recommendTick(now));

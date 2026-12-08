@@ -3,6 +3,7 @@ import { roleStatus, setRoleModel, RoleError } from './ai-roles.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
 import { listRecommended, runRecommendations } from './recommend.ts';
+import { marketTemperature } from './market-temperature.ts';
 import { adoptBlock, adoptStrategy, expireIntents, listAllocations, listIntents, unadoptStrategy } from './adoption.ts';
 import { marketSignalDay, signalKinds, signalScorecard, type Period, type SignalKind } from './market-signals.ts';
 import { parseStrategy, templates } from './strategy-parse.ts';
@@ -372,6 +373,12 @@ const server = http.createServer(async (req, res) => {
       if (method !== 'GET') return reply(res, 405, {error:'데이터 수집 범위 조회 전용입니다.'});
       const m = new URL(req.url!, 'http://localhost').searchParams.get('market');
       return reply(res, 200, await coverage(m === 'KR' || m === 'US' ? m : null));
+    }
+    if (path === '/api/market-temperature') {
+      // 시장 온도계: breadth and index volatility as a 0~100 score against the past year. No holdings, so no owner check.
+      if (method !== 'GET') return reply(res, 405, {error:'시장 온도계 조회 전용입니다.'});
+      const market = new URL(req.url!, 'http://localhost').searchParams.get('market') === 'US' ? 'US' : 'KR';
+      return reply(res, 200, await marketTemperature(market));
     }
     const overviewRoute = /^\/api\/market-overview\/(KR|US)$/.exec(path ?? '');
     if (overviewRoute) {

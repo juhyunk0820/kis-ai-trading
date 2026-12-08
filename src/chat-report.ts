@@ -20,8 +20,7 @@ function orderFacts(items:AxItemRow[], labels:Record<string,string>) {
   return '\n\n## 요청에 연결된 주문\n\n'+orders.map(i=>{
     if (i.payload?.kind!=='order') return '- '+i.title+' · '+itemLabels[i.state]+' · '+i.description;
     const o=i.payload;
-    const status=i.order_status?(labels[i.order_status]??'확인 중'):
-      mode==='live'&&i.state==='done'?'실전 후보 등록 · 추가 승인 대기':itemLabels[i.state];
+    const status=i.order_status?(labels[i.order_status]??'확인 중'):itemLabels[i.state];
     const filled=i.order_status?(' · 체결 '+(i.filled??0)+'/'+o.quantity+'주'):'';
     const result=!i.order_status && i.result?' · '+i.result:'';
     return '- '+o.name+' ('+o.symbol+') · '+(o.side==='buy'?'매수':'매도')+' '+o.quantity+'주 · 지정가 '+

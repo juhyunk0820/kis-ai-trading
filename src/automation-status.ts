@@ -4,7 +4,7 @@ import { fixtureAt } from './fixture.ts';
 import { marketClock, type Session } from './market-calendar.ts';
 import type { Market } from './kis/types.ts';
 
-type Controls = { running: boolean; liveEnabled: boolean; mode: Mode };
+type Controls = { running: boolean; liveEnabled: boolean; halted?: boolean; mode: Mode };
 type StateRow = pg.QueryResultRow;
 type Facts = {
   market: Market; candidates: number; accepted: number; openOrders: number; unresolved: number;
@@ -122,7 +122,8 @@ export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, 
         AND (kis_broker_key(a.branch)=kis_broker_key(x.branch) OR a.branch IS NULL OR x.branch IS NULL))
     ) e ORDER BY s.market`, [sessions.KR.day,sessions.US.day]);
   const worker = state.find(s => s.key === 'worker');
-  let permission = controls.running ? '신규 주문 허용' : '신규 주문 일시중지';
+  let permission = controls.running ? '자율 주문 허용' : '자율 주문 일시중지 · 지시 주문 허용';
+  if (controls.halted) permission = '비상 정지 · 모든 신규 주문 중지';
   if (controls.mode === 'live' && !controls.liveEnabled) permission = '실전 주문 비활성';
   if (controls.mode === 'fixture') permission = '합성 계좌 재생';
   const heartbeat = controls.mode === 'fixture' ? '합성 기록 기준 ' + timestamp(now) :

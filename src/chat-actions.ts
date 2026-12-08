@@ -11,13 +11,17 @@ import {getStrategy, saveStrategy, validateStrategyDraft, StrategyError, type St
 import {parseChatCommand, type ChatOrder} from './chat-command.ts';
 import {resolveOrderInstrument} from './order-instrument.ts';
 import {automationSession} from './automation-status.ts';
+import {riskFlags} from './dart.ts';
+import {validPassword} from './auth.ts';
 import type {Market} from './kis/types.ts';
 import {approveChatBatch,chatBatchViews,orderLabels,processNextChatBatch,storeChatBatch,type AxItemDraft,type AxItemView,type AxOrder} from './chat-batch.ts';
 
 type Order = AxOrder;
-type Payload = Order | {kind:'pause'|'resume';version:string} | {kind:'report'} | {kind:'batch'} |
+type Payload = Order | {kind:'pause'|'resume'|'halt'|'unhalt';version:string} | {kind:'report'} | {kind:'batch'} |
   {kind:'strategy';market:Market;version:number;settings:StrategyDraft};
-export type ChatActionView = {id:string;title:string;description:string;status:'pending'|'processing'|'done'|'cancelled'|'failed'|'expired';result?:string;expiresAt:string;confirmLabel:string;items?:AxItemView[];orderStatus?:string;reportId?:string};
+export type ChatActionView = {id:string;title:string;description:string;status:'pending'|'processing'|'done'|'cancelled'|'failed'|'expired';result?:string;expiresAt:string;confirmLabel:string;items?:AxItemView[];orderStatus?:string;reportId?:string;
+  /** Live account orders: the owner's password goes in the card itself, once, and the order is sent right away. */
+  passwordRequired?:boolean};
 type Draft = {title:string; description:string; confirmLabel:string; payload:Payload};
 const sideName = {buy:'매수',sell:'매도'};
 const marketName = {KR:'국내',US:'미국'};
@@ -32,6 +36,7 @@ export async function getChatActions(ids:string[]) {
   const out = new Map<string,ChatActionView>();
   if (!ids.length) return out;
   const {rows} = await db.query(`SELECT a.message_id::text AS id,a.title,a.description,a.confirm_label AS "confirmLabel",a.expires_at AS "expiresAt",
+    (a.payload->>'kind'='order' OR EXISTS(SELECT 1 FROM chat_action_items x WHERE x.message_id=a.message_id AND x.payload->>'kind'='order')) AS has_order,
     CASE WHEN a.status='pending' AND a.expires_at<=now() THEN 'expired'
          WHEN o.status IN ('sending','uncertain','unknown') THEN 'processing'
          WHEN o.status IN ('rejected','not_sent') THEN 'failed'
@@ -50,7 +55,7 @@ export async function getChatActions(ids:string[]) {
     }
     out.set(r.id,{id:r.id,title:r.title,description:r.description,confirmLabel:r.confirmLabel,status:r.status,
       expiresAt:r.expiresAt.toISOString(),result:result ?? undefined,orderStatus:r.order_status??undefined,
-      reportId:r.report_id??undefined,items:batches.get(r.id)});
+      reportId:r.report_id??undefined,items:batches.get(r.id),...(mode==='live'&&r.has_order?{passwordRequired:true}:{})});
   }
   return out;
 }
@@ -76,13 +81,17 @@ async function draftOrder(request:ChatOrder):Promise<Draft|string> {
     price=limitPrice(item.market,quote.price,0,request.side);
   }
   if (price!==limitPrice(item.market,price,0,request.side)) return '지정가가 이 시장의 호가 단위와 맞지 않습니다.';
+  // The server blocks automatic buys of these; an owner's own order only carries the warning.
+  const flags=item.market==='KR'&&request.side==='buy'?(await riskFlags(db,[item.symbol],session.date)).get(item.symbol):undefined;
+  const risk=flags?.map(f=>f.label+(f.date?' '+f.date:'')).join(', ');
   const description = [modeName[mode]+' · '+marketName[item.market]+' · '+item.name+' ('+item.symbol+')',
     sideName[request.side]+' '+request.quantity+'주 · '+(request.price===null?'조회 현재가 기준 지정가 ':'지정가 ')+
       (currency==='USD'&&request.price!==null?price.toLocaleString('ko-KR',{minimumFractionDigits:2,maximumFractionDigits:8}):amount(price))+' '+currency,
     '주문금액 '+amount(price*request.quantity)+' '+currency+' (수수료 전)',
-    mode==='live'?'승인하면 실전 후보를 등록합니다. 시장·후보에서 오너 비밀번호로 주문 조건을 승인해야 전송됩니다.':
+    ...(risk?['주의 · 위험 공시: '+risk+'. 지시 주문이라 막지 않습니다.']:[]),
+    mode==='live'?'실전 계좌 지시 주문입니다. 이 카드에 오너 비밀번호를 입력하고 승인하면 바로 한 번 제출합니다.':
       mode==='fixture'?'승인하면 합성 결과를 확인합니다.':'승인하면 이 지정가로 모의 주문을 한 번 제출합니다.'].join('\n');
-  return {title:item.name+' '+sideName[request.side]+' 요청',description,confirmLabel:mode==='live'?'승인 · 후보 등록':'승인 · '+sideName[request.side],
+  return {title:item.name+' '+sideName[request.side]+' 요청',description,confirmLabel:'승인 · '+sideName[request.side],
     payload:{kind:'order',...item,side:request.side,quantity:request.quantity,price,day:session.date}};
 }
 
@@ -149,11 +158,17 @@ export async function routeChatAction(question:string, turn:{threadId:string;mes
     if (command.kind==='order') draft=await draftOrder(command);
     else if (command.kind==='strategy') draft=await draftStrategy(command.market,command.instruction);
     else if (command.kind==='report') draft={title:'포트폴리오 평가서 발행',description:modeName[mode]+'의 계좌 자료로 평가서를 발행하고 보관함에 저장합니다.'+(mode==='fixture'?'':' 등록된 GPT 모델을 호출합니다.'),confirmLabel:'승인 · 평가서 발행',payload:{kind:'report'}};
+    else if (command.kind==='halt'||command.kind==='unhalt') {
+      const row=(await db.query('SELECT halted,settings_version::text AS version FROM settings')).rows[0];
+      const halt=command.kind==='halt';
+      if (halt===row.halted) return say('현재 비상 정지가 이미 '+(halt?'걸려':'풀려')+' 있습니다.');
+      draft={title:halt?'비상 정지':'비상 정지 해제',description:modeName[mode]+' · '+(halt?'자율·지시 주문을 모두 멈추고 접수된 주문의 체결 대사만 계속합니다.':'지시 주문을 다시 받습니다. 자율 주문은 자율 주문 허용 설정을 따릅니다.'),confirmLabel:'승인 · '+(halt?'비상 정지':'해제'),payload:{kind:command.kind,version:row.version}};
+    }
     else {
       const row=(await db.query('SELECT running,settings_version::text AS version FROM settings')).rows[0];
       const resume=command.kind==='resume';
-      if (resume===row.running) return say('현재 신규 자동 주문은 이미 '+(resume?'허용':'일시중지')+' 상태입니다.');
-      draft={title:resume?'자동 주문 재개':'자동 주문 일시중지',description:modeName[mode]+' · '+(resume?'다음 거래 판단과 신규 주문을 허용합니다.':'신규 주문을 멈추고 기존 주문의 체결 대사는 계속합니다.'),confirmLabel:'승인 · '+(resume?'재개':'일시중지'),payload:{kind:command.kind,version:row.version}};
+      if (resume===row.running) return say('현재 자율 주문은 이미 '+(resume?'허용':'일시중지')+' 상태입니다.');
+      draft={title:resume?'자율 주문 재개':'자율 주문 일시중지',description:modeName[mode]+' · '+(resume?'장전 판단과 자율 주문을 다시 허용합니다.':'AI·규칙이 정한 자율 주문을 멈춥니다. 대화로 지시한 주문과 체결 대사는 계속합니다.'),confirmLabel:'승인 · '+(resume?'재개':'일시중지'),payload:{kind:command.kind,version:row.version}};
     }
   } catch(e) {
     return say(e instanceof StrategyError || e instanceof ModelRequestError ? e.message : '계좌 또는 시세 자료를 조회하지 못했습니다. 잠시 후 다시 요청해 주세요.');
@@ -177,14 +192,17 @@ async function executeOrder(candidate:string,payload:Order,runtime:Runtime) {
     if(session.phase!=='open' || session.date!==day) throw new CommandError('정규장 또는 주문 거래일이 지났습니다.');
     if(!gateway) throw new CommandError('KIS 연결을 확인한 뒤 다시 요청해 주세요.');
     await transaction(async c=>{
-      const state=(await c.query('SELECT running,live_enabled FROM settings FOR SHARE')).rows[0];
-      if(!state.running || (account==='live' && !state.live_enabled)) throw new CommandError('신규 주문이 중지됐거나 실전 거래가 활성화되지 않았습니다.');
+      const state=(await c.query('SELECT halted,live_enabled FROM settings FOR SHARE')).rows[0];
+      // A directed order is the owner's own decision: only 비상 정지 (and a disabled live account) stops it.
+      if(state.halted || (account==='live' && !state.live_enabled)) throw new CommandError('비상 정지 중이거나 실전 거래가 활성화되지 않았습니다.');
       await c.query(`INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,origin)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'오너가 AX 대화에서 승인한 지정가 주문','[]','owner_chat')
         ON CONFLICT(id) DO NOTHING`,
         [candidate,market,symbol,name,exchange,day,side,quantity,price]);
+      // The password was checked when the card was approved; this records that approval for the live send.
+      if(account==='live') await c.query(`INSERT INTO live_approvals(candidate_id,expires_at) VALUES($1,$2) ON CONFLICT(candidate_id) DO NOTHING`,
+        [candidate,session.close]);
     });
-    if(account==='live') return '실전 승인 후보를 등록했습니다. 시장·후보에서 이 조건을 열고 비밀번호로 승인하세요. KIS 전송 전입니다.';
     let state:string;
     try {
       state=await sendIntent(gateway,account,{id:candidate,exchange,market,symbol,side,quantity,price,tradingDate:day},now);
@@ -195,7 +213,7 @@ async function executeOrder(candidate:string,payload:Order,runtime:Runtime) {
       if (!details.startsWith('KIS') && !(e instanceof TypeError) && !(e instanceof DOMException)) throw e;
       throw new CommandError('KIS 주문 전 조회가 완료되지 않았습니다. 이 주문의 전송 기록은 없습니다.');
     }
-    if(state==='submitted') return 'KIS 모의 주문이 접수되었습니다. 거래 일지에서 체결을 확인할 수 있습니다.';
+    if(state==='submitted') return 'KIS '+(account==='live'?'실전':'모의')+' 주문이 접수되었습니다. 거래 일지에서 체결을 확인할 수 있습니다.';
     const reasons:Record<string,string>={power:'주문 또는 매도 가능 수량을 확인하세요.',quote:'최신 시세 확인 실패',blocked:'계좌의 주문 허용 또는 미확인 주문을 확인하세요.',closed:'정규장 종료',invalid:'주문 조건 검증 실패',rejected:'KIS가 주문을 거절했습니다.',uncertain:'KIS 접수 여부 확인 중입니다. 거래 일지에서 대사 결과를 확인하세요.'};
     throw new CommandError(reasons[state] ?? '주문 상태를 거래 일지에서 확인하세요.');
 }
@@ -223,6 +241,15 @@ async function executeApproved(id:string,payload:Payload,runtime:Runtime) {
     const saved=await saveStrategy(payload.market,payload.version,payload.settings);
     return marketName[payload.market]+' 전략 v'+saved.version+' 저장 완료. 다음에 시작하는 장전 판단부터 적용됩니다.';
   }
+  if (payload.kind==='halt'||payload.kind==='unhalt') {
+    const halt=payload.kind==='halt';
+    await transaction(async c=>{
+      const updated=await c.query(`UPDATE settings SET halted=$1,settings_version=settings_version+1 WHERE settings_version=$2 RETURNING halted`,[halt,payload.version]);
+      if (!updated.rowCount) throw new CommandError('계좌 설정이 변경되었습니다. 현재 설정을 확인한 뒤 다시 요청하세요.');
+      await c.query('INSERT INTO activity(action,detail) VALUES($1,$2)',['worker.'+payload.kind,'AX 대화 '+id+' · '+account]);
+    });
+    return halt?'비상 정지했습니다. 모든 신규 주문을 멈추고 체결 대사만 계속합니다.':'비상 정지를 해제했습니다.';
+  }
   const resume=payload.kind==='resume';
   if (resume && account!=='fixture') {
     const keys=await credentials();
@@ -234,12 +261,14 @@ async function executeApproved(id:string,payload:Payload,runtime:Runtime) {
     if (!updated.rowCount) throw new CommandError('계좌 설정이 변경되었거나 실전 승인이 필요합니다. 현재 설정을 확인한 뒤 다시 요청하세요.');
     await c.query('INSERT INTO activity(action,detail) VALUES($1,$2)',['worker.'+payload.kind,'AX 대화 '+id+' · '+account]);
   });
-  return resume?'신규 자동 주문을 재개했습니다.':'신규 자동 주문을 일시중지했습니다.';
+  return resume?'자율 주문을 재개했습니다.':'자율 주문을 일시중지했습니다. 대화로 지시한 주문은 계속 받습니다.';
 }
 
-export async function changeChatAction(id:string, approve:boolean, runtime:Runtime={account:mode,gateway:currentBroker(),now:marketNow}, selected?:unknown) {
+export async function changeChatAction(id:string, approve:boolean, runtime:Runtime={account:mode,gateway:currentBroker(),now:marketNow}, selected?:unknown, password?:unknown) {
   const missing={status:404,body:{error:'작업 요청을 찾을 수 없습니다.'}};
   if (!/^[1-9]\d{0,18}$/.test(id) || BigInt(id)>9223372036854775807n || runtime.account!==mode) return missing;
+  if (approve && runtime.account==='live' && (await getChatActions([id])).get(id)?.passwordRequired && !(await validPassword(password)))
+    return {status:403,body:{error:'실전 주문은 카드에 오너 비밀번호를 입력해야 승인됩니다.'}};
   const batch=await approveChatBatch(id,approve,selected);
   if (batch && !batch.ok) return {status:409,body:{error:batch.error}};
   if (batch) {

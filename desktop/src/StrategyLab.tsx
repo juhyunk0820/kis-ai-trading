@@ -31,7 +31,8 @@ const reasonNames: Record<string, string> = { signal: "매도 조건", stop: "�
 const tone = (v: number | null | undefined) => (v == null || v === 0 ? theme.text : v > 0 ? theme.up : theme.down);
 const limits = [["stopLossPct", "손절 %"], ["takeProfitPct", "익절 %"], ["maxHoldDays", "최대 보유 거래일"], ["positionPct", "1회 투입 %"]] as const;
 
-export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { session: Session; mode: "make" | "library"; onExpired: () => void; onOpen: () => void; onSignals: () => void }) {
+export function StrategyLab({ session, mode, onExpired, onOpen, onSignals, openRequest }: { session: Session; mode: "make" | "library"; onExpired: () => void; onOpen: () => void; onSignals: () => void;
+  openRequest?: { id: string; n: number } | null }) {
   const [market, setMarket] = useState<"KR" | "US">("KR");
   const [prompt, setPrompt] = useState("");
   const [templates, setTemplates] = useState<{ label: string; prompt: string }[]>([]);
@@ -87,6 +88,14 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
     setRun(r); setSymbol(r?.symbol ?? "");
     onOpen();
   });
+  // 추천 전략 hands over a strategy to open; each request carries a new n so the same strategy can be opened again.
+  const opened = useRef(0);
+  useEffect(() => {
+    if (!openRequest || openRequest.n === opened.current) return;
+    opened.current = openRequest.n;
+    void open({ id: openRequest.id, runId: null } as Item);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest]);
   async function reloadDraft(d: Draft) {
     const s = await call<{ version: number; rules: Rules; prompt: string; status: string; scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[] }>("/api/strategies/" + d.id);
     setDraft({ ...d, version: s.version, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), status: s.status,

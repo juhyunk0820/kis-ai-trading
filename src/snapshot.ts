@@ -1,7 +1,7 @@
 import { db, transaction } from './db.ts';
 import { mode, credentials } from './config.ts';
 import { portfolioHistory } from './performance.ts';
-import { dailySchedule } from './report-schedule.ts';
+import { dailySchedule, scheduleText } from './report-schedule.ts';
 import { reportFields } from './report-store.ts';
 import { readAutomationStatus } from './automation-status.ts';
 import { assetAllocation } from './asset-allocation.ts';
@@ -97,6 +97,9 @@ export async function snapshot() {
       autonomousLive: settings.autonomous_live,
       mandate,
       reportTimes: settings.report_times,
+      /** 대화로 만든 요일별 보고서 일정 (AX 카드로 추가·삭제). */
+      reportPlans: (await q('SELECT id::text,time,weekdays::int[] AS weekdays,title FROM report_schedules ORDER BY time,id'))
+        .map((p) => ({ id: p.id as string, text: scheduleText(p as { time: string; weekdays: number[]; title: string }) })),
       scheduledReportsEnabled: (await q('SELECT enabled FROM report_policy WHERE singleton'))[0].enabled as boolean,
       dailySchedule,
       reportDelays,

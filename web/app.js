@@ -720,6 +720,7 @@ function account(s) {
         "한국 시간",
         (s.reportTimes || []).join(", ") || "추가 예약 없음",
       ) +
+        row("AX로 만든 보고서 일정", "AX 대화에서 추가·삭제", (s.reportPlans || []).map((p) => p.text).join(" / ") || "없음") +
         (s.state || [])
           .filter((x) => x.key !== "fixture-seeded")
           .slice(0, 12)

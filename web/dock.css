@@ -30,14 +30,26 @@
 .dock-head button[aria-pressed="true"] { border-color: var(--mint); color: #9af1d9; background: #21473d; }
 #axDockClose { padding: 4px 9px; }
 #axDockContext { margin: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#axDockChat, #axDockAlerts { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#axDockChat[hidden], #axDockAlerts[hidden] { display: none; }
+#axDockChat, #axDockAlerts, #axDockRoles { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#axDockChat[hidden], #axDockAlerts[hidden], #axDockRoles[hidden] { display: none; }
 #axDock .thread-room { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 0; padding: 0; }
 #axDock .thread-room h2 { font-size: 14px; margin: 2px 0 6px; color: var(--muted); }
 #axDock #threadTurns { flex: 1; min-height: 0; max-height: none; }
 #axDock #threadForm { margin-top: 8px; }
 #axDock .thread-user, #axDock .thread-answer { max-width: 100%; }
-#axDockAlerts { overflow: auto; overscroll-behavior: contain; }
+#axDockAlerts, #axDockRoles { overflow: auto; overscroll-behavior: contain; }
+.dock-roles { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.dock-role { border: 1px solid var(--line); border-left: 3px solid #4f6d8f; border-radius: 8px; padding: 8px 10px; background: var(--panel); display: grid; gap: 2px; overflow-wrap: anywhere; }
+.dock-role[data-ok="true"] { border-left-color: var(--mint); }
+.dock-role[data-ok="false"] { border-left-color: var(--up); }
+.dock-role p { margin: 2px 0 4px; font-size: 13px; }
+.dock-role small { color: var(--muted); }
+.dock-role-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.dock-role-head span { font-size: 12px; color: #9af1d9; }
+.dock-role-model { display: flex; gap: 6px; margin-top: 6px; }
+.dock-role-model label { flex: 1; min-width: 0; }
+.dock-role-model input { width: 100%; box-sizing: border-box; padding: 5px 8px; font-size: 13px; }
+.dock-role-model button { padding: 5px 9px; font-size: 12px; white-space: nowrap; }
 .dock-events { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .dock-event { border: 1px solid var(--line); border-left: 3px solid #4f6d8f; border-radius: 8px; padding: 8px 10px; background: var(--panel); overflow-wrap: anywhere; }
 .dock-event[data-severity="notice"] { border-left-color: var(--mint); }

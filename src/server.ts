@@ -1,4 +1,5 @@
 import { listEvents } from './events.ts';
+import { roleStatus, setRoleModel, RoleError } from './ai-roles.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
 import { marketSignalDay, signalKinds, signalScorecard, type Period, type SignalKind } from './market-signals.ts';
@@ -198,6 +199,18 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, {events: await listEvents({after: q.get('after'), before: q.get('before'),
         kinds: q.getAll('kind'), limit: Number(q.get('limit') ?? 50) || 50,
         minSeverity: min === 'notice' || min === 'warning' || min === 'critical' ? min : 'info'})});
+    }
+    if (path === '/api/ai-roles') {
+      // 담당 AI: 역할별 모델·상태·오늘 호출. POST {role, model|null}로 역할의 모델을 바꾼다(null이면 기본 모델).
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'담당 AI는 오너 로그인이 필요합니다.'});
+      if (method === 'POST') {
+        const input = await body(req, 4096);
+        try { await setRoleModel(input?.role, input?.model ?? null); } catch (e) {
+          if (e instanceof RoleError) return reply(res, 400, {error:e.message});
+          throw e;
+        }
+      } else if (method !== 'GET') return reply(res, 405, {error:'조회 또는 변경만 됩니다.'});
+      return reply(res, 200, await roleStatus());
     }
     if (path === '/api/market-signals' || path === '/api/market-signals/scorecard') {
       // 시장 신호·신호 성적표: market-wide signals (no orders). Owner only because holdings are flagged.

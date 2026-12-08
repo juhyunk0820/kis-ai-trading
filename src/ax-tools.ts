@@ -2,7 +2,7 @@
 // 시그널·전략·데이터 도구와 카드는 그 기능 모듈이 같은 방식으로 등록한다(src/ax-registry.ts).
 import { db } from './db.ts';
 import { listEvents, type EventSeverity } from './events.ts';
-import { decideProposal, readMandate } from './mandate.ts';
+import { decideProposal, MandateError, readMandate, saveMandate, validateMandate, type Mandate } from './mandate.ts';
 import { AxActionError, registerActions, registerTools, type AxAction, type AxTool } from './ax-registry.ts';
 
 const sideName: Record<string, string> = { buy: '매수', sell: '매도' };
@@ -123,5 +123,102 @@ const proposalDismiss: AxAction<{ candidate_id: string }> = {
   },
 };
 
-registerTools(eventsRecent, ordersRecent, proposalsPending, controlsGet, portfolioLatest);
-registerActions(proposalAccept, proposalDismiss);
+const reportsRecent: AxTool<{ limit?: number }> = {
+  name: 'reports_recent',
+  description: '발행된 평가서·보고서 목록(최신순)과 앞부분 요약을 돌려줍니다. 본문 전체는 report_read로 읽습니다.',
+  input: { type: 'object', properties: { limit: limit(20) }, additionalProperties: false },
+  ownerOnly: true,
+  run: async (i) => (await db.query(
+    `SELECT id,title,as_of AS "asOf",left(body,400) AS excerpt FROM reports ORDER BY as_of DESC LIMIT $1`, [i.limit ?? 8])).rows,
+};
+const reportRead: AxTool<{ id: string }> = {
+  name: 'report_read',
+  description: '평가서·보고서 한 건의 본문을 돌려줍니다(최대 6000자).',
+  input: { type: 'object', properties: { id: { type: 'string', maxLength: 120, pattern: '^[A-Za-z0-9:_-]+$', description: '보고서 id' } }, required: ['id'], additionalProperties: false },
+  ownerOnly: true,
+  run: async (i) => (await db.query(`SELECT id,title,as_of AS "asOf",left(body,6000) AS body FROM reports WHERE id=$1`, [i.id])).rows[0] ?? { error: '보고서가 없습니다.' },
+};
+const candidatesRecent: AxTool<{ market?: 'KR' | 'US'; limit?: number }> = {
+  name: 'candidates_recent',
+  description: '최근 주문 후보(장전 AI 판단, 채택 전략, AX 대화)를 최신순으로 돌려줍니다. 후보마다 선정 이유와 근거, 출처, 주문 여부가 있습니다. "오늘 왜 이 종목을 샀어?" 같은 질문에 씁니다.',
+  input: { type: 'object', properties: { market, limit: limit(50) }, additionalProperties: false },
+  ownerOnly: true,
+  run: async (i) => (await db.query(
+    `SELECT c.id,c.trading_date::text AS "tradingDate",c.market,c.symbol,c.name,c.side,c.quantity,c.price::float8,c.reason,c.evidence,
+       ${sourceLabel} AS source,o.status AS "orderStatus",p.status AS "proposalStatus"
+     FROM candidates c LEFT JOIN strategies s ON s.id=c.strategy_id LEFT JOIN orders o ON o.candidate_id=c.id
+     LEFT JOIN order_proposals p ON p.candidate_id=c.id
+     WHERE $1::text IS NULL OR c.market=$1 ORDER BY c.created_at DESC LIMIT $2`, [i.market ?? null, i.limit ?? 20])).rows,
+};
+
+type MandateInput = {
+  markets?: string[]; kr_order_max?: number; us_order_max?: number; kr_daily_buy_max?: number; us_daily_buy_max?: number;
+  max_weight_pct?: number; daily_loss_pct?: number; clear?: string[];
+};
+const mandateFields = ['kr_order_max', 'us_order_max', 'kr_daily_buy_max', 'us_daily_buy_max', 'max_weight_pct', 'daily_loss_pct'] as const;
+const mandateLabels: Record<(typeof mandateFields)[number], string> = {
+  kr_order_max: '국내 1건 최대 금액(원)', us_order_max: '미국 1건 최대 금액(USD)', kr_daily_buy_max: '국내 하루 최대 매수(원)',
+  us_daily_buy_max: '미국 하루 최대 매수(USD)', max_weight_pct: '종목당 최대 비중(%)', daily_loss_pct: '하루 손실 한도(%)',
+};
+const mandateValue = (m: Mandate, f: (typeof mandateFields)[number]) => ({
+  kr_order_max: m.orderMax.KR, us_order_max: m.orderMax.US, kr_daily_buy_max: m.dailyBuyMax.KR, us_daily_buy_max: m.dailyBuyMax.US,
+  max_weight_pct: m.maxWeightPct, daily_loss_pct: m.dailyLossPct,
+})[f];
+/** The mandate the owner asked for: current values with the given ones changed and the cleared ones emptied. */
+function mandatePatch(m: Mandate, i: MandateInput) {
+  const v = (f: (typeof mandateFields)[number]) => (i.clear?.includes(f) ? null : i[f] ?? mandateValue(m, f));
+  return validateMandate({
+    markets: i.markets ?? m.markets,
+    orderMax: { KR: v('kr_order_max'), US: v('us_order_max') },
+    dailyBuyMax: { KR: v('kr_daily_buy_max'), US: v('us_daily_buy_max') },
+    maxWeightPct: v('max_weight_pct'),
+    dailyLossPct: v('daily_loss_pct'),
+  });
+}
+const mandateSet: AxAction<MandateInput> = {
+  name: 'mandate_set',
+  description: '운용 위임 한도(자율 주문이 넘으면 안 되는 범위)를 바꾸는 카드입니다. 오너가 말한 항목만 넣고, 한도를 없애라고 하면 clear에 그 항목을 넣습니다.',
+  input: {
+    type: 'object',
+    properties: {
+      markets: { type: 'array', items: { type: 'string', enum: ['KR', 'US'] }, maxItems: 2, description: '자율 주문을 맡길 시장 전체 목록' },
+      ...Object.fromEntries(mandateFields.map((f) => [f, { type: 'number', minimum: 0, description: mandateLabels[f] }])),
+      clear: { type: 'array', items: { type: 'string', enum: mandateFields }, maxItems: 6, description: '한도를 없앨 항목' },
+    },
+    additionalProperties: false,
+  },
+  moneyMoving: true,
+  draft: async (i, ctx) => {
+    const m = await readMandate();
+    let next;
+    try { next = mandatePatch(m, i); } catch (e) { if (e instanceof MandateError) return e.message; throw e; }
+    const shown = (v: number | null) => (v === null ? '제한 없음' : v.toLocaleString('ko-KR'));
+    const lines = [
+      ...(next.markets.join() !== m.markets.join() ? ['위임 시장 · ' + (m.markets.join(', ') || '없음') + ' → ' + (next.markets.join(', ') || '없음')] : []),
+      ...mandateFields.flatMap((f) => {
+        const after = mandateValue({ ...m, ...next, version: m.version, updatedAt: m.updatedAt }, f);
+        return after === mandateValue(m, f) ? [] : [mandateLabels[f] + ' · ' + shown(mandateValue(m, f)) + ' → ' + shown(after)];
+      }),
+    ];
+    if (!lines.length) return '바뀌는 위임 한도가 없습니다.';
+    return {
+      title: '운용 위임 한도 변경',
+      description: [...lines, '자율 주문은 다음 주문부터 새 한도를 따릅니다.' + (ctx.mode === 'live' ? ' 실전 계좌라 이 카드에 오너 비밀번호를 입력해야 합니다.' : '')].join('\n'),
+      confirmLabel: '승인 · 한도 저장',
+      pin: m.version,
+    };
+  },
+  execute: async (i) => {
+    try {
+      const m = await readMandate();
+      await saveMandate(i.pin, mandatePatch(m, i));
+    } catch (e) {
+      if (e instanceof MandateError) throw new AxActionError(e.message);
+      throw e;
+    }
+    return '운용 위임 한도를 저장했습니다.';
+  },
+};
+
+registerTools(eventsRecent, ordersRecent, proposalsPending, controlsGet, portfolioLatest, reportsRecent, reportRead, candidatesRecent);
+registerActions(proposalAccept, proposalDismiss, mandateSet);

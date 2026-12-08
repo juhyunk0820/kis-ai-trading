@@ -74,7 +74,9 @@ export async function readStrategy(c: Client, id: string) {
     `SELECT id::text,version,symbol,from_day::text AS "from",to_day::text AS "to",grade,score,summary,created_at AS "createdAt"
      FROM backtest_runs WHERE strategy_id=$1 ORDER BY created_at DESC LIMIT 30`, [id]);
   const latest = versions[0];
-  return { id: s.id, name: s.name, market: s.market, source: s.source, status: s.status, pinned: s.pinned, signalSymbols: s.signal_symbols, pausedReason: s.paused_reason, createdAt: s.created_at, updatedAt: s.updated_at,
+  const { rows: [allocation] } = await c.query(
+    `SELECT mode,budget_pct::float8 AS "budgetPct",max_positions AS "maxPositions",adopted_at AS "adoptedAt" FROM strategy_allocations WHERE strategy_id=$1`, [id]);
+  return { allocation: allocation ?? null, id: s.id, name: s.name, market: s.market, source: s.source, status: s.status, pinned: s.pinned, signalSymbols: s.signal_symbols, pausedReason: s.paused_reason, createdAt: s.created_at, updatedAt: s.updated_at,
     version: latest.version, prompt: latest.prompt, rules: latest.rules,
     versions: versions.map((v) => ({ version: v.version, createdAt: v.created_at })), runs };
 }
@@ -87,9 +89,11 @@ export async function listStrategies(c: Client) {
        (SELECT count(*)::int FROM strategy_proposals p WHERE p.strategy_id=s.id AND p.status='pending') AS "pendingProposals",
        rc.status AS "recommendStatus",rc.basket_label AS "basketLabel",rc.demote_reason AS "demoteReason",
        rc.result->'validate'->>'returnPct' AS "validatePct",rc.result->'hold'->'validate'->>'returnPct' AS "validateHoldPct",(rc.result->>'trades')::int AS "recommendTrades",
-       r.result->'grade'->'checks' AS "checks",(r.result->'metrics'->>'trades')::int AS "trades"
+       r.result->'grade'->'checks' AS "checks",(r.result->'metrics'->>'trades')::int AS "trades",
+       CASE WHEN al.strategy_id IS NOT NULL THEN jsonb_build_object('mode',al.mode,'budgetPct',al.budget_pct,'maxPositions',al.max_positions) END AS "allocation"
      FROM strategies s
      LEFT JOIN recommended_strategies rc ON rc.strategy_id=s.id
+     LEFT JOIN strategy_allocations al ON al.strategy_id=s.id
      CROSS JOIN LATERAL (SELECT version,rules FROM strategy_versions WHERE strategy_id=s.id ORDER BY version DESC LIMIT 1) v
      LEFT JOIN LATERAL (SELECT * FROM backtest_runs WHERE strategy_id=s.id ORDER BY created_at DESC LIMIT 1) r ON true
      LEFT JOIN LATERAL (SELECT status FROM strategy_scorecards WHERE strategy_id=s.id AND version=v.version ORDER BY day DESC LIMIT 1) k ON true
@@ -101,7 +105,7 @@ export async function listStrategies(c: Client) {
     const num = (v: string | null) => (v == null ? null : Number(v));
     const recommend = recommendStatus ? { status: recommendStatus, basket: basketLabel, demoteReason, validatePct: num(validatePct), holdPct: num(validateHoldPct), trades: recommendTrades } : null;
     return { ...s, kind: recommend ? 'recommended' : 'mine', recommend,
-      next: nextStep({ status: s.status, grade: s.grade, trades, split, scoreStatus: s.scoreStatus, recommend }) };
+      next: nextStep({ status: s.status, grade: s.grade, trades, split, scoreStatus: s.scoreStatus, recommend, adopted: s.allocation }) };
   });
 }
 

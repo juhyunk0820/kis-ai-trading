@@ -3,6 +3,7 @@ import { roleStatus, setRoleModel, RoleError } from './ai-roles.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
 import { listRecommended, runRecommendations } from './recommend.ts';
+import { adoptBlock, adoptStrategy, expireIntents, listAllocations, listIntents, unadoptStrategy } from './adoption.ts';
 import { marketSignalDay, signalKinds, signalScorecard, type Period, type SignalKind } from './market-signals.ts';
 import { parseStrategy, templates } from './strategy-parse.ts';
 import { decideSignal, expireSignals, generateSignals, listSignals } from './signals.ts';
@@ -313,6 +314,39 @@ const server = http.createServer(async (req, res) => {
         if (e instanceof ModelRequestError) return reply(res, e.upstreamStatus === 429 ? 429 : 502, {error: e.message});
         throw e;
       }
+    }
+    // 채택 → 자동매매: adoption (mode, budget, max positions) and the intents adopted strategies wrote. No orders here.
+    const adoptRoute = /^\/api\/strategies\/(\d{1,18})\/adoption$/.exec(path ?? '');
+    if (adoptRoute) {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'채택은 오너 로그인이 필요합니다.'});
+      const id = adoptRoute[1];
+      if (method === 'GET') return reply(res, 200, {block: await adoptBlock(db, id), allocations: await listAllocations(db)});
+      if (method === 'POST') {
+        const input = await body(req, 4096) ?? {};
+        if (input.remove === true) {
+          const out = await transaction((c) => unadoptStrategy(c, id));
+          await audit('strategy.unadopt', id); changed();
+          return reply(res, 200, out);
+        }
+        const allocation = await transaction((c) => adoptStrategy(c, id, input));
+        await audit('strategy.adopt', id); changed();
+        return reply(res, 200, {allocation});
+      }
+      if (method === 'DELETE') {
+        const out = await transaction((c) => unadoptStrategy(c, id));
+        await audit('strategy.unadopt', id); changed();
+        return reply(res, 200, out);
+      }
+      return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+    }
+    if (path === '/api/strategy-intents') {
+      if (method !== 'GET') return reply(res, 405, {error:'매매 의도 조회 전용입니다.'});
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'매매 의도는 오너 로그인이 필요합니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams, m = q.get('market'), st = q.get('status');
+      await expireIntents(db);
+      return reply(res, 200, {items: await listIntents(db, {market: m === 'KR' || m === 'US' ? m : null,
+        status: st && /^[a-z]{1,12}$/.test(st) ? st : null, strategyId: /^\d{1,18}$/.test(q.get('strategy') ?? '') ? q.get('strategy') : null}),
+        allocations: await listAllocations(db)});
     }
     const explained = <T extends object>(run: T) => ({...run, explanation: explainRun(run as unknown as RunCard)});
     const labRoute = /^\/api\/(strategies|backtests)(?:\/(\d{1,18}))?$/.exec(path ?? '');

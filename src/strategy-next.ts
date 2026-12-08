@@ -17,6 +17,8 @@ export type NextInput = {
   split?: 'pass' | 'warn' | 'fail' | null;
   scoreStatus?: string | null;
   recommend?: { status: 'active' | 'demoted'; demoteReason?: string | null } | null;
+  /** set when the strategy is adopted for auto-trading (stage 4) */
+  adopted?: { mode: 'auto' | 'alert'; budgetPct: number | string } | null;
 };
 
 export function nextStep(s: NextInput): Next {
@@ -26,6 +28,8 @@ export function nextStep(s: NextInput): Next {
   if (s.status === 'signal') {
     if (s.scoreStatus === 'stop') return { action: 'drop', text: '실전 성적이 기대 범위 아래입니다. 시그널을 끄고 규칙을 고치세요.' };
     if (s.scoreStatus === 'watch') return { action: 'watch', text: '실전 성적이 기대보다 약합니다. 몇 주 더 지켜보고 계속 약하면 끄세요.' };
+    if (s.adopted) return { action: 'watch', text: (s.adopted.mode === 'auto' ? '자동매매에 채택됨' : '알림으로 채택됨') + '(예산 ' + Number(s.adopted.budgetPct) +
+      '%). 장 마감 뒤 신호가 매매 의도로 넘어갑니다. 성적표를 지켜보세요.' };
     return { action: 'watch', text: '시그널이 켜져 있습니다. 실전 성적표가 쌓이면 자동매매 채택을 결정하세요.' };
   }
   if (s.status === 'paused') return { action: 'retest', text: '멈춘 전략입니다. 최근 구간으로 다시 백테스트해 통하는지 확인한 뒤 켜세요.' };

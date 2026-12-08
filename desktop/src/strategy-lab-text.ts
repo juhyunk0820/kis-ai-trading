@@ -56,3 +56,17 @@ export function recommendLine(r: Recommend | null | undefined): string {
   return (r.status === "demoted" ? "추천 해제" : "추천") + (r.basket ? " · " + r.basket : "") +
     (r.validatePct != null ? " · 검증 " + pct(r.validatePct) + " (보유 " + pct(r.holdPct) + ")" : "") + (r.trades != null ? " · " + r.trades + "회" : "");
 }
+
+// 채택 → 자동매매 (stage 4), matching web/lab.js adoptBlock.
+export type Allocation = { mode: "auto" | "alert"; budgetPct: number; maxPositions: number };
+export const modeNames: Record<Allocation["mode"], string> = { auto: "자동", alert: "알림" };
+export function allocationLine(a: Allocation | null | undefined): string {
+  return a ? "채택됨 · " + modeNames[a.mode] + " · 예산 " + Number(a.budgetPct) + "% · 동시 보유 최대 " + a.maxPositions + "종목" : "";
+}
+/** Budget and position count as the owner typed them, or the sentence that says what is wrong. */
+export function adoptInput(mode: Allocation["mode"], budget: string, max: string): Allocation | string {
+  const b = Number(budget), m = Number(max);
+  if (!Number.isFinite(b) || b <= 0 || b > 100) return "전략 예산은 0% 초과 100% 이하로 정하세요.";
+  if (!Number.isInteger(m) || m < 1 || m > 30) return "동시 보유 종목 수는 1~30개로 정하세요.";
+  return { mode, budgetPct: b, maxPositions: m };
+}

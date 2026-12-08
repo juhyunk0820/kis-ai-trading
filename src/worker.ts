@@ -11,6 +11,7 @@ import { setState } from './market-data.ts';
 import { isPlanningWindow, marketClock } from './market-calendar.ts';
 import { tradeSession, reconcile } from './execution.ts';
 import { expireSignals, generateSignals, scoreSignals } from './signals.ts';
+import { expireIntents } from './adoption.ts';
 import { refreshScorecards } from './scorecards.ts';
 import { weeklyReview } from './weekly-review.ts';
 import { planSession } from './strategy.ts';
@@ -170,6 +171,7 @@ export async function startWorker(changed: () => void) {
     // Signals read closed daily bars, so they are computed outside the regular session.
     await data.task('signals', 30 * 60_000, async () => {
       await expireSignals(db);
+      await expireIntents(db, now);
       for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await generateSignals(db, market, now);
       await scoreSignals(db);
       await refreshScorecards(db, now.toISOString().slice(0, 10));

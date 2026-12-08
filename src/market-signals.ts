@@ -149,7 +149,7 @@ export async function scanSignals(market: Market, now: Date, c: Client = db, lim
   return { scanned: todo.length, fresh };
 }
 
-async function heldSymbols(c: Client, market: Market) {
+export async function heldSymbols(c: Client, market: Market) {
   const v = (await c.query<{ holdings: { market: string; symbol: string; quantity: number }[] }>(
     `SELECT holdings FROM valuations WHERE as_of > now() - interval '3 days' ORDER BY as_of DESC LIMIT 1`)).rows[0];
   return new Set((v?.holdings ?? []).filter((h) => h.market === market && h.quantity > 0).map((h) => h.symbol));

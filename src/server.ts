@@ -3,6 +3,7 @@ import { roleStatus, setRoleModel, RoleError } from './ai-roles.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
 import { listRecommended, runRecommendations } from './recommend.ts';
+import { changeWatchlist, listWatchlist, WatchError } from './watchlist.ts';
 import { adoptBlock, adoptStrategy, expireIntents, listAllocations, listIntents, unadoptStrategy } from './adoption.ts';
 import { marketSignalDay, signalKinds, signalScorecard, type Period, type SignalKind } from './market-signals.ts';
 import { parseStrategy, templates } from './strategy-parse.ts';
@@ -92,7 +93,7 @@ export class InputError extends Error {
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
-  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/allocation.js', '/tape.js', '/overview.js']);
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
   const method = req.method;
@@ -338,6 +339,24 @@ const server = http.createServer(async (req, res) => {
         return reply(res, 200, out);
       }
       return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+    }
+    if (path === '/api/watchlist') {
+      // 관심종목·알림: the owner's list with closes, signals and close-based alerts. Alerts go to the AX feed; no orders.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'관심종목은 오너 로그인이 필요합니다.'});
+      if (method === 'GET') {
+        const m = new URL(req.url!, 'http://localhost').searchParams.get('market');
+        return reply(res, 200, await listWatchlist(m === 'KR' || m === 'US' ? m : null));
+      }
+      if (method !== 'POST') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+      const input = await body(req, 4096) ?? {};
+      try {
+        const out = await changeWatchlist(input);
+        await audit('watchlist.' + String(input.action), String(input.symbol ?? input.id ?? ''));
+        return reply(res, 200, out);
+      } catch (e) {
+        if (e instanceof WatchError) return reply(res, e.status, {error:e.message});
+        throw e;
+      }
     }
     if (path === '/api/strategy-intents') {
       if (method !== 'GET') return reply(res, 405, {error:'매매 의도 조회 전용입니다.'});

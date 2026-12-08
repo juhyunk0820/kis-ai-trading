@@ -34,17 +34,19 @@ export type AxCard = {
   confirmLabel: string;
   /** Seconds the card stays valid. Default 600; money-moving cards should be short (90). */
   expiresSec?: number;
+  /** Values fixed when the card was drafted (the settings version it was drafted against, a resolved order), handed to execute as input.pin. */
+  pin?: unknown;
 };
 export type AxAction<I = Record<string, unknown>> = {
   name: string;
   description: string;
   input: InputSchema;
-  /** A card that sends or approves an order. On a live account it asks for the owner's password inside the card. */
+  /** A card that sends or approves an order, or widens what autonomous orders may do. On a live account it asks for the owner's password inside the card. */
   moneyMoving: boolean;
   /** Builds the card from the input, or returns a sentence when it cannot (nothing is stored then). Must not change anything. */
   draft(input: I, ctx: AxContext): Promise<AxCard | string>;
-  /** Runs after the owner pressed the card's button. Returns the result sentence; throw AxActionError for an expected refusal. */
-  execute(input: I, ctx: AxContext & { cardId: string }): Promise<string>;
+  /** Runs after the owner pressed the card's button, with the card's pin if it had one. Returns the result sentence; throw AxActionError for an expected refusal. */
+  execute(input: I & { pin?: any }, ctx: AxContext & { cardId: string }): Promise<string>;
 };
 export class AxActionError extends Error {}
 

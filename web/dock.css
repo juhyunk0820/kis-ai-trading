@@ -6,7 +6,14 @@
   background: #1d3a5c; border: 1px solid #3f6a95; color: var(--mint);
   box-shadow: 0 6px 18px rgba(3, 10, 20, 0.55);
 }
-#axFab svg { width: 30px; height: 30px; pointer-events: none; }
+#axFab svg { width: 44px; height: 44px; pointer-events: none; }
+/* AX 캐릭터는 몇 초마다 눈을 깜빡이고, 알림이 쌓이면 안테나가 반짝인다. 움직임을 줄인 환경에서는 멈춘다. */
+#axFab .ax-eyes { transform-box: fill-box; transform-origin: center; animation: ax-blink 5.5s infinite; }
+#axFab:hover .ax-eyes { animation-duration: 1.4s; }
+@keyframes ax-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.12); } }
+#axFab.has-alerts .ax-antenna { transform-box: fill-box; transform-origin: center; animation: ax-glow 1.6s ease-in-out infinite; }
+@keyframes ax-glow { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(1.25); } }
+@media (prefers-reduced-motion: reduce) { #axFab .ax-eyes, #axFab.has-alerts .ax-antenna { animation: none; } }
 #axFab[aria-expanded="true"] { background: #24476e; border-color: var(--mint); }
 #axFab:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 #axFabBadge {

@@ -22,6 +22,7 @@ const axDock = (() => {
     b.hidden = !n;
     b.textContent = n > 9 ? "9+" : String(n);
     byId("axFab").setAttribute("aria-label", "AX 열기" + (n ? " · 확인할 알림 " + n + "건" : ""));
+    byId("axFab").classList.toggle("has-alerts", !!n);
   }
   function markSeen() {
     const top = Number(events[0]?.id || 0);

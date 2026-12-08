@@ -1,11 +1,11 @@
 // 오른쪽 아래 AX 패널 (Windows). 어느 화면에서든 총괄 AI와 대화하고, 앱의 알림(이벤트 기록)을 본다. 웹 web/dock.js와 같은 동작.
 import React, { useCallback, useEffect, useState } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
-import { fromByteArray } from "base64-js";
 import { request, type Session } from "./connection";
 import { Button } from "./controls";
 import { ChatView } from "./ChatView";
 import { theme } from "./theme";
+import { axBot } from "./icons";
 
 export type AppEvent = {
   id: string; at: string; kind: string; severity: "info" | "notice" | "warning" | "critical";
@@ -14,10 +14,8 @@ export type AppEvent = {
 const severityName = { info: "알림", notice: "확인", warning: "주의", critical: "긴급" } as const;
 const severityColor = { info: "#4f6d8f", notice: theme.mint, warning: theme.focus, critical: theme.up } as const;
 const stamp = (v: string) => new Date(v).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", hour12: false }) + " KST";
-const icon = (() => {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="${theme.mint}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 8.5A3.5 3.5 0 0 1 9.5 5h13A3.5 3.5 0 0 1 26 8.5v9a3.5 3.5 0 0 1-3.5 3.5H14l-5.5 5v-5h0A3.5 3.5 0 0 1 6 17.5Z"/><path d="M11 15.5 13 10l2 5.5M11.7 13.6h2.6M18 10l4 5.5M22 10l-4 5.5"/></svg>`;
-  return { uri: "data:image/svg+xml;base64," + fromByteArray(Uint8Array.from(svg, (c) => c.charCodeAt(0))), width: 30, height: 30 };
-})();
+// AX 캐릭터: 웹 web/index.html #axFab과 같은 그림. SVG를 바로 쓰면 투명한 곳에 다른 화면 글자가 비쳐서 PNG로 굽는다(scripts/icons.mjs).
+const icon = axBot;
 
 export type AiRole = {
   id: string; label: string; does: string; when: string; model: string | null; modelOverride: string | null; state: string | null;
@@ -145,7 +143,7 @@ const s = StyleSheet.create({
   fab: { position: "absolute", right: 22, bottom: 22, width: 58, height: 58, borderRadius: 29, alignItems: "center", justifyContent: "center",
     backgroundColor: "#1d3a5c", borderWidth: 1, borderColor: "#3f6a95" },
   fabOpen: { backgroundColor: "#24476e", borderColor: theme.mint }, fabPressed: { backgroundColor: "#2a5582" },
-  icon: { width: 30, height: 30 },
+  icon: { width: 44, height: 44 },
   badge: { position: "absolute", top: -3, right: -3, minWidth: 21, height: 21, borderRadius: 11, paddingHorizontal: 5,
     backgroundColor: theme.up, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: theme.background },
   badgeText: { color: "#fff", fontSize: 12, fontWeight: "700" },

@@ -34,7 +34,9 @@ const hint="보유 종목을 물어보거나 “SK하이닉스 1주만 매수해
 const message=(e:unknown)=>e instanceof Error?e.message:"대화를 확인할 수 없습니다.";
 const stamp=(v:string)=>new Date(v).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false})+" KST";
 
-export function ChatView({session,owner,onOpenReport}:{session:Session;owner:boolean;onOpenReport:(id:string)=>void}) {
+/** compact: the floating AX panel (no thread list, newest thread). context: what is on screen, sent with each question. */
+export function ChatView({session,owner,onOpenReport,compact=false,context}:{session:Session;owner:boolean;onOpenReport:(id:string)=>void;
+  compact?:boolean;context?:()=>Record<string,string>|undefined}) {
   const [selected,setSelected]=useState<Record<string,number[]>>({});
   const [passwords,setPasswords]=useState<Record<string,string>>({});
   const [threads,setThreads]=useState<Thread[]>([]),[listNext,setListNext]=useState<string|null>(null);
@@ -98,7 +100,8 @@ export function ChatView({session,owner,onOpenReport}:{session:Session;owner:boo
     const local:Turn={id:req,requestId:req,question:q,answer:"",sources:[],status:"pending"};
     forceBottom.current=true;setTurns(prev=>[...prev,local]);edit("");
     try {
-      const r=await request<Turn>(session.base,"/api/ax",session.token,{question:q,threadId:thread,requestId:req});
+      const screen=context?.();
+      const r=await request<Turn>(session.base,"/api/ax",session.token,screen?{question:q,threadId:thread,requestId:req,context:screen}:{question:q,threadId:thread,requestId:req});
       if(valid()){tickets.current.delete(thread);setTurns(prev=>prev.map(t=>t.id===req?r:t));forceBottom.current=true;}
     } catch(e) {
       if(valid()){setError(message(e));setTurns(prev=>prev.filter(t=>t.id!==req));edit(q);}
@@ -132,8 +135,8 @@ export function ChatView({session,owner,onOpenReport}:{session:Session;owner:boo
     finally {forget();if(mounted.current && navigation.current===ver){await read(current,ver,undefined,true);lock.current=false;setBusy(false);}}
   }
   const sendDisabled=busy || loading || pending || !question.trim();
-  return <View style={[s.layout,width<1050 && s.stacked]}>
-    <View style={[s.sidebar,width<1050 && s.full]}>
+  return <View style={[s.layout,width<1050 && s.stacked,compact && s.compactLayout]}>
+    {!compact && <View style={[s.sidebar,width<1050 && s.full]}>
       <Button secondary disabled={busy} onPress={()=>{init.current=true;select(newKey(),false);}}>새 대화</Button>
       <Text style={s.heading}>대화 목록</Text>
       <ScrollView style={{maxHeight:width<1050?110:300}} nestedScrollEnabled>
@@ -143,11 +146,14 @@ export function ChatView({session,owner,onOpenReport}:{session:Session;owner:boo
         {!owner && <Text style={s.meta}>합성 데모 대화는 이 화면에서만 유지됩니다.</Text>}
       </ScrollView>
       {listNext && <Button secondary disabled={busy} onPress={()=>void list(listNext)}>이전 대화 더 보기</Button>}
-    </View>
-    <View style={s.room}>
-      <Text style={s.heading} accessibilityRole="header">{threads.find(t=>t.id===current)?.title || "새 대화"}</Text>
+    </View>}
+    <View style={[s.room,compact && s.compactRoom]}>
+      <View style={s.roomHead}>
+        <Text style={[s.heading,compact && s.compactHeading]} numberOfLines={1} accessibilityRole="header">{threads.find(t=>t.id===current)?.title || "새 대화"}</Text>
+        {compact && <Button secondary disabled={busy} onPress={()=>{init.current=true;select(newKey(),false);}}>새 대화</Button>}
+      </View>
       {!!next && <Button secondary disabled={busy || loading} onPress={()=>{forceBottom.current=false;void read(current,navigation.current,next);}}>이전 메시지 더 보기</Button>}
-      <ScrollView ref={transcript} style={s.transcript} nestedScrollEnabled keyboardShouldPersistTaps="handled"
+      <ScrollView ref={transcript} style={[s.transcript,compact && s.compactTranscript]} nestedScrollEnabled keyboardShouldPersistTaps="handled"
         onScroll={e=>{const v=e.nativeEvent;atBottom.current=v.contentOffset.y+v.layoutMeasurement.height>=v.contentSize.height-32;}}
         scrollEventThrottle={100} onContentSizeChange={()=>{if(forceBottom.current || atBottom.current){transcript.current?.scrollToEnd({animated:false});forceBottom.current=false;}}}>
         {!turns.length && <Text style={s.meta}>{loading?"메시지를 불러오는 중…":hint}</Text>}
@@ -219,6 +225,9 @@ function ActionCard({action,owner,busy,selected,password,onPassword,onToggle,onA
 
 const s=StyleSheet.create({
   layout:{flexDirection:"row",gap:12},stacked:{flexDirection:"column"},full:{width:"100%"},
+  compactLayout:{flex:1,flexDirection:"column"},compactRoom:{borderWidth:0,padding:0,backgroundColor:"transparent"},
+  compactHeading:{fontSize:14,color:theme.muted,flex:1},compactTranscript:{flex:1,maxHeight:undefined},
+  roomHead:{flexDirection:"row",alignItems:"center",gap:8},
   sidebar:{width:188,backgroundColor:theme.panel,borderWidth:1,borderColor:theme.border,padding:14,borderRadius:8,gap:8},
   room:{flex:1,minWidth:0,backgroundColor:theme.panel,borderWidth:1,borderColor:theme.border,padding:16,borderRadius:8,gap:9},
   heading:{color:theme.text,fontSize:18,fontWeight:"700"},item:{padding:8,borderRadius:5},active:{backgroundColor:theme.selected},

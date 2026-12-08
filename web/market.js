@@ -225,5 +225,7 @@ const marketView = (() => {
     if(m!==market){leave();market=m;search="";matches=null;resultPage=0;candidateCount=6;const term=byId("marketTerm");if(term)term.value="";}
     openSymbol(symbol);
   }
-  return {draw,leave,reset,show};
+  /** The symbol on screen, for the AX panel's context ("이거 사줘"). */
+  const focus=()=>selected?{market,symbol:selected,name:(snapshot?.quotes||[]).find(q=>q.market===market&&q.symbol===selected)?.name||detail?.quote?.name||selected}:null;
+  return {draw,leave,reset,show,focus};
 })();

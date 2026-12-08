@@ -1440,6 +1440,20 @@ select {
 .watch-card .status-note { font-size: 13px; padding: 6px 10px; }
 .watch-card > button, .watch-alert-form button { justify-self: start; padding: 4px 12px; }
 .watch-alert-form :is(select, input) { font-size: 13px; min-height: 32px; padding: 4px 8px; }
+/* 이벤트 캘린더 */
+.cal-days { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.cal-day { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; background: var(--surface-2, #1d3049); }
+.cal-day.today { border-color: var(--mint); }
+.cal-day.past { opacity: 0.6; }
+.cal-day h3 { margin: 0 0 6px; font-size: 14px; }
+.cal-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.cal-item { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: start; }
+.cal-item strong { font-size: 14px; font-weight: 600; }
+.cal-item p { margin: 2px 0 0; }
+.cal-kind { font-size: 12px; text-align: center; border-radius: 10px; padding: 2px 6px; border: 1px solid var(--line); color: var(--muted); }
+.cal-item[data-cal-kind="holiday"] .cal-kind, .cal-item[data-cal-kind="unknown"] .cal-kind { color: var(--up); border-color: var(--up); }
+.cal-item[data-cal-kind="short"] .cal-kind, .cal-item[data-cal-kind="expiry"] .cal-kind { color: var(--warn); border-color: var(--warn); }
+.cal-item[data-cal-kind="disclosure"] .cal-kind { color: var(--down); border-color: var(--down); }
 
 /* 시장 온도계 (stage 5) */
 .ov-temp-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }

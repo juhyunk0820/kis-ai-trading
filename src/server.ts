@@ -4,6 +4,7 @@ import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
 import { listRecommended, runRecommendations } from './recommend.ts';
 import { changeWatchlist, listWatchlist, WatchError } from './watchlist.ts';
+import { eventCalendar } from './event-calendar.ts';
 import { marketTemperature } from './market-temperature.ts';
 import { adoptBlock, adoptStrategy, expireIntents, listAllocations, listIntents, unadoptStrategy } from './adoption.ts';
 import { marketSignalDay, signalKinds, signalScorecard, type Period, type SignalKind } from './market-signals.ts';
@@ -94,7 +95,7 @@ export class InputError extends Error {
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
-  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js']);
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
   const method = req.method;
@@ -392,6 +393,12 @@ const server = http.createServer(async (req, res) => {
       if (method !== 'GET') return reply(res, 405, {error:'데이터 수집 범위 조회 전용입니다.'});
       const m = new URL(req.url!, 'http://localhost').searchParams.get('market');
       return reply(res, 200, await coverage(m === 'KR' || m === 'US' ? m : null));
+    }
+    if (path === '/api/calendar') {
+      // 이벤트 캘린더: market closures and expiries for everyone; report/review/recommend runs and filings of held or watched symbols for the owner.
+      if (method !== 'GET') return reply(res, 405, {error:'이벤트 캘린더 조회 전용입니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      return reply(res, 200, await eventCalendar({from: q.get('from'), to: q.get('to'), owner: authorized(token, 'owner')}));
     }
     if (path === '/api/market-temperature') {
       // 시장 온도계: breadth and index volatility as a 0~100 score against the past year. No holdings, so no owner check.

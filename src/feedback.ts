@@ -76,7 +76,7 @@ export async function decisionOutcomes(client: Pick<PoolClient, 'query'>, market
      CROSS JOIN LATERAL (SELECT array_agg(close::float8 ORDER BY day) AS closes FROM (
        SELECT day,close FROM daily_prices d WHERE d.market=c.market AND d.symbol=c.symbol
          AND d.day>=c.trading_date AND d.day<$2::date ORDER BY day LIMIT 20) s) p
-     WHERE c.market=$1 AND c.origin='strategy' AND c.trading_date<$2::date
+     WHERE c.market=$1 AND c.origin='strategy' AND c.source IS DISTINCT FROM 'adopted' AND c.trading_date<$2::date
        AND c.trading_date>=$2::date-$3::int AND c.price>0
      ORDER BY c.trading_date,c.symbol`,
     [market, day, feedbackWindowDays],

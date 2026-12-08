@@ -6,6 +6,7 @@ import { snapshot } from './snapshot.ts';
 import { articleNotes, companyNews } from './company-news.ts';
 import { askModel, ModelRequestError, objectSchema, textField } from './model.ts';
 import { archiveMarkdown } from './archive-markdown.ts';
+import { listEvents } from './events.ts';
 import { AxError, presentTurns, reserveTurn } from './chat-threads.ts';
 import { getChatActions, routeChatAction } from './chat-actions.ts';
 export { AxError } from './chat-threads.ts';
@@ -41,6 +42,8 @@ async function context() {
           symbol: o.symbol,
           side: o.side,
           origin: o.origin,
+          orderClass: o.orderClass,
+          source: o.strategyName ?? o.source ?? undefined,
           status: o.status,
           quantity: o.quantity,
           filled: o.filled,
@@ -66,6 +69,10 @@ async function context() {
       .slice(0, 20)
       .map((n) => ({ id: n.id, label: n.title, data: { title: n.title, asOf: n.asOf, url: n.url } })),
     ...articles.map(a => ({id:a.id, label:'SBHNews · ' + a.title, data:a})),
+    // 이벤트 기록: 주문 접수·체결, 한도 초과 제안, 정지, 시그널, 보고서 등 최근 일.
+    ...(await listEvents({ limit: 15 })).map((e) => ({
+      id: 'E-' + e.id, label: '알림 · ' + e.title, data: { kind: e.kind, severity: e.severity, at: e.at, title: e.title, body: e.body },
+    })),
     ...s.reports
       .slice(0, 5)
       .map((r) => ({ id: r.id, label: r.title, data: { title: r.title, asOf: r.asOf, sources: r.sources } })),

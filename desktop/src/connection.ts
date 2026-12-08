@@ -22,6 +22,9 @@ export type Mandate = {
 };
 export type Order = {
   origin?: string | null;
+  /** origin 'strategy' 주문의 출처: 장전 AI 판단(preopen) 또는 채택 전략(adopted). */
+  source?: "preopen" | "adopted" | null;
+  strategyName?: string | null;
   orderClass?: OrderClass;
   id: string;
   symbol: string;
@@ -57,6 +60,8 @@ export type Candidate = {
   feedbackNote?: string | null;
   aiGate?: "reduced" | "stopped" | null;
   origin?: string | null;
+  source?: "preopen" | "adopted" | null;
+  strategyName?: string | null;
   orderClass?: OrderClass;
   proposal?: Proposal | null;
 };

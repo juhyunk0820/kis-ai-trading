@@ -89,6 +89,11 @@ const gateNotes = {
 const classNames = { autonomous: "자율", directed: "지시" };
 const classBadge = (c) =>
   c ? '<span class="class-badge ' + esc(c) + '">' + esc(classNames[c] || c) + "</span>" : "";
+// 주문 출처: 장전 AI 판단, 채택 전략 이름, AX 대화, 시그널 채택.
+const sourceText = (x) =>
+  x.origin === "owner_chat" ? "AX" : x.origin === "signal" ? "시그널" :
+  x.source === "adopted" ? x.strategyName || "채택 전략" : x.source === "preopen" ? "장전 AI" : "";
+const sourcePrefix = (x) => (sourceText(x) ? sourceText(x) + " · " : "");
 const proposalBadge = '<span class="class-badge proposal">제안</span>';
 const proposalStates = { pending: "확인 대기", accepted: "확인함 · 지시 주문", dismissed: "거절함" };
 const pendingProposals = (s) => (s.candidates || []).filter((c) => c.proposal?.status === "pending");
@@ -652,7 +657,7 @@ function journal(s) {
             ["종목", "구분", "주문 / 체결", "상태", "상세"],
             s.orders.map((o) => [
               esc(o.symbol),
-              classBadge(o.orderClass) + esc((o.origin === "owner_chat" ? "AX · " : o.origin === "signal" ? "시그널 · " : "") + marketName(o.side)),
+              classBadge(o.orderClass) + esc(sourcePrefix(o) + marketName(o.side)),
               esc(fmt(o.quantity) + " / " + fmt(o.filled)),
               esc(states[o.status] || o.status),
               detailButton("order", o.id, "주문 열기"),

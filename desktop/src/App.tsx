@@ -482,7 +482,8 @@ function Dashboard({
               }
               sub={
                 (o.orderClass === "autonomous" ? "자율 · " : o.orderClass === "directed" ? "지시 · " : "") +
-                (o.origin === "owner_chat" ? "AX 주문 " : o.origin === "signal" ? "시그널 주문 " : "주문 ") +
+                (o.origin === "owner_chat" ? "AX 주문 " : o.origin === "signal" ? "시그널 주문 " :
+                  o.source === "adopted" ? (o.strategyName || "채택 전략") + " 주문 " : o.source === "preopen" ? "장전 AI 주문 " : "주문 ") +
                 number(o.quantity) +
                 "주 · 체결 " +
                 number(o.filled) +

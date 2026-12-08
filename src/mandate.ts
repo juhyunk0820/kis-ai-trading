@@ -5,6 +5,7 @@
 import type { PoolClient } from 'pg';
 import { db, transaction } from './db.ts';
 import type { Market } from './kis/types.ts';
+import { marketClock } from './market-calendar.ts';
 
 type Client = Pick<PoolClient, 'query'>;
 export type OrderClass = 'autonomous' | 'directed';
@@ -150,4 +151,26 @@ export async function proposeOrder(c: Client, candidateId: string, hold: Mandate
   await c.query(`INSERT INTO order_proposals(candidate_id,code,reason) VALUES($1,$2,$3)
     ON CONFLICT(candidate_id) DO UPDATE SET code=excluded.code,reason=excluded.reason WHERE order_proposals.status='pending'`,
     [candidateId, hold.code, hold.reason]);
+}
+
+/**
+ * The owner's decision on a pending proposal. Accepting records an owner approval valid until the session close,
+ * so the next trade session sends it as a directed order. Returns null, or the sentence explaining why nothing changed.
+ * Password checks belong to the caller (settings screen, AX card).
+ */
+export async function decideProposal(candidateId: string, accept: boolean, now: Date, via: string): Promise<string | null> {
+  return await transaction(async (c) => {
+    const { rows: [p] } = await c.query(`SELECT p.status,c.market,c.trading_date::text AS day FROM order_proposals p
+      JOIN candidates c ON c.id=p.candidate_id WHERE p.candidate_id=$1 FOR UPDATE OF p`, [candidateId]);
+    if (!p || p.status !== 'pending') return '처리할 제안이 없습니다.';
+    if (accept) {
+      const session = marketClock(p.market, now);
+      if (p.day !== session.date || !['pre', 'open'].includes(session.phase) || !session.close) return '이 제안의 주문 가능 시간이 지났습니다.';
+      await c.query(`INSERT INTO live_approvals(candidate_id,expires_at) VALUES($1,$2)
+        ON CONFLICT(candidate_id) DO UPDATE SET approved_at=now(),expires_at=excluded.expires_at`, [candidateId, session.close]);
+    }
+    await c.query('UPDATE order_proposals SET status=$2,decided_at=now() WHERE candidate_id=$1', [candidateId, accept ? 'accepted' : 'dismissed']);
+    await c.query('INSERT INTO activity(action,detail) VALUES($1,$2)', ['proposal.' + (accept ? 'accept' : 'dismiss'), candidateId + ' · ' + via]);
+    return null;
+  });
 }

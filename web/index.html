@@ -153,13 +153,15 @@
           <div class="controls" role="group" aria-label="AX 패널 보기">
             <button id="axDockChatTab" type="button" aria-pressed="true">대화</button>
             <button id="axDockAlertsTab" type="button" aria-pressed="false">알림</button>
+            <button id="axDockRolesTab" type="button" aria-pressed="false">담당 AI</button>
           </div>
-          <button id="axDockFull" type="button" title="AX 페이지에서 대화 목록과 보고서까지 보기">전체 화면</button>
+          <button id="axDockFull" type="button" title="AX 페이지에서 대화 목록과 보고서까지 보기">전체</button>
           <button id="axDockClose" type="button" aria-label="AX 패널 닫기">닫기</button>
         </div>
         <p id="axDockContext"></p>
         <div id="axDockChat"></div>
         <div id="axDockAlerts" hidden tabindex="-1"></div>
+        <div id="axDockRoles" hidden tabindex="-1"></div>
       </aside>
     </div>
     <p id="feedback" role="status" aria-live="polite" hidden></p>

@@ -151,9 +151,11 @@ async function answer(question: string, report = false, turn?: {threadId:string;
     (turn ? ' 오너는 기존 대화와 새 대화 모두에서 종목·수량·매수 또는 매도를 입력하고 승인 카드로 주문을 진행할 수 있다. 주문 방법을 묻거나 요청 형식이 불명확하면 이 절차를 설명하라. 잔액 자료가 없다는 이유만으로 주문 거절이나 권한 부족을 단정하지 마라. sources의 screen은 오너가 지금 보고 있는 화면이다. "이거", "이 종목"은 그 화면의 종목을 뜻한다.' : ' 이 답변은 조회와 설명 전용이다.');
   const input = { question, history, sources, ...(formatPrompt ? {formatPrompt} : {}) };
   // Owner chat turns go through the supervisor: registered read tools, and card tools that only draft a card.
+  // The task name says which 담당 AI answered (src/ai-roles.ts): AX chat is the supervisor, reports are the report AI.
+  const task = report ? 'portfolio_report' : 'ax_answer';
   const run = turn
-    ? await supervise(key, 'portfolio_analysis', schema, instructions, input, {threadId:turn.threadId, messageId:turn.id})
-    : { out: await askModel(key, 'portfolio_analysis', schema, instructions, input), sources: [], card: undefined };
+    ? await supervise(key, task, schema, instructions, input, {threadId:turn.threadId, messageId:turn.id})
+    : { out: await askModel(key, task, schema, instructions, input), sources: [], card: undefined };
   const out = run.out;
   const cited = [...sources, ...run.sources];
   if (typeof out.answer !== 'string' || !out.answer.trim() || !Array.isArray(out.evidence)) throw Error('답변 근거 검증 실패');

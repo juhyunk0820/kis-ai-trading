@@ -14,7 +14,10 @@ export type Overview = {
   breadth: { up: number; down: number; flat: number };
   heatmap: Stock[];
   contribution: Record<"KOSPI" | "KOSDAQ", Side> | null;
-  sectors: { code: string; exchange: string; name: string; count: number; change1dPct: number | null; change20dPct: number | null; leader: string }[];
+  sectors: {
+    code: string; exchange: string; name: string; count: number; change1dPct: number | null; change5dPct?: number | null; change20dPct: number | null; leader: string;
+    upShare?: number; flow?: "rising" | "fading" | "steady" | null; held?: string[]; signals?: { buy: number; sell: number };
+  }[];
   highs: { window: number; high: Listed[]; low: Listed[]; surge: Listed[] };
 };
 
@@ -132,13 +135,21 @@ export function MarketOverview({ session, onExpired }: { session: Session; onExp
           </View>;
         })}</View>
       </Block> : null}
-      <Block title="업종 랭킹" note={o.market === "KR" ? "시가총액 가중 · 1일 / 20일" : undefined}>
+      <Block title="업종 흐름" note={o.market === "KR" ? "시가총액 가중 · 1일 / 5일 / 20일 · 흐름은 최근 5일과 20일 평균 속도 비교" : undefined}>
         {o.market !== "KR" ? <Text style={s.small}>미국 업종 이름 자료는 아직 연결 전입니다.</Text>
           : !o.sectors.length ? <Text style={s.small}>업종 코드 수집 대기</Text>
-          : o.sectors.slice(0, 12).map((g) => (
-            <View key={g.exchange + g.code} style={s.row}>
-              <Text style={s.rowName} numberOfLines={1}>{g.name} <Text style={s.small}>{g.exchange} · {g.count} · {g.leader}</Text></Text>
+          : o.sectors.slice(0, 15).map((g) => (
+            <View key={g.exchange + g.code} style={[s.row, g.held?.length ? s.mineRow : null]}>
+              <View style={s.sectorName}>
+                <Text style={s.rowName} numberOfLines={1}>{g.name} <Text style={s.small}>{g.exchange} · {g.count} · {g.leader}</Text></Text>
+                <Text style={s.small} numberOfLines={1}>
+                  {[flowText[g.flow ?? ""] ?? null, g.upShare != null ? "상승 " + g.upShare + "%" : null,
+                    g.signals && (g.signals.buy || g.signals.sell) ? "신호 매수 " + g.signals.buy + " · 매도 " + g.signals.sell : null,
+                    g.held?.length ? "보유 " + g.held.join(", ") : null].filter(Boolean).join(" · ")}
+                </Text>
+              </View>
               <Text style={[s.rowValue, { color: tone(g.change1dPct) }]}>{sign(g.change1dPct)}%</Text>
+              <Text style={[s.rowValue, { color: tone(g.change5dPct ?? null) }]}>{sign(g.change5dPct ?? null)}%</Text>
               <Text style={[s.rowValue, { color: tone(g.change20dPct) }]}>{sign(g.change20dPct)}%</Text>
             </View>
           ))}
@@ -154,7 +165,10 @@ export function MarketOverview({ session, onExpired }: { session: Session; onExp
   );
 }
 
+const flowText: Record<string, string> = { rising: "강해지는 중", fading: "식는 중", steady: "보합 흐름" };
 const s = StyleSheet.create({
+  sectorName: { flex: 1, minWidth: 0 },
+  mineRow: { borderLeftWidth: 3, borderLeftColor: theme.mint, paddingLeft: 6 },
   tempScore: { fontSize: 34, fontWeight: "700" },
   tempLabel: { fontSize: 15, color: theme.text },
   tempBar: { flexDirection: "row", height: 10, borderRadius: 5, overflow: "visible", marginVertical: 8, position: "relative" },

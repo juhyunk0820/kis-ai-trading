@@ -37,13 +37,29 @@ const overviewView = (() => {
           '<div class="ov-columns">' + side("올린 종목", c.up.slice(0, 5)) + side("내린 종목", c.down.slice(0, 5)) + "</div></div>";
       }).join("") + "</div></div>";
   }
+  // 업종 흐름: esi의 업종 순위에 우리 데이터(5일 흐름, 상승 비율, 오늘 시장 신호, 내 보유)를 더했다. 행을 누르면 상위 종목이 펼쳐진다.
+  const flowText = { rising: "강해지는 중", fading: "식는 중", steady: "보합 흐름" };
   function sectors(o) {
-    if (o.market !== "KR") return '<div class="ov-block"><h4>업종 랭킹</h4>' + note("미국 업종 이름 자료는 아직 연결 전입니다.") + "</div>";
-    if (!o.sectors.length) return '<div class="ov-block"><h4>업종 랭킹</h4>' + note("업종 코드 수집 대기") + "</div>";
-    return '<div class="ov-block"><h4>업종 랭킹 <small>시가총액 가중</small></h4><table class="ov-table"><thead><tr><th>업종</th><th>1일</th><th>20일</th><th>대장주</th></tr></thead><tbody>' +
-      o.sectors.slice(0, 12).map((g) => "<tr><td>" + esc(g.name) + " <small>" + esc(g.exchange) + " · " + g.count + "</small></td>" +
-        '<td class="' + tone(g.change1dPct) + '">' + esc(sign(g.change1dPct)) + '%</td><td class="' + tone(g.change20dPct) + '">' + esc(sign(g.change20dPct)) +
-        "%</td><td>" + esc(g.leader) + "</td></tr>").join("") + "</tbody></table></div>";
+    if (o.market !== "KR") return '<div class="ov-block"><h4>업종 흐름</h4>' + note("미국 업종 이름 자료는 아직 연결 전입니다.") + "</div>";
+    if (!o.sectors.length) return '<div class="ov-block"><h4>업종 흐름</h4>' + note("업종 코드 수집 대기") + "</div>";
+    const pctCell = (v) => '<td class="' + tone(v) + '">' + esc(sign(v)) + "%</td>";
+    const rows = o.sectors.slice(0, 15).map((g, i) => {
+      const sig = g.signals || { buy: 0, sell: 0 };
+      const mine = (g.held || []).length ? '<span class="sector-mine" title="' + esc(g.held.join(", ")) + '">보유 ' + g.held.length + "</span>" : "";
+      const head = '<tr class="sector-row' + (mine ? " is-mine" : "") + '" data-sector="' + i + '" tabindex="0" aria-expanded="false">' +
+        "<td>" + esc(g.name) + " <small>" + esc(g.exchange) + " · " + g.count + "</small> " + mine + "</td>" +
+        pctCell(g.change1dPct) + pctCell(g.change5dPct) + pctCell(g.change20dPct) +
+        '<td><span class="flow flow-' + esc(g.flow || "none") + '">' + esc(flowText[g.flow] || "—") + "</span></td>" +
+        "<td>" + esc(g.upShare == null ? "—" : g.upShare + "%") + "</td>" +
+        "<td>" + (sig.buy || sig.sell ? '<span class="up">매수 ' + sig.buy + '</span> <span class="down">매도 ' + sig.sell + "</span>" : "—") + "</td>" +
+        "<td>" + esc(g.leader) + "</td></tr>";
+      const members = '<tr class="sector-members" data-sector-members="' + i + '" hidden><td colspan="8"><div class="ov-chips">' +
+        (g.members || []).map((m) => stockButton(m, ' <span class="' + tone(m.changePct) + '">' + esc(sign(m.changePct)) + "%</span>")).join("") + "</div></td></tr>";
+      return head + members;
+    }).join("");
+    return '<div class="ov-block"><h4>업종 흐름 <small>시가총액 가중 · 흐름은 최근 5일과 20일 평균 속도 비교 · 행을 누르면 종목</small></h4>' +
+      '<div class="tablewrap"><table class="ov-table sector-table"><thead><tr><th>업종</th><th>1일</th><th>5일</th><th>20일</th><th>흐름</th><th>상승 비율</th><th>오늘 신호</th><th>대장주</th></tr></thead><tbody>' +
+      rows + "</tbody></table></div></div>";
   }
   function highs(o) {
     const list = (title, items, extra) => '<div><h5>' + title + " <small>" + items.length + "</small></h5>" + (items.length ? items.slice(0, 6).map((s) =>
@@ -87,6 +103,17 @@ const overviewView = (() => {
     for (const el of root.querySelectorAll("[data-grow]")) {
       el.style.flexGrow = el.dataset.grow;el.style.flexBasis = Math.max(84, Number(el.dataset.grow) * 22) + "px";el.style.background = el.dataset.tile;
     }
+    // 업종 행 펼치기. 다시 그려도 펼친 업종은 그대로 둔다.
+    for (const tr of root.querySelectorAll(".sector-row")) {
+      const key = tr.cells[0].firstChild.textContent.trim();
+      const body = root.querySelector('[data-sector-members="' + tr.dataset.sector + '"]');
+      const set = (open) => { body.hidden = !open; tr.setAttribute("aria-expanded", String(open)); };
+      set(openSectors.has(key));
+      const toggle = () => { if (openSectors.has(key)) openSectors.delete(key); else openSectors.add(key); set(openSectors.has(key)); };
+      tr.addEventListener("click", toggle);
+      tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+    }
   }
+  const openSectors = new Set();
   return { markup, paint };
 })();

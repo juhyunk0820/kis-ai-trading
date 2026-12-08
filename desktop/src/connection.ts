@@ -87,6 +87,8 @@ export type Snapshot = {
   tape?: MarketTape;
   candidates: Candidate[];
   reportTimes?: string[];
+  /** 대화로 만든 요일별 보고서 일정 (AX 카드로 추가·삭제). */
+  reportPlans?: { id: string; text: string }[];
   scheduledReportsEnabled?: boolean;
   canManageStrategy?: boolean;
   dailySchedule?: {kind: string; time: string; title: string}[];

@@ -19,3 +19,7 @@ CREATE TABLE IF NOT EXISTS recommend_runs (
   summary jsonb NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Rule version the recommendation was tested as (an owner edit detaches it) and the ISO week of the last counted failure
+-- (re-running the test in the same week refreshes results without advancing the failure streak).
+ALTER TABLE recommended_strategies ADD COLUMN IF NOT EXISTS version integer NOT NULL DEFAULT 1;
+ALTER TABLE recommended_strategies ADD COLUMN IF NOT EXISTS fail_week text;

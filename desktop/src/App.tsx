@@ -26,6 +26,7 @@ import { StrategyLab } from "./StrategyLab";
 import { SignalsView } from "./SignalsView";
 import { RecommendedView } from "./RecommendedView";
 import { Watchlist } from "./Watchlist";
+import { CalendarView } from "./CalendarView";
 import { GurusView } from "./GurusView";
 import { DisclosuresView } from "./DisclosuresView";
 import { AutomationStatus } from "./AutomationStatus";
@@ -77,7 +78,7 @@ const orderStates: Record<string, string> = {
 const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
 const menus = [
-  "운용 데스크", "시그널", "포트폴리오", "보유 자산", "시장·후보", "관심종목", "공시 보드", "구루 포트폴리오",
+  "운용 데스크", "시그널", "포트폴리오", "보유 자산", "시장·후보", "관심종목", "이벤트 캘린더", "공시 보드", "구루 포트폴리오",
   "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
 ] as const;
 type Page = (typeof menus)[number];
@@ -85,7 +86,7 @@ type Page = (typeof menus)[number];
 const pageKey: Partial<Record<Page, string>> = {
   "운용 데스크": "home", "시그널": "signals", "추천 전략": "recommended", "전략 만들기": "lab", "전략 보관함": "library", "전략 설정": "strategy",
   "시장·후보": "markets", "포트폴리오": "portfolio", "보유 자산": "assets", "거래 일지": "journal", "AX·보고서": "ax", "운영·계좌": "account",
-  "구루 포트폴리오": "gurus", "공시 보드": "disclosures", "관심종목": "watchlist",
+  "구루 포트폴리오": "gurus", "공시 보드": "disclosures", "관심종목": "watchlist", "이벤트 캘린더": "calendar",
 };
 // Renewal IA: pages are grouped under the six top-level menus.
 const ownerPages = new Set<Page>(["시그널", "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "관심종목"]);
@@ -93,7 +94,7 @@ const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
   ["홈", ["운용 데스크"]],
   ["시그널", ["시그널"]],
   ["전략", ["추천 전략", "전략 만들기", "전략 보관함", "전략 설정"]],
-  ["시장", ["시장·후보", "관심종목", "공시 보드", "구루 포트폴리오"]],
+  ["시장", ["시장·후보", "관심종목", "이벤트 캘린더", "공시 보드", "구루 포트폴리오"]],
   ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AX·보고서"]],
   ["설정", ["운영·계좌"]],
 ];
@@ -689,6 +690,7 @@ function Dashboard({
               {data.canManageStrategy === true && page === "관심종목" && (
                 <Watchlist session={session} onExpired={logout} onChart={() => change("시장·후보")} />
               )}
+              {page === "이벤트 캘린더" && <CalendarView session={session} onExpired={logout} />}
               {data.canManageStrategy === true && page === "시그널" && (
                 <SignalsView session={session} onExpired={logout} onChart={() => change("시장·후보")} />
               )}

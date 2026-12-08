@@ -48,6 +48,14 @@ try {
   assert.deepEqual(kinds, ['strategy.adopted', 'strategy.adopted', 'strategy.adoption_changed']);
 
   // After the close: every new signal of an adopted strategy also writes an intent with the condition checklist.
+  // A failed intent write undoes its signal too (the worker passes the pool), so the next pass makes both.
+  await db.query(`CREATE FUNCTION fail_intent() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'intent down'; END $$`);
+  await db.query('CREATE TRIGGER fail_intent BEFORE INSERT ON strategy_intents FOR EACH ROW EXECUTE FUNCTION fail_intent()');
+  await assert.rejects(generateSignals(db, 'KR'), /intent down/);
+  await assert.rejects(transaction((c) => generateSignals(c, 'KR')), /intent down/);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM signals s JOIN strategy_allocations a ON a.strategy_id=s.strategy_id')).rows[0].n, 0);
+  await db.query('DROP TRIGGER fail_intent ON strategy_intents');
+  await db.query(`DELETE FROM signals`);
   assert.equal(await transaction((c) => generateSignals(c, 'KR')), 3);
   const intents = await listIntents(db, { market: 'KR' });
   assert.equal(intents.length, 3);

@@ -7,6 +7,7 @@ const titles = {
   markets: "시장·후보",
   gurus: "구루 포트폴리오",
   disclosures: "공시 보드",
+  calendar: "이벤트 캘린더",
   signals: "시그널",
   recommended: "추천 전략",
   watchlist: "관심종목",
@@ -229,6 +230,7 @@ function signOut() {
   watchlistView.reset();
   gurusView.reset();
   disclosuresView.reset();
+  calendarView.reset();
   marketView.reset();
   archiveView.reset();
   byId("archive").hidden = true;
@@ -366,12 +368,12 @@ async function refresh() {
 // Renewal IA: pages are grouped under the six top-level menus.
 const ownerPages = new Set(["signals", "recommended", "strategy", "lab", "library", "watchlist"]);
 // Pages that draw their own section instead of the shared data/actions area.
-const ownSection = new Set([...ownerPages, "gurus", "disclosures"]);
+const ownSection = new Set([...ownerPages, "gurus", "disclosures", "calendar"]);
 const menuGroups = [
   ["홈", ["home"]],
   ["시그널", ["signals"]],
   ["전략", ["recommended", "lab", "library", "strategy"]],
-  ["시장", ["markets", "watchlist", "disclosures", "gurus"]],
+  ["시장", ["markets", "watchlist", "calendar", "disclosures", "gurus"]],
   ["내 투자", ["portfolio", "assets", "journal", "ax"]],
   ["설정", ["account"]],
 ];
@@ -475,6 +477,7 @@ function navigate(to) {
   byId("watchlist").hidden = page !== "watchlist";
   byId("gurus").hidden = page !== "gurus";
   byId("disclosures").hidden = page !== "disclosures";
+  byId("calendar").hidden = page !== "calendar";
   byId("data").hidden = ownSection.has(page);
   byId("actions").hidden = ownSection.has(page);
   if (page === "strategy") strategyEditor.open();
@@ -484,6 +487,7 @@ function navigate(to) {
   if (page === "watchlist") watchlistView.open();
   if (page === "gurus") gurusView.open();
   if (page === "disclosures") disclosuresView.open();
+  if (page === "calendar") calendarView.open();
   drawData();
   drawActions();
 }

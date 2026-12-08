@@ -6,6 +6,8 @@
 
 ![운용 데스크와 AX 패널 (검증용 합성 계좌)](docs/screenshots/desk-ax.jpg)
 
+**[공개 데모 보기](https://juhkang-lab.tail85afb5.ts.net/projects/kis-ai-trading)** · Lab 프로젝트 페이지에서 운용 요약, 거래 일지, AX 답변의 근거를 직접 눌러 볼 수 있습니다.
+
 <sub>모든 화면 이미지는 외부에 접속하지 않는 검증용 합성 계좌로 찍었습니다. 실제 계좌 값이 아닙니다.</sub>
 
 ## 한눈에

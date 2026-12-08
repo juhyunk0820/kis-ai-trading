@@ -2,10 +2,11 @@
 // Adopting one creates an order candidate (origin 'signal'); the worker sends it in the paper account at the open,
 // and the live account still needs the owner's password approval, exactly like other live candidates.
 import type { PoolClient } from 'pg';
-import { evaluate, indicator, krTick, type Operand, type Rules } from './backtest.ts';
+import { evaluate, indicator, krTick, type Bar, type Condition, type Operand, type Rules } from './backtest.ts';
 import { loadBars, LabError } from './strategy-lab.ts';
 import { marketClock } from './market-calendar.ts';
 import { riskFlags } from './dart.ts';
+import { writeIntent, type Check } from './adoption.ts';
 
 type Client = Pick<PoolClient, 'query'>;
 type Market = 'KR' | 'US';
@@ -21,6 +22,16 @@ export function nextSession(market: Market, now: Date): { date: string; close: s
   return null;
 }
 
+const opNames: Record<string, string> = { '>': '>', '<': '<', '>=': '≥', '<=': '≤', crossAbove: '위로 돌파', crossBelow: '아래로 돌파' };
+/** 조건 체크리스트: each condition of the group that fired (or failed), with the left value, the right value and whether it held on the bar. */
+export function conditionChecks(bars: Bar[], conditions: Condition[], i: number, cache: Map<string, unknown>): Check[] {
+  return conditions.map((cond) => {
+    const side = (o: Operand) => ('value' in o ? o.value : indicator(bars, o, cache as never)[i]);
+    const l = side(cond.left), r = side(cond.right);
+    return { label: operandLabel(cond.left) + ' ' + (opNames[cond.op] ?? cond.op) + ' ' + operandLabel(cond.right),
+      value: l == null ? null : round(l, 4), target: r == null ? null : round(r, 4), pass: !!evaluate(bars, { all: [cond] }, cache as never)[i] };
+  });
+}
 export function operandLabel(o: Operand): string {
   if ('value' in o) return String(o.value);
   const n = 'period' in o ? o.period : undefined;
@@ -87,11 +98,18 @@ export async function generateSignals(c: Client, market: Market, now = new Date(
       const price = limitPrice(market, last.close);
       const quantity = side === 'sell' ? position!.quantity : cash ? Math.floor((cash * (s.rules.positionPct ?? 100)) / 100 / price) : 0;
       const name = (await c.query<{ name: string }>('SELECT name FROM instruments WHERE market=$1 AND symbol=$2', [market, symbol])).rows[0]?.name ?? symbol;
-      const { rowCount } = await c.query(
-        `INSERT INTO signals(strategy_id,version,market,symbol,name,side,bar_day,reference_price,quantity,limit_price,trading_date,reason,evidence,expires_at)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING`,
-        [s.id, s.version, market, symbol, name, side, last.day, last.close, quantity, price, session.date, reason, JSON.stringify(evidence), session.close]);
-      added += rowCount ?? 0;
+      const checks: Check[] = priceExit
+        ? [{ label: reason, value: last.close, target: round(position!.averagePrice! * (1 + (reason.startsWith('손절') ? -s.rules.stopLossPct! : s.rules.takeProfitPct!) / 100), 4), pass: true }]
+        : conditionChecks(bars, conditions, i, cache);
+      const { rows: [row] } = await c.query<{ id: string }>(
+        `INSERT INTO signals(strategy_id,version,market,symbol,name,side,bar_day,reference_price,quantity,limit_price,trading_date,reason,evidence,expires_at,checks)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT DO NOTHING RETURNING id::text`,
+        [s.id, s.version, market, symbol, name, side, last.day, last.close, quantity, price, session.date, reason, JSON.stringify(evidence), session.close, JSON.stringify(checks)]);
+      if (!row) continue;
+      added++;
+      // 채택한 전략이면 같은 시그널로 매매 의도를 쓴다. 실행 라우터(AX)가 자동은 후보로, 알림은 제안으로 바꾼다.
+      await writeIntent(c, { id: row.id, strategyId: s.id, strategyName: s.name, version: s.version, market, symbol, name, side, barDay: last.day,
+        tradingDate: session.date, referencePrice: last.close, reason, checks, positionPct: s.rules.positionPct ?? null, expiresAt: session.close });
     }
   }
   return added;
@@ -126,13 +144,15 @@ export async function listSignals(c: Client, input: { market?: string | null; ta
   const { rows } = await c.query(
     `SELECT s.id::text,s.strategy_id::text AS "strategyId",st.name AS "strategyName",s.version,s.market,s.symbol,s.name,s.side,s.bar_day::text AS "barDay",
        s.reference_price::float8 AS "referencePrice",s.quantity,s.limit_price::float8 AS "limitPrice",s.trading_date::text AS "tradingDate",s.reason,s.evidence,
-       s.status,s.created_at AS "createdAt",s.expires_at AS "expiresAt",
+       s.status,s.created_at AS "createdAt",s.expires_at AS "expiresAt",s.checks,
+       i.id::text AS "intentId",i.mode AS "intentMode",i.status AS "intentStatus",i.note AS "intentNote",i.weight_pct::float8 AS "intentWeightPct",
        d.decision,d.reason_code AS "reasonCode",d.note,d.quantity AS "decidedQuantity",d.price::float8 AS "decidedPrice",d.decided_at AS "decidedAt",
        o.status AS "orderStatus",o.filled,
        r.grade,r.summary->>'totalReturnPct' AS "testReturnPct",r.summary->>'maxDrawdownPct' AS "testDrawdownPct",
        (SELECT json_object_agg(horizon,return_pct) FROM signal_outcomes x WHERE x.signal_id=s.id) AS outcomes
      FROM signals s JOIN strategies st ON st.id=s.strategy_id
      LEFT JOIN signal_decisions d ON d.signal_id=s.id
+     LEFT JOIN strategy_intents i ON i.signal_id=s.id
      LEFT JOIN orders o ON o.candidate_id=d.candidate_id
      LEFT JOIN LATERAL (SELECT grade,summary FROM backtest_runs b WHERE b.strategy_id=s.strategy_id AND b.version=s.version ORDER BY created_at DESC LIMIT 1) r ON true
      WHERE ($1::text IS NULL OR s.market=$1) AND ${where}

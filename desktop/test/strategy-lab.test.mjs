@@ -17,3 +17,24 @@ test("equity samples keep the first and last points", () => {
   assert.equal(s.length, 90); assert.equal(s[0], 0); assert.equal(s.at(-1), 499);
   assert.equal(sample([1, 2], 90).length, 2);
 });
+
+test("보관함: 추천/내 전략과 신뢰도 필터, 추천 줄", async () => {
+  const { filterLibrary, isLowGrade, recommendLine } = await import("../src/strategy-lab-text.ts");
+  const items = [{ kind: "recommended", grade: null }, { kind: "mine", grade: "A" }, { kind: "mine", grade: "E" }, { kind: "mine", grade: "C" }];
+  assert.equal(filterLibrary(items, "", "").length, 4);
+  assert.equal(filterLibrary(items, "recommended", "").length, 1);
+  assert.deepEqual(filterLibrary(items, "mine", "low").map((i) => i.grade), ["E"]);
+  assert.deepEqual(filterLibrary(items, "", "none").map((i) => i.kind), ["recommended"]);
+  assert.equal(isLowGrade("D"), true); assert.equal(isLowGrade("C"), false);
+  assert.equal(recommendLine({ status: "active", basket: "코스피 대형 50", validatePct: 8, holdPct: 3, trades: 60 }), "추천 · 코스피 대형 50 · 검증 +8.00% (보유 +3.00%) · 60회");
+  assert.match(recommendLine({ status: "demoted", basket: null, validatePct: null, holdPct: null, trades: null }), /^추천 해제/);
+});
+
+test("채택: 입력 확인과 채택 줄", async () => {
+  const { adoptInput, allocationLine } = await import("../src/strategy-lab-text.ts");
+  assert.deepEqual(adoptInput("auto", "30", "5"), { mode: "auto", budgetPct: 30, maxPositions: 5 });
+  assert.match(adoptInput("auto", "0", "5"), /0% 초과/);
+  assert.match(adoptInput("alert", "20", "31"), /1~30개/);
+  assert.equal(allocationLine({ mode: "alert", budgetPct: 20, maxPositions: 3 }), "채택됨 · 알림 · 예산 20% · 동시 보유 최대 3종목");
+  assert.equal(allocationLine(null), "");
+});

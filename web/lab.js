@@ -4,7 +4,7 @@ const labView = (() => {
   const root = document.getElementById("lab");
   const fresh = () => ({
     page: "lab", market: "KR", prompt: "", templates: null, busy: "", error: "", draft: null, json: null,
-    run: null, list: null, filter: { market: "", status: "" }, sort: "recent", symbol: "", years: "3", testShare: "0.4",
+    run: null, list: null, filter: { market: "", status: "", kind: "", grade: "" }, sort: "recent", symbol: "", years: "3", testShare: "0.4",
   });
   let st = fresh(), visit = 0;
   const pct = (v, d = 2) => (v == null ? "—" : (v > 0 ? "+" : "") + Number(v).toFixed(d) + "%");
@@ -119,6 +119,12 @@ const labView = (() => {
         ["최대 낙폭", pct(mc.maxDrawdownPct.p5), pct(mc.maxDrawdownPct.p50), pct(mc.maxDrawdownPct.p95)]]) +
       '<p class="meta">손실로 끝난 경우 ' + num(mc.lossProbabilityPct, 1) + "%</p></div>";
   }
+  // 다음에 할 일: one action sentence from the server, on the result card and on each library card.
+  const nextNames = { signal: "켜 볼 만함", watch: "지켜보기", retest: "다시 테스트", improve: "고치기", drop: "쓰지 않기", test: "테스트 먼저" };
+  function nextLine(n) {
+    return n ? '<p class="lab-next next-' + esc(n.action) + '"><span class="chip">' + esc(nextNames[n.action] ?? n.action) + "</span> " + esc(n.text) + "</p>" : "";
+  }
+  const lowGrade = (letter) => ["D", "E", "F"].includes(letter);
   // 해설: sentences the server computed from this card, then the model's review on request.
   function commentary(run) {
     const e = run.explanation, ai = run.aiCommentary;
@@ -133,7 +139,7 @@ const labView = (() => {
       : '<div class="lab-ai"><button type="button" class="primary" data-act="comment"' + (st.busy ? " disabled" : "") + ">" +
         (st.busy === "comment" ? "AI 해설 작성 중" : "AI 해설 받기") + '</button><span class="meta">결과 카드 요약만 OpenAI에 보내 한 번 호출합니다. 주문은 나가지 않습니다.</span></div>';
     return '<div class="lab-block lab-commentary tone-' + esc(e.tone) + '"><h3>해설 <small>이 결과 카드의 숫자로 계산</small></h3>' +
-      '<p class="lab-verdict">' + esc(e.verdict) + "</p>" + list(e.points) + list(e.cautions, "lab-cautions") + aiPart + "</div>";
+      '<p class="lab-verdict">' + esc(e.verdict) + "</p>" + nextLine(e.next) + list(e.points) + list(e.cautions, "lab-cautions") + aiPart + "</div>";
   }
   function result(run) {
     const m = run.metrics, a = run.assumptions, c = a.costs;
@@ -162,11 +168,37 @@ const labView = (() => {
       '<div class="lab-block"><div class="split"><h3>거래 목록 <small>' + trades.length + "건</small></h3>" + (trades.length ? '<button type="button" data-act="csv">CSV 내려받기</button>' : "") + "</div>" +
       (trades.length ? dataRows(["진입", "진입가", "청산", "청산가", "수익률", "사유"], trades.slice(0, 50).map((t) => [esc(t.entryDay), num(t.entryPrice), esc(t.exitDay), num(t.exitPrice),
         '<span class="' + tone(t.returnPct) + '">' + pct(t.returnPct) + "</span>", reasonNames[t.reason] ?? t.reason])) : note("이 기간에 조건을 만족한 매매가 없습니다.")) + "</div>" +
-      '<div class="lab-block"><h3>시그널로 켜기</h3><p class="meta">켜면 장 마감 뒤 저장된 일봉으로 조건을 확인해 시그널 화면에 매수·매도 제안을 올립니다. 주문은 채택해야만 나갑니다.</p>' +
+      signalBlock(run) +
+      adoptBlock() + scoreBlock() + proposalBlock() + "</section>";
+  }
+  // 시그널로 켜기 follows the grade: A~C get the primary button, D·E·F only a plain one behind an explicit risk check.
+  function signalBlock(run) {
+    const low = lowGrade(run.grade.letter), on = st.draft?.status === "signal";
+    const ready = !low || st.lowOk;
+    return '<div class="lab-block"><h3>시그널로 켜기</h3><p class="meta">켜면 장 마감 뒤 저장된 일봉으로 조건을 확인해 시그널 화면에 매수·매도 제안을 올립니다. 주문은 채택해야만 나갑니다.</p>' +
+      (low && !on ? '<p class="status-note">신뢰도 ' + esc(run.grade.letter) + " 결과입니다. 검증 항목 다수를 통과하지 못해 실제 신호도 맞지 않을 가능성이 큽니다.</p>" +
+        '<label class="lab-check"><input type="checkbox" id="labLowOk"' + (st.lowOk ? " checked" : "") + "> 위험을 이해했고 그래도 켭니다</label>" : "") +
       '<div class="controls"><label>종목 코드(쉼표로 구분, 최대 30개)<input id="labSignalSymbols" value="' + esc(st.signalSymbols ?? run.symbol) + '"></label>' +
-      '<button type="button" class="primary" data-act="signalOn"' + (st.busy ? " disabled" : "") + ">시그널로 켜기</button>" +
-      (st.draft?.status === "signal" ? '<button type="button" data-act="signalOff">시그널 끄기</button>' : "") + "</div></div>" +
-      scoreBlock() + proposalBlock() + "</section>";
+      (on ? "" : '<button type="button"' + (low ? "" : ' class="primary"') + ' data-act="signalOn"' + (st.busy || !ready ? " disabled" : "") + ">" + (low ? "그래도 시그널로 켜기" : "시그널로 켜기") + "</button>") +
+      (on ? '<button type="button" data-act="signalOff">시그널 끄기</button>' : "") + "</div></div>";
+  }
+  // 채택 → 자동매매 (4단계): mode, strategy budget and max positions. Orders still pass the one gate and the 위임 한도.
+  const modeNames = { auto: "자동", alert: "알림" };
+  function adoptBlock() {
+    const d = st.draft;
+    if (!d?.id) return "";
+    const a = d.allocation, info = st.adopt, used = info?.allocations?.used?.[st.market ?? d.rules?.market] ?? 0;
+    const form = st.adoptForm ?? { mode: a?.mode ?? "alert", budgetPct: a?.budgetPct ?? Math.min(20, Math.max(0, 100 - used)), maxPositions: a?.maxPositions ?? 5 };
+    const block = info?.block;
+    const head = a ? '<p><span class="chip rec-chip">채택됨</span> ' + esc(modeNames[a.mode] + " · 예산 " + a.budgetPct + "% · 동시 보유 최대 " + a.maxPositions + "종목") + "</p>"
+      : '<p class="meta">채택하면 장 마감 뒤 이 전략의 신호가 매매 의도가 됩니다. 자동은 위임 한도 안에서 건별 승인 없이 주문 후보가 되고, 알림은 제안 카드로만 올라옵니다.</p>';
+    const sel = '<select id="adoptMode">' + ["alert", "auto"].map((m) => '<option value="' + m + '"' + (form.mode === m ? " selected" : "") + ">" + modeNames[m] + "</option>").join("") + "</select>";
+    return '<div class="lab-block"><h3>채택 → 자동매매 <small>같은 시장 채택 예산 ' + num(used, 0) + "% 사용 중</small></h3>" + head +
+      (block && !a ? '<p class="status-note">' + esc(block) + "</p>" : "") +
+      '<div class="controls"><label>실행 방식' + sel + '</label><label>전략 예산 %(계좌 평가액 대비)<input id="adoptBudget" type="number" min="1" max="100" value="' + esc(form.budgetPct) + '"></label>' +
+      '<label>동시 보유 종목 수<input id="adoptMax" type="number" min="1" max="30" value="' + esc(form.maxPositions) + '"></label>' +
+      '<button type="button"' + (block ? "" : ' class="primary"') + ' data-act="adopt"' + (st.busy || block ? " disabled" : "") + ">" + (a ? "조건 바꾸기" : "채택하기") + "</button>" +
+      (a ? '<button type="button" data-act="unadopt"' + (st.busy ? " disabled" : "") + ">채택 해제</button>" : "") + "</div></div>";
   }
   // 피드백 v1b 주간 리뷰: proposals wait for the owner; approving one saves a new version.
   const proposalNames = { pending: "승인 대기", approved: "승인됨", rejected: "거절", stale: "지난 제안" };
@@ -250,23 +282,30 @@ const labView = (() => {
   function library() {
     if (!st.list) return '<section class="panel">' + note("전략 보관함을 불러오는 중입니다.") + "</section>";
     const f = st.filter;
-    let items = st.list.filter((s) => (!f.market || s.market === f.market) && (f.status ? s.status === f.status : s.status !== "archived"));
+    const gradeOk = { "": () => true, ab: (s) => s.grade === "A" || s.grade === "B", c: (s) => s.grade === "C", low: (s) => lowGrade(s.grade), none: (s) => !s.grade }[f.grade];
+    let items = st.list.filter((s) => (!f.market || s.market === f.market) && (f.status ? s.status === f.status : s.status !== "archived") &&
+      (!f.kind || s.kind === f.kind) && gradeOk(s));
     const key = { recent: (s) => -Date.parse(s.updatedAt), grade: (s) => -(s.score ?? -1), ret: (s) => -(s.summary?.totalReturnPct ?? -1e9), dd: (s) => -(s.summary?.maxDrawdownPct ?? -1e9) }[st.sort];
     items = items.slice().sort((a, b) => (b.pinned - a.pinned) || key(a) - key(b));
     const sel = (id, options, cur) => '<select id="' + id + '">' + options.map(([v, l]) => '<option value="' + v + '"' + (v === cur ? " selected" : "") + ">" + esc(l) + "</option>").join("") + "</select>";
+    const rec = (r) => !r ? "" : '<p class="meta"><span class="chip rec-chip' + (r.status === "demoted" ? " demoted" : "") + '">' + (r.status === "demoted" ? "추천 해제" : "추천") + "</span> " +
+      esc(r.basket ?? "") + (r.validatePct != null ? " · 검증 " + '<span class="' + tone(r.validatePct) + '">' + pct(r.validatePct) + "</span> (보유 " + pct(r.holdPct) + ")" : "") +
+      (r.trades != null ? " · " + r.trades + "회" : "") + "</p>";
     const cards = items.map((s) => '<article class="lab-card"><div class="split"><strong>' + (s.pinned ? "📌 " : "") + esc(s.name) + "</strong>" +
-      (s.grade ? '<span class="grade-badge small grade-' + esc(s.grade) + '">' + esc(s.grade) + "</span>" : "") + "</div>" +
+      (s.grade ? '<span class="grade-badge small grade-' + esc(s.grade) + '">' + esc(s.grade) + "</span>" : "") + "</div>" + rec(s.recommend) +
       '<p class="meta">' + esc((s.market === "KR" ? "국내" : "미국") + " · 일봉 · v" + s.version + " · " + (sourceNames[s.source] ?? s.source) + " · " + (statusNames[s.status] ?? s.status)) +
       (s.scoreStatus ? ' <span class="chip score-chip score-' + esc(s.scoreStatus) + '">' + esc(scoreNames[s.scoreStatus] ?? s.scoreStatus) + "</span>" : "") + "</p>" +
+      (s.allocation ? '<p class="meta"><span class="chip rec-chip">채택 · ' + esc(modeNames[s.allocation.mode] + " · 예산 " + Number(s.allocation.budgetPct) + "%") + "</span></p>" : "") +
       (s.pendingProposals ? '<p class="meta"><span class="chip score-chip score-watch">수정 제안 ' + s.pendingProposals + "건</span></p>" : "") +
       (s.pausedReason ? '<p class="meta down">' + esc(s.pausedReason) + "</p>" : "") +
       (s.summary ? '<p>' + esc(s.summary.name ?? s.symbol) + ' <span class="' + tone(s.summary.totalReturnPct) + '">' + pct(s.summary.totalReturnPct) + '</span> <span class="meta">낙폭 ' + pct(s.summary.maxDrawdownPct) +
-        " · " + s.summary.trades + "회</span></p>" : note("아직 백테스트 전")) +
+        " · " + s.summary.trades + "회</span></p>" : s.recommend ? "" : note("아직 백테스트 전")) + nextLine(s.next) +
       '<div class="controls"><button type="button" data-open="' + esc(s.id) + '" data-run="' + esc(s.runId ?? "") + '">열기</button>' +
       '<button type="button" data-pin="' + esc(s.id) + '" data-value="' + !s.pinned + '">' + (s.pinned ? "고정 해제" : "고정") + "</button>" +
       '<button type="button" data-status="' + esc(s.id) + '" data-value="' + (s.status === "archived" ? "verified" : "archived") + '">' + (s.status === "archived" ? "꺼내기" : "보관") + "</button></div></article>").join("");
     return '<section class="panel"><div class="panel-head"><h2>전략 보관함 <small>' + items.length + "개</small></h2>" +
-      '<div class="controls">' + sel("libMarket", [["", "전체 시장"], ["KR", "국내"], ["US", "미국"]], f.market) +
+      '<div class="controls">' + sel("libKind", [["", "추천 + 내 전략"], ["recommended", "추천"], ["mine", "내 전략"]], f.kind) +
+      sel("libGrade", [["", "모든 신뢰도"], ["ab", "A·B"], ["c", "C"], ["low", "D 이하"], ["none", "백테스트 전"]], f.grade) + sel("libMarket", [["", "전체 시장"], ["KR", "국내"], ["US", "미국"]], f.market) +
       sel("libStatus", [["", "보관 제외"], ["draft", "초안"], ["verified", "검증됨"], ["signal", "시그널 켜짐"], ["paused", "정지"], ["archived", "보관"]], f.status) +
       sel("libSort", [["recent", "최근"], ["grade", "신뢰도"], ["ret", "수익률"], ["dd", "낙폭 낮은 순"]], st.sort) +
       '<button type="button" data-act="new">새 전략</button></div></div>' +
@@ -276,7 +315,7 @@ const labView = (() => {
   function draw() {
     if (root.hidden) return;
     const error = st.error ? '<p class="status-note" role="alert">' + esc(st.error) + "</p>" : "";
-    root.innerHTML = st.page === "library" ? error + library() : intro() + error + confirmCard() + (st.run ? result(st.run) : "");
+    root.innerHTML = st.page === "library" ? error + library() : intro() + error + confirmCard() + (st.run ? result(st.run) : st.draft?.id ? '<section class="panel">' + adoptBlock() + "</section>" : "");
   }
   function read() {
     const v = (id) => document.getElementById(id)?.value;
@@ -314,6 +353,10 @@ const labView = (() => {
     if (e.target.id === "libMarket") st.filter.market = e.target.value;
     else if (e.target.id === "libStatus") st.filter.status = e.target.value;
     else if (e.target.id === "libSort") st.sort = e.target.value;
+    else if (e.target.id === "libKind") st.filter.kind = e.target.value;
+    else if (e.target.id === "libGrade") st.filter.grade = e.target.value;
+    else if (e.target.id === "labLowOk") st.lowOk = e.target.checked;
+    else if (e.target.id === "adoptMode") { st.adoptForm = { ...adoptValues(), mode: e.target.value }; }
     else return;
     draw();
   });
@@ -322,21 +365,7 @@ const labView = (() => {
     read();
     if (b.dataset.template) { const t = st.templates[Number(b.dataset.template)]; st.prompt = t.prompt; draw(); document.getElementById("labPrompt")?.focus(); return; }
     if (b.dataset.market) { st.market = b.dataset.market; draw(); return; }
-    if (b.dataset.open) {
-      const id = b.dataset.open, runId = b.dataset.run;
-      void act("open", async () => {
-        const s = await request("/api/strategies/" + id);
-        st.draft = { id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status,
-          scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [] };
-        st.reviewMessage = "";
-        st.signalSymbols = s.signalSymbols?.length ? s.signalSymbols.join(", ") : null;
-        st.prompt = s.prompt; st.market = s.market; st.json = null;
-        st.run = runId ? await request("/api/backtests/" + runId) : null;
-        if (st.run) { st.symbol = st.run.symbol; }
-        st.page = "lab"; navigate("lab");
-      });
-      return;
-    }
+    if (b.dataset.open) { openStrategy(b.dataset.open, b.dataset.run); return; }
     if (b.dataset.pin || b.dataset.status) {
       const id = b.dataset.pin || b.dataset.status, body = b.dataset.pin ? { pinned: b.dataset.value === "true" } : { status: b.dataset.value };
       void act("update", async () => { await request("/api/strategies/" + id, body); await loadList(); });
@@ -385,15 +414,26 @@ const labView = (() => {
           const s = await request("/api/strategies/" + d.id, changed ? { name: d.name, rules: d.rules, prompt: st.prompt, expectedVersion: d.version } : { name: d.name });
           Object.assign(d, { version: s.version, saved: JSON.stringify(s.rules), prompt: s.prompt });
         }
+        st.lowOk = false;
         st.run = await request("/api/backtests", { strategyId: d.id, symbol: st.symbol || (d.rules.market === "KR" ? "005930" : "AAPL"), years: Number(st.years), testShare: Number(st.testShare) });
         d.questions = [];
       }).then((ok) => { if (ok && st.run) document.getElementById("labResult")?.scrollIntoView({ behavior: "smooth", block: "start" }); });
       return;
     }
+    if ((name === "adopt" || name === "unadopt") && st.draft?.id) {
+      const v = adoptValues();
+      void act("adopt", async () => {
+        const out = await request("/api/strategies/" + st.draft.id + "/adoption", name === "adopt" ? v : { remove: true });
+        st.draft.allocation = name === "adopt" ? out.allocation : null;
+        st.adoptForm = null;
+        st.adopt = await request("/api/strategies/" + st.draft.id + "/adoption");
+      });
+      return;
+    }
     if ((name === "signalOn" || name === "signalOff") && st.draft?.id) {
       const symbols = (st.signalSymbols ?? st.run?.symbol ?? "").split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
       void act("signal", async () => {
-        const s = await request("/api/strategies/" + st.draft.id, name === "signalOn" ? { status: "signal", signalSymbols: symbols } : { status: "paused" });
+        const s = await request("/api/strategies/" + st.draft.id, name === "signalOn" ? { status: "signal", signalSymbols: symbols, confirmLowGrade: !!st.lowOk } : { status: "paused" });
         st.draft.status = s.status; st.draft.pausedReason = s.pausedReason ?? null;
         if (name === "signalOn") navigate("signals");
       });
@@ -408,6 +448,26 @@ const labView = (() => {
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
   });
+  /** Opens a saved strategy in 전략 만들기 (also used by 추천 전략). */
+  function adoptValues() {
+    const v = (id) => document.getElementById(id)?.value;
+    return { mode: v("adoptMode") ?? "alert", budgetPct: Number(v("adoptBudget")), maxPositions: Number(v("adoptMax")) };
+  }
+  function openStrategy(id, runId) {
+      void act("open", async () => {
+        const s = await request("/api/strategies/" + id);
+        st.draft = { id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status,
+          scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [], allocation: s.allocation ?? null };
+        st.adopt = await request("/api/strategies/" + id + "/adoption"); st.adoptForm = null;
+        st.reviewMessage = "";
+        st.signalSymbols = s.signalSymbols?.length ? s.signalSymbols.join(", ") : null;
+        st.prompt = s.prompt; st.market = s.market; st.json = null;
+        st.lowOk = false;
+        st.run = runId ? await request("/api/backtests/" + runId) : null;
+        if (st.run) { st.symbol = st.run.symbol; }
+        st.page = "lab"; navigate("lab");
+      });
+  }
   async function open(page) {
     st.page = page;
     draw();
@@ -415,5 +475,5 @@ const labView = (() => {
     if (page === "library") { const mine = ++visit; try { await loadList(); } catch (e) { st.error = e.message; } if (mine === visit) draw(); }
   }
   function reset() { visit++; st = fresh(); root.innerHTML = ""; }
-  return { open, reset };
+  return { open, reset, openStrategy };
 })();

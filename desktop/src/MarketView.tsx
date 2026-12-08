@@ -152,11 +152,12 @@ export function MarketView({data,session,busy=false,onApprove,onExpired}:Props) 
     </Box>
     <Box title="장전 판단">{candidates.length ? candidates.slice(0,count).map(c=><View style={styles.candidate} key={c.id}>
       <Pressable accessibilityRole="button" onPress={()=>setSymbol(c.symbol)}><Text style={styles.link}>{c.name || c.symbol}</Text></Pressable>
-      <Hint>{c.tradingDate} · {c.side==="buy"?"매수":c.side==="sell"?"매도":c.side}{c.strategyVersion!=null?" · 적용 전략 v"+c.strategyVersion:""}</Hint>
+      <Hint>{c.proposal?.status==="pending"?"제안 · ":c.orderClass==="autonomous"?"자율 · ":c.orderClass==="directed"?"지시 · ":""}{c.source==="adopted"?(c.strategyName||"채택 전략")+" · ":c.source==="preopen"?"장전 AI · ":""}{c.tradingDate} · {c.side==="buy"?"매수":c.side==="sell"?"매도":c.side}{c.strategyVersion!=null?" · 적용 전략 v"+c.strategyVersion:""}</Hint>
+      {c.proposal?.status==="pending"?<Hint>위임 한도 초과 · {c.proposal.reason} 운영·계좌의 자율 주문 제안에서 확인합니다.</Hint>:null}
       <Text style={styles.text}>{c.reason}</Text>
       {c.feedbackNote?<Hint>반영한 피드백 · {c.feedbackNote}</Hint>:null}
       {c.aiGate&&gateNotes[c.aiGate]?<Hint>{gateNotes[c.aiGate]}</Hint>:null}
-      {data.mode==="live" && data.liveEnabled && c.id && ["buy","sell"].includes(c.side) && c.price!=null && c.price>0 && Number.isInteger(c.quantity) && c.quantity>0 && !(c.side==="buy" && c.aiGate==="stopped") ?
+      {data.mode==="live" && data.liveEnabled && c.id && c.proposal?.status!=="pending" && !(data.autonomousLive && c.orderClass==="autonomous") && ["buy","sell"].includes(c.side) && c.price!=null && c.price>0 && Number.isInteger(c.quantity) && c.quantity>0 && !(c.side==="buy" && c.aiGate==="stopped") ?
         <Button secondary disabled={busy} onPress={()=>onApprove(c)}>실전 주문 조건 검토</Button>:null}</View>):<Hint>이 시장에 저장된 장전 판단이 없습니다.</Hint>}
       {candidates.length>count?<Button secondary onPress={()=>setCount(n=>n+12)}>이전 판단 더 보기</Button>:null}
     </Box>

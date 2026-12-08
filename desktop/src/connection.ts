@@ -8,8 +8,24 @@ export type Holding = {
   valueKrw: number | null;
   weightPct: number | null;
 };
+/** 자율 = AI·규칙이 정한 주문, 지시 = 오너가 정하거나 확인한 주문 (docs/order-classes.md). */
+export type OrderClass = "autonomous" | "directed";
+export type Proposal = { status: "pending" | "accepted" | "dismissed"; code: string; reason: string; createdAt: string };
+export type Mandate = {
+  version: number;
+  markets: string[];
+  orderMax: { KR: number | null; US: number | null };
+  dailyBuyMax: { KR: number | null; US: number | null };
+  maxWeightPct: number | null;
+  dailyLossPct: number | null;
+  updatedAt: string;
+};
 export type Order = {
   origin?: string | null;
+  /** origin 'strategy' 주문의 출처: 장전 AI 판단(preopen) 또는 채택 전략(adopted). */
+  source?: "preopen" | "adopted" | null;
+  strategyName?: string | null;
+  orderClass?: OrderClass;
   id: string;
   symbol: string;
   side: string;
@@ -43,6 +59,11 @@ export type Candidate = {
   strategyVersion?: number | null;
   feedbackNote?: string | null;
   aiGate?: "reduced" | "stopped" | null;
+  origin?: string | null;
+  source?: "preopen" | "adopted" | null;
+  strategyName?: string | null;
+  orderClass?: OrderClass;
+  proposal?: Proposal | null;
 };
 export type Report = {
   id: string; title: string; body: string; asOf: string;
@@ -66,12 +87,17 @@ export type Snapshot = {
   tape?: MarketTape;
   candidates: Candidate[];
   reportTimes?: string[];
+  /** 대화로 만든 요일별 보고서 일정 (AX 카드로 추가·삭제). */
+  reportPlans?: { id: string; text: string }[];
   scheduledReportsEnabled?: boolean;
   canManageStrategy?: boolean;
   dailySchedule?: {kind: string; time: string; title: string}[];
   reportDelays?: {kind: string; day: string; message: string}[];
   state?: {key: string; value: {message?: string}; updatedAt: string}[];
   liveEnabled?: boolean;
+  halted?: boolean;
+  autonomousLive?: boolean;
+  mandate?: Mandate;
   reports: Report[];
   journal?: {
     id: string;

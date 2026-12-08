@@ -6,7 +6,8 @@ import { instrument } from './market-detail.ts';
 import { chartIntervals, exchangeStamp, kisChartPage, minuteCount, type Bar, type Interval } from './kis/chart.ts';
 import type { Instrument, Market } from './kis/types.ts';
 import type { KisHttp } from './kis/http.ts';
-import { marketClock } from './market-calendar.ts';
+import { lastClosedSession, marketClock } from './market-calendar.ts';
+export { lastClosedSession } from './market-calendar.ts';
 
 const minute=60_000, day=86_400_000, pageSize=80;
 export class ChartInputError extends Error {}
@@ -64,13 +65,30 @@ function latestMinuteEnd(item:Instrument, at:Date) {
   return at;
 }
 
-async function storeOriginal(item:Instrument,unit:Interval,bars:Bar[]) {
+async function storeOriginal(item:Instrument,unit:Interval,bars:Bar[],now:Date) {
+  // A daily candle of a session that has not closed yet is still forming: it stays out of both stores, so the
+  // settled close later written for that day is the only version signals, backtests and saved charts ever read.
+  if(unit==='1d')bars=settledBars(item.market,bars,now);
   if(!bars.length)return;
-  await db.query(`INSERT INTO chart_bars(market,symbol,unit,at,open,high,low,close,volume)
-    SELECT $1,$2,$3,b.* FROM jsonb_to_recordset($4) b(at timestamptz,open numeric,high numeric,low numeric,close numeric,volume numeric)
-    ON CONFLICT(market,symbol,unit,at) DO UPDATE SET (open,high,low,close,volume)=
-    (excluded.open,excluded.high,excluded.low,excluded.close,excluded.volume)`,
+  await db.query(`INSERT INTO chart_bars(market,symbol,unit,at,open,high,low,close,volume,stored_at)
+    SELECT $1,$2,$3,b.*,now() FROM jsonb_to_recordset($4) b(at timestamptz,open numeric,high numeric,low numeric,close numeric,volume numeric)
+    ON CONFLICT(market,symbol,unit,at) DO UPDATE SET (open,high,low,close,volume,stored_at)=
+    (excluded.open,excluded.high,excluded.low,excluded.close,excluded.volume,excluded.stored_at)`,
     [item.market,item.symbol,unit,JSON.stringify(bars)]);
+  // Daily candles are the same adjusted series the scanner and backtests read: keep one daily store.
+  if(unit==='1d')await db.query(`INSERT INTO daily_prices(market,symbol,day,open,high,low,close,volume,stored_at)
+    SELECT $1,$2,(b.at AT TIME ZONE 'UTC')::date,
+      CASE WHEN b.open>0 THEN b.open END,CASE WHEN b.high>0 THEN b.high END,CASE WHEN b.low>0 THEN b.low END,b.close,b.volume,now()
+    FROM jsonb_to_recordset($3) b(at timestamptz,open numeric,high numeric,low numeric,close numeric,volume numeric) WHERE b.close>0
+    ON CONFLICT(market,symbol,day) DO UPDATE SET close=excluded.close,volume=coalesce(excluded.volume,daily_prices.volume),
+      open=coalesce(excluded.open,daily_prices.open),high=coalesce(excluded.high,daily_prices.high),
+      low=coalesce(excluded.low,daily_prices.low),stored_at=excluded.stored_at`,
+    [item.market,item.symbol,JSON.stringify(bars)]);
+}
+/** Daily candles up to the last session that has closed at `now` (all of them when the calendar is unknown). */
+export function settledBars<T extends {at:string}>(market:Market,bars:T[],now:Date):T[] {
+  const last=lastClosedSession(market,now);
+  return last?bars.filter(b=>b.at.slice(0,10)<=last.date):bars;
 }
 function originalUnit(market:Market,interval:Interval):Interval {
   if(market==='KR' && minuteCount[interval])return '1m';
@@ -78,10 +96,24 @@ function originalUnit(market:Market,interval:Interval):Interval {
 }
 async function archived(item:Instrument,interval:Interval,until:string) {
   async function read(unit:Interval,limit:number):Promise<Bar[]> {
-    const r=await db.query(`SELECT at,open::float8,high::float8,low::float8,close::float8,volume::float8 FROM chart_bars
+    const r=await db.query(`SELECT at,open::float8,high::float8,low::float8,close::float8,volume::float8,coalesce(stored_at,'epoch') AS stored FROM chart_bars
     WHERE market=$1 AND symbol=$2 AND unit=$3 AND at<$4 ORDER BY at DESC LIMIT $5`,
       [item.market,item.symbol,unit,until,limit]);
-    return r.rows.reverse().map(b=>({...b,at:b.at.toISOString()}));
+    const stamp=new Map<string,number>();
+    const bars=new Map<string,Bar>(r.rows.map(({stored,...b})=>{const at=b.at.toISOString();stamp.set(at,+stored);return [at,{...b,at}];}));
+    if(unit==='1d') {
+      // Days the scanner or the history backfill stored count as saved candles too. Of two versions of a day the
+      // newer one wins (a full candle over a close-only one when both are as new), so the candle served is the
+      // same row version the settlement check in savedWindowSettled looks at.
+      const d=await db.query(`SELECT day::timestamp AT TIME ZONE 'UTC' AS at,open::float8,high::float8,low::float8,close::float8,volume::float8,coalesce(stored_at,'epoch') AS stored
+        FROM daily_prices WHERE market=$1 AND symbol=$2 AND day<($3::timestamptz AT TIME ZONE 'UTC')::date ORDER BY day DESC LIMIT $4`,
+        [item.market,item.symbol,until,limit]);
+      for(const {stored:when,...b} of d.rows) {
+        const at=b.at.toISOString(), stored=bars.get(at), mine=+when, theirs=stamp.get(at) ?? -Infinity;
+        if(!stored || mine>theirs || (mine===theirs && stored.open===null && b.open!==null))bars.set(at,ohlcBar({...b,at}));
+      }
+    }
+    return [...bars.values()].sort((a,b)=>a.at.localeCompare(b.at)).slice(-limit);
   }
   const smaller=archiveComponent(interval);
   if(smaller===interval)return read(interval,pageSize+1);
@@ -213,7 +245,7 @@ function fromKis(feed:ChartFeed|undefined,item:Instrument,interval:Interval,unti
       const valid=result.bars.filter(b=>Date.parse(b.at)<=edge &&
         (!domesticMinutes || !session.open || Date.parse(b.at)>=Date.parse(session.open)));
       const originals=groupBars(valid,unit,unit,item.market);
-      await storeOriginal(item,unit,originals);
+      await storeOriginal(item,unit,originals,now);
       return originals;
     });
     // Newer (including live) windows win at their overlapping edge.
@@ -227,15 +259,40 @@ function fromKis(feed:ChartFeed|undefined,item:Instrument,interval:Interval,unti
   return {bars,loading,error,wait};
 }
 
+/** Largest calendar gap between consecutive stored bars that still means "nothing missing" (holidays included). */
+const settledGapDays:Partial<Record<Interval,number>>={'1d':12,'1w':21,'1mo':62,'1y':400};
+/**
+ * True when the saved bars already fill a whole page: complete candles, no hole wider than a holiday break,
+ * reaching up to the requested edge. The newest daily page also needs today's (or the last session's) candle
+ * written after that session closed, and the market must not be trading.
+ */
+export async function savedWindowSettled(item:Instrument,interval:Interval,end:string,before:string|null,saved:Bar[],now:Date) {
+  const gap=settledGapDays[interval];
+  if(!gap || saved.length<=pageSize || saved.some(b=>b.open===null||b.high===null||b.low===null))return false;
+  const window=saved.slice(-(pageSize+1));
+  for(let i=1;i<window.length;i++)if(Date.parse(window[i].at)-Date.parse(window[i-1].at)>gap*day)return false;
+  if(before!==null)return Date.parse(end)-Date.parse(window.at(-1)!.at)<=gap*day;
+  if(interval!=='1d' || marketClock(item.market,now).phase==='open')return false;
+  const last=lastClosedSession(item.market,now);
+  if(!last || window.at(-1)!.at.slice(0,10)<last.date)return false;
+  const r=await db.query(`SELECT 1 WHERE EXISTS (SELECT FROM daily_prices WHERE market=$1 AND symbol=$2 AND day=$3::date AND stored_at>=$4)
+    OR EXISTS (SELECT FROM chart_bars WHERE market=$1 AND symbol=$2 AND unit='1d' AND at=($3::date)::timestamp AT TIME ZONE 'UTC' AND stored_at>=$4)`,
+    [item.market,item.symbol,window.at(-1)!.at.slice(0,10),last.close]);
+  return !!r.rowCount;
+}
+
 export async function chartPage(market:Market,symbol:string,params:URLSearchParams,feed:ChartFeed|undefined=currentBroker()?.http) {
   const {unit:interval,before}=chartParams(params);
   const item=await instrument(market,symbol);
   if(!item)return null;
   const now=mode==='fixture'?new Date(fixtureAt):new Date(), intraday=!!minuteCount[interval];
   const end=before ?? new Date(intraday?+now+1:+utcDay(exchangeStamp(market,now))+day).toISOString();
-  const fetchWindow=()=>fromKis(feed,item,interval,end,before===null,now);
-  let fetched=fetchWindow();
   const saved=await archived(item,interval,end);
+  // A window the database already holds whole is served without asking KIS again.
+  const settled=!intraday && mode!=='fixture' && await savedWindowSettled(item,interval,end,before,saved,now);
+  const blank:WindowResult={bars:[],loading:false,error:false};
+  const fetchWindow=()=>settled?blank:fromKis(feed,item,interval,end,before===null,now);
+  let fetched=fetchWindow();
   // Serve persisted candles immediately while fresh KIS data or the next source page is in flight.
   const needSamples=(!saved.length && !fetched.bars.length) || (!fetched.loading && !fetched.bars.length);
   const samples=needSamples ? await observed(item,interval,end) : [];

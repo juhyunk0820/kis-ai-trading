@@ -1,4 +1,11 @@
+import { listEvents } from './events.ts';
+import { roleStatus, setRoleModel, RoleError } from './ai-roles.ts';
 import { marketOverview } from './market-overview.ts';
+import { coverage } from './history.ts';
+import { listRecommended, runRecommendations } from './recommend.ts';
+import { marketTemperature } from './market-temperature.ts';
+import { adoptBlock, adoptStrategy, expireIntents, listAllocations, listIntents, unadoptStrategy } from './adoption.ts';
+import { marketSignalDay, signalKinds, signalScorecard, type Period, type SignalKind } from './market-signals.ts';
 import { parseStrategy, templates } from './strategy-parse.ts';
 import { decideSignal, expireSignals, generateSignals, listSignals } from './signals.ts';
 import { createStrategy, LabError, listStrategies, readRun, readStrategy, runBacktest, updateStrategy } from './strategy-lab.ts';
@@ -85,8 +92,8 @@ export class InputError extends Error {
 }
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
-const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
-  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/allocation.js', '/tape.js', '/overview.js']);
+const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/allocation.js', '/tape.js', '/overview.js']);
 const server = http.createServer(async (req, res) => {
   const path = req.url?.split('?')[0];
   const method = req.method;
@@ -162,7 +169,7 @@ const server = http.createServer(async (req, res) => {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'오너 로그인이 필요합니다.'});
       if (method !== 'POST') return reply(res, 405, {error:'POST 요청이 필요합니다.'});
       const input=await body(req);
-      const result = await changeChatAction(command[1], command[2] === 'confirm',undefined,input.selected);
+      const result = await changeChatAction(command[1], command[2] === 'confirm',undefined,input.selected,input.password);
       changed();
       return reply(res, result.status, result.body);
     }
@@ -186,6 +193,57 @@ const server = http.createServer(async (req, res) => {
       const id = /^\/api\/gurus\/(\d{1,18})$/.exec(path)?.[1];
       const guru = id ? await readGuru(db, id) : null;
       return reply(res, guru ? 200 : 404, guru ?? {error:'투자자를 찾을 수 없습니다.'});
+    }
+    if (path === '/api/events' && method === 'GET') {
+      // 이벤트 기록: AX 알림 피드. after=마지막으로 받은 id(새 것만), before=더 이전 페이지.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'알림은 오너 로그인이 필요합니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      const min = q.get('min');
+      return reply(res, 200, {events: await listEvents({after: q.get('after'), before: q.get('before'),
+        kinds: q.getAll('kind'), limit: Number(q.get('limit') ?? 50) || 50,
+        minSeverity: min === 'notice' || min === 'warning' || min === 'critical' ? min : 'info'})});
+    }
+    if (path === '/api/recommended' || path === '/api/recommended/run') {
+      // 추천 전략: list, or run this week's test now (owner). Recommendations never place orders by themselves.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'추천 전략은 오너 로그인이 필요합니다.'});
+      if (path === '/api/recommended' && method === 'GET') {
+        const m = new URL(req.url!, 'http://localhost').searchParams.get('market');
+        return reply(res, 200, await listRecommended(m === 'US' ? 'US' : 'KR'));
+      }
+      if (path === '/api/recommended/run' && method === 'POST') {
+        const input = await body(req, 1024) as {market?: unknown};
+        const market = input?.market === 'US' ? 'US' : 'KR';
+        await runRecommendations(market);
+        return reply(res, 200, await listRecommended(market));
+      }
+      return reply(res, 405, {error:'지원하지 않는 요청입니다.'});
+    }
+    if (path === '/api/ai-roles') {
+      // 담당 AI: 역할별 모델·상태·오늘 호출. POST {role, model|null}로 역할의 모델을 바꾼다(null이면 기본 모델).
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'담당 AI는 오너 로그인이 필요합니다.'});
+      if (method === 'POST') {
+        const input = await body(req, 4096);
+        try { await setRoleModel(input?.role, input?.model ?? null); } catch (e) {
+          if (e instanceof RoleError) return reply(res, 400, {error:e.message});
+          throw e;
+        }
+      } else if (method !== 'GET') return reply(res, 405, {error:'조회 또는 변경만 됩니다.'});
+      return reply(res, 200, await roleStatus());
+    }
+    if (path === '/api/market-signals' || path === '/api/market-signals/scorecard') {
+      // 시장 신호·신호 성적표: market-wide signals (no orders). Owner only because holdings are flagged.
+      if (method !== 'GET') return reply(res, 405, {error:'시장 신호 조회 전용입니다.'});
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'시장 신호는 오너 로그인이 필요합니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      const market = q.get('market') === 'US' ? 'US' : 'KR';
+      if (path.endsWith('/scorecard')) {
+        const p = q.get('period');
+        return reply(res, 200, await signalScorecard(market, p === '3m' || p === '3y' || p === '5y' ? p as Period : '1y'));
+      }
+      const kind = q.get('kind'), day = q.get('day');
+      if (kind && !Object.hasOwn(signalKinds, kind)) return reply(res, 400, {error:'알 수 없는 신호 종류입니다.'});
+      if (day && !/^\d{4}-\d\d-\d\d$/.test(day)) return reply(res, 400, {error:'날짜 형식은 YYYY-MM-DD입니다.'});
+      return reply(res, 200, await marketSignalDay(market, {kind: kind as SignalKind | null, day}));
     }
     if (path === '/api/signals' && method === 'GET') {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'시그널은 오너 로그인이 필요합니다.'});
@@ -258,6 +316,39 @@ const server = http.createServer(async (req, res) => {
         throw e;
       }
     }
+    // 채택 → 자동매매: adoption (mode, budget, max positions) and the intents adopted strategies wrote. No orders here.
+    const adoptRoute = /^\/api\/strategies\/(\d{1,18})\/adoption$/.exec(path ?? '');
+    if (adoptRoute) {
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'채택은 오너 로그인이 필요합니다.'});
+      const id = adoptRoute[1];
+      if (method === 'GET') return reply(res, 200, {block: await adoptBlock(db, id), allocations: await listAllocations(db)});
+      if (method === 'POST') {
+        const input = await body(req, 4096) ?? {};
+        if (input.remove === true) {
+          const out = await transaction((c) => unadoptStrategy(c, id));
+          await audit('strategy.unadopt', id); changed();
+          return reply(res, 200, out);
+        }
+        const allocation = await transaction((c) => adoptStrategy(c, id, input));
+        await audit('strategy.adopt', id); changed();
+        return reply(res, 200, {allocation});
+      }
+      if (method === 'DELETE') {
+        const out = await transaction((c) => unadoptStrategy(c, id));
+        await audit('strategy.unadopt', id); changed();
+        return reply(res, 200, out);
+      }
+      return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
+    }
+    if (path === '/api/strategy-intents') {
+      if (method !== 'GET') return reply(res, 405, {error:'매매 의도 조회 전용입니다.'});
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'매매 의도는 오너 로그인이 필요합니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams, m = q.get('market'), st = q.get('status');
+      await expireIntents(db);
+      return reply(res, 200, {items: await listIntents(db, {market: m === 'KR' || m === 'US' ? m : null,
+        status: st && /^[a-z]{1,12}$/.test(st) ? st : null, strategyId: /^\d{1,18}$/.test(q.get('strategy') ?? '') ? q.get('strategy') : null}),
+        allocations: await listAllocations(db)});
+    }
     const explained = <T extends object>(run: T) => ({...run, explanation: explainRun(run as unknown as RunCard)});
     const labRoute = /^\/api\/(strategies|backtests)(?:\/(\d{1,18}))?$/.exec(path ?? '');
     if (labRoute) {
@@ -276,6 +367,18 @@ const server = http.createServer(async (req, res) => {
         await transaction((c) => generateSignals(c, result.market, new Date(), id));
       changed();
       return reply(res, id || kind === 'backtests' ? 200 : 201, result);
+    }
+    if (path === '/api/data/coverage') {
+      // 데이터 수집 범위: stored daily history depth per market and the major indices' daily bars.
+      if (method !== 'GET') return reply(res, 405, {error:'데이터 수집 범위 조회 전용입니다.'});
+      const m = new URL(req.url!, 'http://localhost').searchParams.get('market');
+      return reply(res, 200, await coverage(m === 'KR' || m === 'US' ? m : null));
+    }
+    if (path === '/api/market-temperature') {
+      // 시장 온도계: breadth and index volatility as a 0~100 score against the past year. No holdings, so no owner check.
+      if (method !== 'GET') return reply(res, 405, {error:'시장 온도계 조회 전용입니다.'});
+      const market = new URL(req.url!, 'http://localhost').searchParams.get('market') === 'US' ? 'US' : 'KR';
+      return reply(res, 200, await marketTemperature(market));
     }
     const overviewRoute = /^\/api\/market-overview\/(KR|US)$/.exec(path ?? '');
     if (overviewRoute) {

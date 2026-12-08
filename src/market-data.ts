@@ -1,5 +1,6 @@
 import type { AccountBalances, DailyPrice, Instrument, Market, SectorCode } from './kis/types.ts';
 import { db, transaction } from './db.ts';
+import { lastClosedSession } from './market-calendar.ts';
 import {writeQuoteBatch, type QueryClient, type QualityQuote} from './quote-store.ts';
 export type {QualityQuote} from './quote-store.ts';
 export async function recordQuoteBatch(orderedQuotes: readonly QualityQuote[], client:QueryClient=db) {
@@ -56,19 +57,22 @@ export async function saveSectorCodes(codes:SectorCode[]){
      SELECT DISTINCT ON (division,code) division,code,name,now() FROM jsonb_to_recordset($1) AS t(division text,code text,name text)
      ORDER BY division,code ON CONFLICT(division,code) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at`,[JSON.stringify(codes)]);
 }
-export async function saveHistory(item:Instrument,prices:DailyPrice[],asOf:Date){
+/** Upserts daily bars. touchScan=false for history backfill, which must not reset the daily rotating scan. */
+export async function saveHistory(item:Pick<Instrument,'market'|'symbol'>&Partial<Instrument>,prices:DailyPrice[],asOf:Date,touchScan=true){
   await transaction(async c=>{
-    const valid=prices.filter(p=>/^(\d{8}|\d{4}-\d{2}-\d{2})$/.test(p.tradingDate)&&p.close>0);
+    // Only settled sessions: a candle of a session still trading would be read as a final close downstream.
+    const last=lastClosedSession(item.market,asOf)?.date.replaceAll('-','');
+    const valid=prices.filter(p=>/^(\d{8}|\d{4}-\d{2}-\d{2})$/.test(p.tradingDate)&&p.close>0&&(!last||p.tradingDate.replaceAll('-','')<=last));
     const positive=(v:number|null|undefined)=>typeof v==='number'&&v>0?v:null;
     const rows=valid.map(p=>({day:p.tradingDate,open:positive(p.open),high:positive(p.high),low:positive(p.low),close:p.close,volume:p.volume}));
     // A later fetch without extrema never erases ones already stored for that day.
-    await c.query(`INSERT INTO daily_prices(market,symbol,day,open,high,low,close,volume)
-      SELECT $1,$2,day::date,open,high,low,close,volume
+    await c.query(`INSERT INTO daily_prices(market,symbol,day,open,high,low,close,volume,stored_at)
+      SELECT $1,$2,day::date,open,high,low,close,volume,now()
       FROM jsonb_to_recordset($3) AS p(day text,open numeric,high numeric,low numeric,close numeric,volume numeric)
-      ON CONFLICT(market,symbol,day) DO UPDATE SET close=excluded.close,volume=excluded.volume,
+      ON CONFLICT(market,symbol,day) DO UPDATE SET close=excluded.close,volume=excluded.volume,stored_at=excluded.stored_at,
         open=coalesce(excluded.open,daily_prices.open),high=coalesce(excluded.high,daily_prices.high),
         low=coalesce(excluded.low,daily_prices.low)`,[item.market,item.symbol,JSON.stringify(rows)]);
-    await c.query('UPDATE instruments SET scanned_at=$3 WHERE market=$1 AND symbol=$2',[item.market,item.symbol,asOf]);
+    if(touchScan)await c.query('UPDATE instruments SET scanned_at=$3 WHERE market=$1 AND symbol=$2',[item.market,item.symbol,asOf]);
   });
 }
 export async function scanItems(market:Market,count:number):Promise<Instrument[]>{

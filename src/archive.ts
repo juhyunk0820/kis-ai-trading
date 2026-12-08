@@ -11,7 +11,7 @@ const categories = [
 ];
 const reportCategory = "CASE WHEN kind IN ('market_brief','trade_review','portfolio_review','ax_market','ax_portfolio') THEN kind "
   + "WHEN kind IS NOT NULL THEN 'other' WHEN id LIKE 'R-CLOSE-KR-%' THEN 'kr_close' "
-  + "WHEN id LIKE 'R-CLOSE-US-%' THEN 'us_close' WHEN id LIKE 'R-KST-%' THEN 'scheduled' ELSE 'manual' END";
+  + "WHEN id LIKE 'R-CLOSE-US-%' THEN 'us_close' WHEN id LIKE 'R-KST-%' OR id LIKE 'R-SCH-%' THEN 'scheduled' ELSE 'manual' END";
 const questionStatus = "CASE WHEN status='pending' AND as_of < now()-interval '5 minutes' THEN 'interrupted' ELSE status END";
 const pageSize = 20;
 const timestampFormat = 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"';

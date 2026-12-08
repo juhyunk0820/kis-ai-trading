@@ -43,7 +43,8 @@ const marketView = (() => {
   function candidates(s) {
     const list = s.candidates.filter(x=>x.market===market);
     return panel("장전 판단",list.length ? list.slice(0,candidateCount).map(c=>
-      '<div class="row"><div>'+ticker(c.symbol,c.name||c.symbol)+'<small>'+esc(c.tradingDate+' · '+marketName(c.side)+' · '+c.reason)+'</small></div>'+
+      '<div class="row"><div>'+ticker(c.symbol,c.name||c.symbol)+'<small>'+(c.proposal?.status==="pending"?proposalBadge:classBadge(c.orderClass))+
+        esc(sourcePrefix(c)+c.tradingDate+' · '+marketName(c.side)+' · '+c.reason)+'</small></div>'+
       detailButton("candidate",c.id,"판단 근거")+'</div>').join("")+
       (list.length>candidateCount?'<button type="button" data-market-more>이전 판단 더 보기</button>':'') : note("이 시장에 저장된 장전 판단이 없습니다."));
   }
@@ -151,7 +152,8 @@ const marketView = (() => {
     const m=market,cur=overviews[m];
     if(cur?.loading||(cur&&Date.now()-cur.at<300000))return;
     overviews[m]={...cur,loading:true,at:cur?.at??0};
-    void request("/api/market-overview/"+m).then(data=>{overviews[m]={data,at:Date.now()};})
+    void Promise.all([request("/api/market-overview/"+m),request("/api/market-temperature?market="+m).catch(()=>null)])
+      .then(([data,temp])=>{overviews[m]={data,temp,at:Date.now()};})
       .catch(e=>{overviews[m]={...overviews[m],loading:false,error:e.message,at:Date.now()};}).finally(refreshView);
   }
   function refreshView() { if(page==="markets" && snapshot) draw(byId("data"),snapshot); }
@@ -224,5 +226,7 @@ const marketView = (() => {
     if(m!==market){leave();market=m;search="";matches=null;resultPage=0;candidateCount=6;const term=byId("marketTerm");if(term)term.value="";}
     openSymbol(symbol);
   }
-  return {draw,leave,reset,show};
+  /** The symbol on screen, for the AX panel's context ("이거 사줘"). */
+  const focus=()=>selected?{market,symbol:selected,name:(snapshot?.quotes||[]).find(q=>q.market===market&&q.symbol===selected)?.name||detail?.quote?.name||selected}:null;
+  return {draw,leave,reset,show,focus};
 })();

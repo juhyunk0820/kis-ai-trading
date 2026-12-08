@@ -24,15 +24,20 @@ import { MarketQuotes, TapeStrip } from "./MarketTape";
 import { MarketOverview } from "./MarketOverview";
 import { StrategyLab } from "./StrategyLab";
 import { SignalsView } from "./SignalsView";
+import { RecommendedView } from "./RecommendedView";
 import { GurusView } from "./GurusView";
 import { DisclosuresView } from "./DisclosuresView";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
+import { AxDock } from "./AxDock";
+import { NavGroup } from "./NavGroup";
+import { groupOpen, toggleGroup, visitGroup, type NavFold } from "./ui-motion";
 import { ArchiveView } from "./ArchiveView";
 import { ReportSettings } from "./ReportSettings";
 import { StrategySettings } from "./StrategySettings";
 import { AssetAllocation } from "./AssetAllocation";
 import { theme } from "./theme";
+import { OrderControls } from "./OrderControls";
 
 const number = (n: number | null | undefined) =>
   typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("ko-KR") : "—";
@@ -72,19 +77,26 @@ const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
 const menus = [
   "운용 데스크", "시그널", "포트폴리오", "보유 자산", "시장·후보", "공시 보드", "구루 포트폴리오",
-  "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
+  "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
 ] as const;
 type Page = (typeof menus)[number];
+// Page ids the server understands in the AX panel's screen context (same names as the web pages).
+const pageKey: Partial<Record<Page, string>> = {
+  "운용 데스크": "home", "시그널": "signals", "추천 전략": "recommended", "전략 만들기": "lab", "전략 보관함": "library", "전략 설정": "strategy",
+  "시장·후보": "markets", "포트폴리오": "portfolio", "보유 자산": "assets", "거래 일지": "journal", "AX·보고서": "ax", "운영·계좌": "account",
+  "구루 포트폴리오": "gurus", "공시 보드": "disclosures",
+};
 // Renewal IA: pages are grouped under the six top-level menus.
-const ownerPages = new Set<Page>(["시그널", "전략 만들기", "전략 보관함", "전략 설정"]);
+const ownerPages = new Set<Page>(["시그널", "추천 전략", "전략 만들기", "전략 보관함", "전략 설정"]);
 const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
   ["홈", ["운용 데스크"]],
   ["시그널", ["시그널"]],
-  ["전략", ["전략 만들기", "전략 보관함", "전략 설정"]],
+  ["전략", ["추천 전략", "전략 만들기", "전략 보관함", "전략 설정"]],
   ["시장", ["시장·후보", "공시 보드", "구루 포트폴리오"]],
   ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AX·보고서"]],
   ["설정", ["운영·계좌"]],
 ];
+const groupOfPage = (page: Page) => menuGroups.find(([, items]) => items.includes(page))?.[0];
 function Row({
   left,
   right,
@@ -320,12 +332,13 @@ function Dashboard({
     [error, setError] = useState("");
   const [selected, setSelected] = useState(""),
     [busy, setBusy] = useState(false),
-    [confirm, setConfirm] = useState(""),
     [archiveRevision, setArchiveRevision] = useState(0);
   const [axTab,setAxTab] = useState<"chat"|"reports">("chat");
   const [openedChatReport,setOpenedChatReport] = useState("");
   const [openedStrategy, setOpenedStrategy] = useState(false);
   const [focusedMenu, setFocusedMenu] = useState<Page | null>(null);
+  const [labOpen, setLabOpen] = useState<{ id: string; n: number } | null>(null);
+  const [navFold, setNavFold] = useState<NavFold>({ pinned: new Set(), folded: new Set() });
   const pageScroll = useRef<ScrollView>(null);
   useEffect(() => { pageScroll.current?.scrollTo({ y: 0, animated: false }); }, [page]);
   const [ownerAction, setOwnerAction] = useState<
@@ -370,8 +383,8 @@ function Dashboard({
   function change(to: Page) {
     if (to === "전략 설정") setOpenedStrategy(true);
     setPage(to);
+    setNavFold((fold) => visitGroup(fold, groupOfPage(to)));
     setSelected("");
-    setConfirm("");
     setOwnerAction(null);
     setVerification("");
     setNotice("");
@@ -380,21 +393,6 @@ function Dashboard({
   function failure(e: unknown) {
     if (e instanceof HttpError && e.status === 401) logout(e.message);
     else setError(e instanceof Error ? e.message : "요청 실패");
-  }
-  async function control() {
-    if (!confirm || busy) return;
-    setBusy(true);
-    try {
-      await request(session.base, "/api/control", session.token, {
-        action: confirm,
-      });
-      setConfirm("");
-      watcher.current?.refresh();
-    } catch (e) {
-      failure(e);
-    } finally {
-      setBusy(false);
-    }
   }
   async function mutate(path: string, payload: unknown, message: string) {
     if (busy) return;
@@ -492,7 +490,9 @@ function Dashboard({
                 (o.side.toLowerCase() === "buy" ? "매수" : "매도")
               }
               sub={
-                (o.origin === "owner_chat" ? "AX 오너 주문 " : "주문 ") +
+                (o.orderClass === "autonomous" ? "자율 · " : o.orderClass === "directed" ? "지시 · " : "") +
+                (o.origin === "owner_chat" ? "AX 주문 " : o.origin === "signal" ? "시그널 주문 " :
+                  o.source === "adopted" ? (o.strategyName || "채택 전략") + " 주문 " : o.source === "preopen" ? "장전 AI 주문 " : "주문 ") +
                 number(o.quantity) +
                 "주 · 체결 " +
                 number(o.filled) +
@@ -584,15 +584,23 @@ function Dashboard({
         <ScrollView style={s.navScroll} contentContainerStyle={s.navList}>
           {menuGroups.map(([group, items]) => {
             const shown = items.filter((item) => !ownerPages.has(item) || data?.canManageStrategy === true);
+            const current = groupOfPage(page);
             return shown.length === 0 ? null : (
-              <View key={group} style={s.navGroup}>
-                {!compact && <Text style={s.navGroupText}>{group}</Text>}
-                {shown.map((item) => (
+              <NavGroup
+                key={group}
+                title={group}
+                open={groupOpen(navFold, group, current)}
+                here={current === group}
+                pinned={navFold.pinned.has(group)}
+                onToggle={() => setNavFold((fold) => toggleGroup(fold, group, current))}
+              >
+                {(visible) => shown.map((item) => (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={item}
                     accessibilityState={{ selected: page === item }}
                     key={item}
+                    focusable={visible}
                     onFocus={() => setFocusedMenu(item)}
                     onBlur={() => setFocusedMenu(current => current === item ? null : current)}
                     onPress={() => change(item)}
@@ -604,7 +612,7 @@ function Dashboard({
                     </Text>
                   </Pressable>
                 ))}
-              </View>
+              </NavGroup>
             );
           })}
         </ScrollView>
@@ -670,7 +678,10 @@ function Dashboard({
               ) : null}
               {page === "운용 데스크" && home}
               {data.canManageStrategy === true && (page === "전략 만들기" || page === "전략 보관함") && (
-                <StrategyLab session={session} mode={page === "전략 보관함" ? "library" : "make"} onExpired={logout} onOpen={() => change("전략 만들기")} onSignals={() => change("시그널")} />
+                <StrategyLab session={session} mode={page === "전략 보관함" ? "library" : "make"} onExpired={logout} onOpen={() => change("전략 만들기")} onSignals={() => change("시그널")} openRequest={labOpen} />
+              )}
+              {data.canManageStrategy === true && page === "추천 전략" && (
+                <RecommendedView session={session} onExpired={logout} onOpenStrategy={(id) => { setLabOpen({ id, n: Date.now() }); change("전략 만들기"); }} />
               )}
               {page === "구루 포트폴리오" && <GurusView session={session} onExpired={logout} />}
               {page === "공시 보드" && <DisclosuresView session={session} onExpired={logout} />}
@@ -877,8 +888,8 @@ function Dashboard({
                     <Row left="홈 서버" right={session.base} />
                     <Row left="화면 수신" right={link} />
                     <Row
-                      left="신규 주문 허용 설정"
-                      right={data.running ? "허용" : "일시중지"}
+                      left="자율 주문"
+                      right={data.halted ? "비상 정지 중" : data.running ? "허용" : "일시중지"}
                     />
                     <Row
                       left="KIS API 키"
@@ -904,6 +915,8 @@ function Dashboard({
                     <Button secondary disabled={busy} onPress={saveTimes}>
                       예약 시각 저장
                     </Button>
+                    <Row left="AX로 만든 보고서 일정" sub="AX 대화에서 추가·삭제"
+                      right={data.reportPlans?.map((p) => p.text).join(" / ") || "없음"} />
                   </Box>
                   {data.mode === "live" && (
                     <Box title="실전 거래 권한">
@@ -925,43 +938,8 @@ function Dashboard({
                       )}
                     </Box>
                   )}
-                  <Box title="신규 주문 제어">
-                    <Text style={s.note}>
-                      중지를 요청해도 접수된 주문은 체결 상태를 계속 대조합니다.
-                    </Text>
-                    {confirm ? (
-                      <>
-                        <Text style={s.rowTitle}>
-                          {modes[data.mode]}에서 신규 주문을{" "}
-                          {confirm === "pause" ? "중지" : "재개"}할까요?
-                        </Text>
-                        <View style={s.chips}>
-                          <Button
-                            onPress={() => void control()}
-                            disabled={busy}
-                          >
-                            요청 확인
-                          </Button>
-                          <Button
-                            secondary
-                            onPress={() => setConfirm("")}
-                            disabled={busy}
-                          >
-                            취소
-                          </Button>
-                        </View>
-                      </>
-                    ) : (
-                      <Button
-                        secondary
-                        onPress={() =>
-                          setConfirm(data.running ? "pause" : "resume")
-                        }
-                      >
-                        {data.running ? "신규 주문 중지" : "신규 주문 재개"}
-                      </Button>
-                    )}
-                  </Box>
+                  <OrderControls data={data} session={session}
+                    onDone={(message) => { setNotice(message); watcher.current?.refresh(); }} onFailure={failure} />
                 </>
               )}
               {ownerAction && data.mode === "live" && (
@@ -1048,6 +1026,10 @@ function Dashboard({
           )}
         </ScrollView>
       </View>
+      {data && <AxDock session={session} owner={data.canManageStrategy === true} hidden={page === "AX·보고서"}
+        context={() => ({ page: pageKey[page] ?? "home", title: page })}
+        onNavigate={(to) => { if ((menus as readonly string[]).includes(to)) change(to as Page); }}
+        onOpenReport={(id) => { setOpenedChatReport(id); setAxTab("reports"); change("AX·보고서"); }} />}
     </View>
   );
 }
@@ -1119,13 +1101,11 @@ const s = StyleSheet.create({
   },
   narrowRail: { width: 133, paddingHorizontal: 9 },
   navScroll: { flex: 1, minHeight: 0 },
-  navList: { gap: 4, paddingTop: 20 },
+  navList: { gap: 6, paddingTop: 20 },
   navButton: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 5, borderWidth: 1, borderColor: "transparent" },
   activeNav: { backgroundColor: theme.selected },
   focusedNav: { borderColor: theme.focus },
   navText: { color: theme.muted, fontSize: 14 },
-  navGroup: { gap: 4, marginBottom: 8 },
-  navGroupText: { color: "#6f86a0", fontSize: 11, fontWeight: "700", paddingHorizontal: 12, paddingTop: 4 },
   activeNavText: { color: theme.mint, fontWeight: "700" },
   railFooter: { marginTop: "auto", paddingTop: 14, gap: 8 },
   railStatus: { color: theme.muted, fontSize: 12 },

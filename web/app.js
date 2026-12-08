@@ -8,6 +8,7 @@ const titles = {
   gurus: "구루 포트폴리오",
   disclosures: "공시 보드",
   signals: "시그널",
+  recommended: "추천 전략",
   lab: "전략 만들기",
   library: "전략 보관함",
   strategy: "전략 설정",
@@ -85,6 +86,21 @@ const gateNotes = {
   reduced: "AI 재량 매수 축소 · 최근 매수 성과가 기준 미달이라 수량을 절반으로 줄였습니다.",
   stopped: "AI 재량 매수 정지 · 주문하지 않고 성과 채점용으로만 기록합니다.",
 };
+// 주문 분류 (docs/order-classes.md): 자율 = AI·규칙이 정한 주문, 지시 = 오너가 정하거나 확인한 주문.
+const classNames = { autonomous: "자율", directed: "지시" };
+const classBadge = (c) =>
+  c ? '<span class="class-badge ' + esc(c) + '">' + esc(classNames[c] || c) + "</span>" : "";
+// 주문 출처: 장전 AI 판단, 채택 전략 이름, AX 대화, 시그널 채택.
+const sourceText = (x) =>
+  x.origin === "owner_chat" ? "AX" : x.origin === "signal" ? "시그널" :
+  x.source === "adopted" ? x.strategyName || "채택 전략" : x.source === "preopen" ? "장전 AI" : "";
+const sourcePrefix = (x) => (sourceText(x) ? sourceText(x) + " · " : "");
+const proposalBadge = '<span class="class-badge proposal">제안</span>';
+const proposalTitles = { alert: "채택 전략 알림", budget: "전략 예산 초과 제안" };
+const proposalStates = { pending: "확인 대기", accepted: "확인함 · 지시 주문", dismissed: "거절함" };
+const pendingProposals = (s) => (s.candidates || []).filter((c) => c.proposal?.status === "pending");
+const limitText = (v, market) =>
+  v == null ? "제한 없음" : fmt(v) + (market === "US" ? " USD" : market === "%" ? "%" : "원");
 const panel = (title, body, action = "") =>
   '<section class="panel"><div class="panel-head"><h2>' +
   esc(title) +
@@ -208,12 +224,14 @@ function signOut() {
   strategyEditor.reset();
   labView.reset();
   signalsView.reset();
+  recommendView.reset();
   gurusView.reset();
   disclosuresView.reset();
   marketView.reset();
   archiveView.reset();
   byId("archive").hidden = true;
   chatView.reset();
+  axDock.reset();
   page = "home";
   dirty = false;
   loading = false;
@@ -251,6 +269,7 @@ async function login(path, body) {
     navigate("home");
     connect(epoch);
     await refresh();
+    if (snapshot) axDock.start(snapshot);
     checkpoint = setInterval(refresh, 30000);
   } catch (e) {
     feedback(e.message, true);
@@ -343,27 +362,77 @@ async function refresh() {
   }
 }
 // Renewal IA: pages are grouped under the six top-level menus.
-const ownerPages = new Set(["signals", "strategy", "lab", "library"]);
+const ownerPages = new Set(["signals", "recommended", "strategy", "lab", "library"]);
 // Pages that draw their own section instead of the shared data/actions area.
 const ownSection = new Set([...ownerPages, "gurus", "disclosures"]);
 const menuGroups = [
   ["홈", ["home"]],
   ["시그널", ["signals"]],
-  ["전략", ["lab", "library", "strategy"]],
+  ["전략", ["recommended", "lab", "library", "strategy"]],
   ["시장", ["markets", "disclosures", "gurus"]],
   ["내 투자", ["portfolio", "assets", "journal", "ax"]],
   ["설정", ["account"]],
 ];
+// Sidebar groups fold away so the menu fits without scrolling. Hovering a group header opens it for a moment;
+// clicking it pins it open (kept across visits) or folds it again. The group of the current page opens on its own
+// until it is folded by hand.
+const navPinned = new Set(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem("kis.nav.pinned") || "[]");
+    } catch {
+      return [];
+    }
+  })(),
+);
+const navFolded = new Set();
+const groupOf = (key) => menuGroups.find(([, keys]) => keys.includes(key))?.[0];
+const groupOpen = (group) => navPinned.has(group) || (groupOf(page) === group && !navFolded.has(group));
+function toggleGroup(button) {
+  const group = button.dataset.navGroup;
+  const section = button.parentElement;
+  if (groupOpen(group)) {
+    navPinned.delete(group);
+    if (groupOf(page) === group) navFolded.add(group);
+    // Folding under the pointer must not be undone by the hover rule until the pointer leaves.
+    section.classList.add("hush");
+    section.addEventListener("mouseleave", () => section.classList.remove("hush"), { once: true });
+  } else {
+    navPinned.add(group);
+    navFolded.delete(group);
+  }
+  try {
+    localStorage.setItem("kis.nav.pinned", JSON.stringify([...navPinned]));
+  } catch {}
+  const open = groupOpen(group);
+  section.classList.toggle("open", open);
+  section.classList.toggle("pinned", navPinned.has(group));
+  button.setAttribute("aria-expanded", String(open));
+}
 function drawMenu() {
   const allowed = (key) => !ownerPages.has(key) || snapshot?.canManageStrategy === true;
   byId("menu").innerHTML = menuGroups
-    .map(([group, keys]) => {
+    .map(([group, keys], n) => {
       const items = keys.filter(allowed);
       if (!items.length) return "";
+      const open = groupOpen(group);
+      const here = items.includes(page);
       return (
-        '<p class="nav-group">' +
+        '<div class="nav-section' +
+        (open ? " open" : "") +
+        (navPinned.has(group) ? " pinned" : "") +
+        (here ? " here" : "") +
+        '"><button type="button" class="nav-group" data-nav-group="' +
         esc(group) +
-        "</p>" +
+        '" aria-expanded="' +
+        open +
+        '" aria-controls="nav-items-' +
+        n +
+        '"><span>' +
+        esc(group) +
+        '</span><i class="nav-chevron" aria-hidden="true"></i></button><div class="nav-items" id="nav-items-' +
+        n +
+        '"><div>' +
         items
           .map(
             (key) =>
@@ -375,23 +444,32 @@ function drawMenu() {
               esc(titles[key]) +
               "</button>",
           )
-          .join("")
+          .join("") +
+        "</div></div></div>"
       );
     })
     .join("");
+}
+/** What the owner is looking at, sent with questions from the floating AX panel. */
+function screenContext() {
+  const symbol = page === "markets" ? marketView.focus() : null;
+  return { page, title: titles[page], ...(symbol || {}) };
 }
 function navigate(to) {
   if (!Object.hasOwn(titles, to) || (ownerPages.has(to) && snapshot?.canManageStrategy !== true)) return;
   if (page === "markets" && to !== page) marketView.leave();
   page = to;
+  navFolded.delete(groupOf(page));
   byId("marketIndices").hidden = page !== "markets";
   byId("archive").hidden = page !== "ax";
   byId("chatPage").hidden = page !== "ax";
+  axDock.page(page);
   byId("heading").textContent = titles[page];
   drawMenu();
   byId("strategy").hidden = page !== "strategy";
   byId("lab").hidden = page !== "lab" && page !== "library";
   byId("signals").hidden = page !== "signals";
+  byId("recommended").hidden = page !== "recommended";
   byId("gurus").hidden = page !== "gurus";
   byId("disclosures").hidden = page !== "disclosures";
   byId("data").hidden = ownSection.has(page);
@@ -399,6 +477,7 @@ function navigate(to) {
   if (page === "strategy") strategyEditor.open();
   if (page === "lab" || page === "library") void labView.open(page);
   if (page === "signals") signalsView.open();
+  if (page === "recommended") recommendView.open();
   if (page === "gurus") gurusView.open();
   if (page === "disclosures") disclosuresView.open();
   drawData();
@@ -506,8 +585,10 @@ function home(s) {
     ) +
     panel(
       "운용 상태",
-      row("신규 주문", "주문 허용 설정", s.running ? "허용" : "일시중지") +
+      (s.halted ? row("비상 정지", "모든 신규 주문", "정지 중") : "") +
+        row("자율 주문", "AI가 정한 주문", s.running ? "허용" : "일시중지") +
         row("장전 후보", "국내·미국", s.candidates.length + "건") +
+        (pendingProposals(s).length ? row("자율 주문 제안", "위임 한도 초과 · 확인 대기", pendingProposals(s).length + "건") : "") +
         row("최근 평가서", "", s.reports[0]?.title || "발행 대기"),
       go("account", "계좌 관리"),
     ) +
@@ -589,7 +670,7 @@ function journal(s) {
             ["종목", "구분", "주문 / 체결", "상태", "상세"],
             s.orders.map((o) => [
               esc(o.symbol),
-              esc((o.origin === "owner_chat" ? "AX 오너 · " : "") + marketName(o.side)),
+              classBadge(o.orderClass) + esc(sourcePrefix(o) + marketName(o.side)),
               esc(fmt(o.quantity) + " / " + fmt(o.filled)),
               esc(states[o.status] || o.status),
               detailButton("order", o.id, "주문 열기"),
@@ -630,7 +711,9 @@ function account(s) {
         row("KIS API 키", "", s.ready ? "등록됨" : "등록 대기") +
         row("최근 계좌 조회", "", s.asOf ? clock(s.asOf) : "조회 대기") +
         row("OpenAI API 키", "", s.axReady ? "등록됨" : "등록 대기") +
-        row("신규 주문 허용 설정", "", s.running ? "허용" : "일시중지") +
+        row("자율 주문", "AI가 정한 주문", s.running ? "허용" : "일시중지") +
+        row("비상 정지", "모든 신규 주문", s.halted ? "정지 중" : "해제") +
+        (s.mode === "live" ? row("실전 자율 운용", "건별 승인 없이 위임 한도 안에서", s.autonomousLive ? "켜짐" : "꺼짐") : "") +
         status("trading-KR", "국내 판단·주문 최근 상태") +
         status("trading-US", "미국 판단·주문 최근 상태") +
         status("report-model", "보고서 작업 최근 상태"),
@@ -642,6 +725,7 @@ function account(s) {
         "한국 시간",
         (s.reportTimes || []).join(", ") || "추가 예약 없음",
       ) +
+        row("AX로 만든 보고서 일정", "AX 대화에서 추가·삭제", (s.reportPlans || []).map((p) => p.text).join(" / ") || "없음") +
         (s.state || [])
           .filter((x) => x.key !== "fixture-seeded")
           .slice(0, 12)
@@ -693,14 +777,51 @@ function drawActions() {
     html =
       '<div class="grid">' +
       panel(
-        "신규 주문 제어",
-        note("접수된 주문의 체결 상태는 중지 중에도 대조합니다.") +
+        "주문 제어",
+        note("자율 주문 일시중지는 AI가 정한 주문만 멈춥니다. 비상 정지는 대화로 지시한 주문까지 모든 신규 주문을 멈춥니다. 접수된 주문의 체결 대사는 계속합니다.") +
+          '<div class="controls">' +
           detailButton(
             "control",
             s.running ? "pause" : "resume",
-            s.running ? "신규 주문 중지" : "신규 주문 재개",
-          ),
+            s.running ? "자율 주문 일시중지" : "자율 주문 재개",
+          ) +
+          detailButton("control", s.halted ? "unhalt" : "halt", s.halted ? "비상 정지 해제" : "비상 정지") +
+          "</div>",
       ) +
+      (s.mandate
+        ? panel(
+            "운용 위임 한도",
+            note("자율 주문은 건별 승인 없이 이 한도 안에서만 나갑니다. 넘는 주문은 제안으로 남습니다.") +
+              row("위임 시장", "", (s.mandate.markets || []).map(marketName).join(" · ") || "없음") +
+              row("1건 최대", "국내 · 미국", limitText(s.mandate.orderMax.KR, "KR") + " · " + limitText(s.mandate.orderMax.US, "US")) +
+              row("하루 매수 최대", "국내 · 미국", limitText(s.mandate.dailyBuyMax.KR, "KR") + " · " + limitText(s.mandate.dailyBuyMax.US, "US")) +
+              row("종목당 최대 비중", "매수 후 순자산 대비", limitText(s.mandate.maxWeightPct, "%")) +
+              row("하루 손실 한도", "도달하면 그날 자율 매수 중지", s.mandate.dailyLossPct == null ? "제한 없음" : "-" + fmt(s.mandate.dailyLossPct) + "%") +
+              (s.mode === "live"
+                ? row("실전 자율 운용", "", s.autonomousLive ? "켜짐" : "꺼짐 · 자율 주문도 건별 승인")
+                : ""),
+            s.canManageStrategy
+              ? detailButton("mandate", "", "한도 수정") +
+                  (s.mode === "live" && s.liveEnabled
+                    ? detailButton("autolive", s.autonomousLive ? "off" : "on", s.autonomousLive ? "실전 자율 운용 끄기" : "실전 자율 운용 켜기")
+                    : "")
+              : "",
+          )
+        : "") +
+      (pendingProposals(s).length
+        ? panel(
+            "자율 주문 제안",
+            pendingProposals(s)
+              .map((c) =>
+                row(
+                  c.name + " " + marketName(c.side) + " " + fmt(c.quantity) + "주",
+                  c.proposal.reason,
+                  c.tradingDate,
+                ) + detailButton("candidate", c.id, "검토"),
+              )
+              .join(""),
+          )
+        : "") +
       panel(
         "추가 일반 평가서 예약",
         form(
@@ -827,14 +948,62 @@ function details(kind, id) {
     return;
   }
   if (kind === "control") {
+    const controlText = {
+      pause: ["자율 주문 일시중지", "AI가 정한 자율 주문을 멈춥니다. 대화로 지시한 주문과 채택한 시그널은 계속 나갑니다."],
+      resume: ["자율 주문 재개", "장전 판단과 자율 주문을 다시 허용합니다."],
+      halt: ["비상 정지", "자율·지시를 가리지 않고 모든 신규 주문을 멈춥니다. 접수된 주문의 체결 대사는 계속합니다."],
+      unhalt: ["비상 정지 해제", "지시 주문을 다시 받습니다. 자율 주문은 자율 주문 허용 설정을 따릅니다."],
+    }[id];
+    if (!controlText) return;
     dialog(
-      "신규 주문 " + (id === "pause" ? "중지" : "재개"),
+      controlText[0],
       row("계좌 환경", "", modes[s.mode]) +
-        form(
-          "control",
-          note("이 계좌에 적용할 운영 변경을 확인하세요."),
-          "변경 확인",
-        ),
+        form("control", note(controlText[1]), "변경 확인"),
+      { kind, id },
+    );
+    return;
+  }
+  if (kind === "mandate" && s.mandate) {
+    const m = s.mandate;
+    const amount = (label, name, value, step) =>
+      input(label, name, "number", value ?? "", 'min="0" step="' + step + '" placeholder="비우면 제한 없음"');
+    const market = (code) =>
+      '<label><input type="checkbox" name="market' + code + '"' + (m.markets.includes(code) ? " checked" : "") + "> " +
+      esc(marketName(code)) + "</label>";
+    dialog(
+      "운용 위임 한도",
+      form(
+        "mandate",
+        note("자율 주문(장전 AI)이 건별 승인 없이 나갈 수 있는 범위입니다. 빈칸은 제한 없음입니다." +
+          (s.mode === "live" ? " 실전 자율 운용 중에는 위임 시장의 금액 한도와 하루 손실 한도를 비울 수 없습니다." : "")) +
+          '<div class="checks">' + market("KR") + market("US") + "</div>" +
+          '<div class="split-fields">' +
+          amount("국내 1건 최대 (원)", "krOrderMax", m.orderMax.KR, "1") +
+          amount("국내 하루 매수 최대 (원)", "krDailyBuyMax", m.dailyBuyMax.KR, "1") +
+          amount("미국 1건 최대 (USD)", "usOrderMax", m.orderMax.US, "0.01") +
+          amount("미국 하루 매수 최대 (USD)", "usDailyBuyMax", m.dailyBuyMax.US, "0.01") +
+          amount("종목당 최대 비중 (%)", "maxWeightPct", m.maxWeightPct, "0.1") +
+          amount("하루 손실 한도 (%)", "dailyLossPct", m.dailyLossPct, "0.1") +
+          "</div>" +
+          (s.mode === "live" ? password() : ""),
+        "한도 저장",
+      ),
+      { kind, id, version: m.version },
+    );
+    return;
+  }
+  if (kind === "autolive" && s.mode === "live") {
+    const on = id === "on";
+    dialog(
+      on ? "실전 자율 운용 켜기" : "실전 자율 운용 끄기",
+      form(
+        "autolive",
+        note(on
+          ? "켜면 장전 AI의 실전 주문이 건별 승인 없이 위임 한도 안에서 바로 나갑니다. 한도를 넘는 주문은 제안으로 남습니다."
+          : "끄면 실전 자율 주문은 다시 건별 비밀번호 승인을 받아야 나갑니다.") +
+          password(),
+        on ? "켜기 확인" : "끄기 확인",
+      ),
       { kind, id },
     );
     return;
@@ -915,6 +1084,10 @@ function details(kind, id) {
         marketName(rec.market) + " · " + rec.symbol,
       ) +
       row("거래일", marketName(rec.side), rec.tradingDate) +
+      row("주문 구분", rec.orderClass === "autonomous" ? (rec.source === "adopted" ? "채택 전략이 정한 주문 · 위임 한도 안에서 전송" : "AI가 정한 주문 · 위임 한도 안에서 전송") : "오너가 정했거나 확인한 주문", classNames[rec.orderClass] || "—") +
+      (rec.proposal
+        ? row(proposalTitles[rec.proposal.code] || "자율 주문 제안", rec.proposal.reason, proposalStates[rec.proposal.status] || rec.proposal.status)
+        : "") +
       (rec.strategyVersion == null ? "" : row("적용 전략", marketName(rec.market), "v" + rec.strategyVersion)) +
       row("수량", "", fmt(rec.quantity) + "주") +
       row(
@@ -922,13 +1095,25 @@ function details(kind, id) {
         "",
         fmt(rec.price) + " " + (rec.market === "US" ? "USD" : "KRW"),
       ) +
+      (rec.price == null ? "" : row("주문금액", "수수료 전", fmt(rec.price * rec.quantity) + " " + (rec.market === "US" ? "USD" : "KRW"))) +
       "<p>" +
       esc(rec.reason) +
       "</p>" +
       (rec.feedbackNote ? note("반영한 피드백 · " + rec.feedbackNote) : "") +
       (gateNotes[rec.aiGate] ? note(gateNotes[rec.aiGate]) : "") +
       refList(rec.evidence);
+    const proposalOpen = rec.proposal?.status === "pending";
+    if (proposalOpen && s.canManageStrategy)
+      html +=
+        form(
+          "proposal-accept",
+          note("확인하면 지시 주문이 되어 위임 한도와 상관없이 이 조건으로 전송됩니다.") +
+            (s.mode === "live" ? password() : ""),
+          "제안 확인 · 주문",
+        ) + form("proposal-dismiss", "", "제안 거절");
     if (
+      !proposalOpen &&
+      !(s.autonomousLive && rec.orderClass === "autonomous") &&
       s.mode === "live" &&
       s.liveEnabled &&
       rec.price > 0 &&
@@ -989,6 +1174,39 @@ async function submitAction(event) {
       case "control":
         path = "control";
         body = { action: ctx.id };
+        break;
+      case "mandate": {
+        // Empty means no limit; anything else must be a positive number ("-" must not become "no limit").
+        const amount = (v) => {
+          if (v === "" || v == null) return null;
+          const x = Number(String(v).replaceAll(",", ""));
+          if (!Number.isFinite(x) || x <= 0) throw Error("한도는 0보다 큰 숫자이거나 비워 두어야 합니다.");
+          return x;
+        };
+        path = "mandate";
+        body = {
+          expectedVersion: ctx.version,
+          markets: ["KR", "US"].filter((m) => values["market" + m] === "on"),
+          orderMax: { KR: amount(values.krOrderMax), US: amount(values.usOrderMax) },
+          dailyBuyMax: { KR: amount(values.krDailyBuyMax), US: amount(values.usDailyBuyMax) },
+          maxWeightPct: amount(values.maxWeightPct),
+          dailyLossPct: amount(values.dailyLossPct),
+          ...(s.mode === "live" ? { password: values.password } : {}),
+        };
+        break;
+      }
+      case "autolive":
+        path = "autonomous-live";
+        body = { enabled: ctx.id === "on", password: values.password };
+        break;
+      case "proposal-accept":
+      case "proposal-dismiss":
+        path = "proposals";
+        body = {
+          candidateId: ctx.id,
+          decision: type === "proposal-accept" ? "accept" : "dismiss",
+          ...(s.mode === "live" && type === "proposal-accept" ? { password: values.password } : {}),
+        };
         break;
       case "report":
         path = "report";
@@ -1083,7 +1301,8 @@ document.addEventListener("click", (event) => {
     assetCurrency=el.dataset.assetCurrency;
     drawData();
     document.querySelector('button[data-asset-currency][aria-pressed="true"]')?.focus({preventScroll:true});
-  } else if (el.dataset.page) navigate(el.dataset.page);
+  } else if (el.dataset.navGroup) toggleGroup(el);
+  else if (el.dataset.page) navigate(el.dataset.page);
   else if (el.dataset.detail) details(el.dataset.detail, el.dataset.key);
 });
 byId("auth").onsubmit = (e) => {

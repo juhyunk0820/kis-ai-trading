@@ -7,6 +7,7 @@ export class LabError extends Error {
   status: number;
   constructor(message: string, status = 400) { super(message); this.status = status; }
 }
+import { isLowGrade, nextStep } from './strategy-next.ts';
 const statuses = ['draft', 'verified', 'signal', 'paused', 'archived'];
 
 function checkRules(rules: unknown, market: 'KR' | 'US') {
@@ -34,7 +35,7 @@ export async function createStrategy(c: Client, input: { name?: unknown; market?
 }
 
 /** Rule or prompt changes make a new version; name, status and pin change in place. */
-export async function updateStrategy(c: Client, id: string, input: { name?: unknown; prompt?: unknown; rules?: unknown; status?: unknown; pinned?: unknown; expectedVersion?: unknown; signalSymbols?: unknown }) {
+export async function updateStrategy(c: Client, id: string, input: { name?: unknown; prompt?: unknown; rules?: unknown; status?: unknown; pinned?: unknown; expectedVersion?: unknown; signalSymbols?: unknown; confirmLowGrade?: unknown }) {
   const current = await readStrategy(c, id);
   const name = text(input.name, 80, '이름');
   if (input.status !== undefined && !statuses.includes(input.status as string)) throw new LabError('상태 값이 올바르지 않습니다.');
@@ -44,6 +45,9 @@ export async function updateStrategy(c: Client, id: string, input: { name?: unkn
     throw new LabError('시그널 종목은 종목 코드 30개 이하로 입력하세요.');
   if (input.status === 'signal' && !(symbols as string[] | undefined)?.length && !current.signalSymbols.length && !current.runs.length)
     throw new LabError('시그널로 켜려면 종목을 정하거나 먼저 백테스트를 실행하세요.');
+  // Grade-consistent switch: a D·E·F latest result turns on only when the owner confirmed it on screen.
+  if (input.status === 'signal' && current.status !== 'signal' && isLowGrade(current.runs[0]?.grade) && input.confirmLowGrade !== true)
+    throw new LabError('최근 백테스트 신뢰도가 ' + current.runs[0].grade + '입니다. 그래도 켜려면 화면에서 위험을 확인하세요.', 409);
   let version = current.version;
   if (input.rules !== undefined || input.prompt !== undefined) {
     if (input.expectedVersion !== current.version) throw new LabError('다른 곳에서 전략이 바뀌었습니다. 새로 불러온 뒤 다시 저장하세요.', 409);
@@ -70,7 +74,9 @@ export async function readStrategy(c: Client, id: string) {
     `SELECT id::text,version,symbol,from_day::text AS "from",to_day::text AS "to",grade,score,summary,created_at AS "createdAt"
      FROM backtest_runs WHERE strategy_id=$1 ORDER BY created_at DESC LIMIT 30`, [id]);
   const latest = versions[0];
-  return { id: s.id, name: s.name, market: s.market, source: s.source, status: s.status, pinned: s.pinned, signalSymbols: s.signal_symbols, pausedReason: s.paused_reason, createdAt: s.created_at, updatedAt: s.updated_at,
+  const { rows: [allocation] } = await c.query(
+    `SELECT mode,budget_pct::float8 AS "budgetPct",max_positions AS "maxPositions",adopted_at AS "adoptedAt" FROM strategy_allocations WHERE strategy_id=$1`, [id]);
+  return { allocation: allocation ?? null, id: s.id, name: s.name, market: s.market, source: s.source, status: s.status, pinned: s.pinned, signalSymbols: s.signal_symbols, pausedReason: s.paused_reason, createdAt: s.created_at, updatedAt: s.updated_at,
     version: latest.version, prompt: latest.prompt, rules: latest.rules,
     versions: versions.map((v) => ({ version: v.version, createdAt: v.created_at })), runs };
 }
@@ -80,13 +86,27 @@ export async function listStrategies(c: Client) {
   const { rows } = await c.query(
     `SELECT s.id::text,s.name,s.market,s.source,s.status,s.pinned,s.signal_symbols AS "signalSymbols",s.paused_reason AS "pausedReason",s.updated_at AS "updatedAt",v.version,v.rules,
        r.id::text AS "runId",r.symbol,r.grade,r.score,r.summary,r.created_at AS "testedAt",k.status AS "scoreStatus",
-       (SELECT count(*)::int FROM strategy_proposals p WHERE p.strategy_id=s.id AND p.status='pending') AS "pendingProposals"
+       (SELECT count(*)::int FROM strategy_proposals p WHERE p.strategy_id=s.id AND p.status='pending') AS "pendingProposals",
+       rc.status AS "recommendStatus",rc.basket_label AS "basketLabel",rc.demote_reason AS "demoteReason",
+       rc.result->'validate'->>'returnPct' AS "validatePct",rc.result->'hold'->'validate'->>'returnPct' AS "validateHoldPct",(rc.result->>'trades')::int AS "recommendTrades",
+       r.result->'grade'->'checks' AS "checks",(r.result->'metrics'->>'trades')::int AS "trades",
+       CASE WHEN al.strategy_id IS NOT NULL THEN jsonb_build_object('mode',al.mode,'budgetPct',al.budget_pct,'maxPositions',al.max_positions) END AS "allocation"
      FROM strategies s
+     LEFT JOIN recommended_strategies rc ON rc.strategy_id=s.id
+     LEFT JOIN strategy_allocations al ON al.strategy_id=s.id
      CROSS JOIN LATERAL (SELECT version,rules FROM strategy_versions WHERE strategy_id=s.id ORDER BY version DESC LIMIT 1) v
      LEFT JOIN LATERAL (SELECT * FROM backtest_runs WHERE strategy_id=s.id ORDER BY created_at DESC LIMIT 1) r ON true
      LEFT JOIN LATERAL (SELECT status FROM strategy_scorecards WHERE strategy_id=s.id AND version=v.version ORDER BY day DESC LIMIT 1) k ON true
      ORDER BY s.pinned DESC, s.updated_at DESC LIMIT 200`);
-  return rows;
+  // 추천 = promoted by the recommendation engine (even after demotion); 내 전략 = everything the owner made.
+  return rows.map((row) => {
+    const { checks, trades, recommendStatus, basketLabel, demoteReason, validatePct, validateHoldPct, recommendTrades, ...s } = row;
+    const split = (checks as { label: string; state: 'pass' | 'warn' | 'fail' }[] | null)?.find((x) => x.label === '학습·검증 구간')?.state ?? null;
+    const num = (v: string | null) => (v == null ? null : Number(v));
+    const recommend = recommendStatus ? { status: recommendStatus, basket: basketLabel, demoteReason, validatePct: num(validatePct), holdPct: num(validateHoldPct), trades: recommendTrades } : null;
+    return { ...s, kind: recommend ? 'recommended' : 'mine', recommend,
+      next: nextStep({ status: s.status, grade: s.grade, trades, split, scoreStatus: s.scoreStatus, recommend, adopted: s.allocation }) };
+  });
 }
 
 export async function loadBars(c: Client, market: 'KR' | 'US', symbol: string, years: number): Promise<Bar[]> {

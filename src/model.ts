@@ -20,6 +20,54 @@ export class ModelRequestError extends Error {
     this.retrySeconds = quota || [401, 403, 404].includes(status) ? 900 : 60;
   }
 }
+/** One model request, as the role registry (src/ai-roles.ts) records it. */
+export type ModelCallRecord = {
+  task: string; model: string; ms: number; ok: boolean; error?: string; inputTokens?: number; outputTokens?: number;
+};
+/**
+ * How tasks map to models. The role registry installs this in the server: each task (the schema name) belongs to a role,
+ * and the owner may set a model per role. Without it (tests, scripts) the registered key's model is used and nothing is recorded.
+ */
+export type ModelRouting = { model(task: string, fallback: string): Promise<string>; record(r: ModelCallRecord): Promise<void> };
+let routing: ModelRouting | null = null;
+export function setModelRouting(r: ModelRouting | null) { routing = r; }
+
+async function respond(key: ModelKey, task: string, body: Record<string, unknown>, fetcher: typeof fetch) {
+  const model = routing ? await routing.model(task, key.model).catch(() => key.model) : key.model;
+  const started = Date.now();
+  const record = (r: Omit<ModelCallRecord, 'task' | 'model' | 'ms'>) =>
+    routing?.record({ task, model, ms: Date.now() - started, ...r }).catch(() => {});
+  try {
+    const result = await fetcher('https://api.openai.com/v1/responses', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(75_000),
+      headers: { Authorization: 'Bearer ' + key.apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, store: false, ...body }),
+    });
+    if (!result.ok) {
+      const error = await result.json().catch(() => null);
+      throw new ModelRequestError(result.status, error?.error?.code);
+    }
+    const r = await result.json();
+    if (r.status !== 'completed' || !Array.isArray(r.output)) throw Error('완료된 모델 결과가 없습니다.');
+    await record({ ok: true, inputTokens: r.usage?.input_tokens, outputTokens: r.usage?.output_tokens });
+    return r.output as { type: string; [k: string]: unknown }[];
+  } catch (e) {
+    await record({ ok: false, error: e instanceof Error ? e.message.slice(0, 200) : '오류' });
+    throw e;
+  }
+}
+function outputJson(output: { type: string; [k: string]: unknown }[]) {
+  const t = output
+    .filter((v) => v.type === 'message')
+    .flatMap((v) => v.content as { type: string; text?: string }[])
+    .filter((v) => v.type === 'output_text')
+    .map((v) => v.text)
+    .join('');
+  if (!t) throw Error('모델 답변 대기');
+  return JSON.parse(t);
+}
 export async function askModel(
   key: ModelKey,
   name: string,
@@ -28,31 +76,55 @@ export async function askModel(
   input: unknown,
   fetcher: typeof fetch = fetch,
 ) {
-  const result = await fetcher('https://api.openai.com/v1/responses', {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(75_000),
-    headers: { Authorization: 'Bearer ' + key.apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: key.model,
-      store: false,
+  return outputJson(await respond(key, name, {
+    instructions,
+    input: JSON.stringify(input),
+    text: { format: { type: 'json_schema', name, strict: true, schema } },
+  }, fetcher));
+}
+
+export type ModelTool = { name: string; description: string; parameters: unknown };
+export type ModelToolCall = { name: string; arguments: string; callId: string };
+/**
+ * askModel with function tools: the model may call tools for up to maxRounds rounds, then must answer in the schema.
+ * Requests are stateless (store false), so each round sends the whole exchange back, reasoning items included
+ * (encrypted, so the model keeps its reasoning between tool calls).
+ */
+export async function askModelWithTools(
+  key: ModelKey,
+  name: string,
+  schema: Schema,
+  instructions: string,
+  input: unknown,
+  tools: ModelTool[],
+  call: (c: ModelToolCall) => Promise<string>,
+  { maxRounds = 5, fetcher = fetch }: { maxRounds?: number; fetcher?: typeof fetch } = {},
+) {
+  const items: unknown[] = [{ role: 'user', content: JSON.stringify(input) }];
+  const fnTools = tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: false }));
+  let include: string[] | undefined = ['reasoning.encrypted_content'];
+  for (let round = 0; ; round++) {
+    const body = {
       instructions,
-      input: JSON.stringify(input),
+      input: items,
+      ...(fnTools.length ? { tools: fnTools, tool_choice: round >= maxRounds ? 'none' : 'auto' } : {}),
       text: { format: { type: 'json_schema', name, strict: true, schema } },
-    }),
-  });
-  if (!result.ok) {
-    const body = await result.json().catch(() => null);
-    throw new ModelRequestError(result.status, body?.error?.code);
+    };
+    let output;
+    try {
+      output = await respond(key, name, include ? { ...body, include } : body, fetcher);
+    } catch (e) {
+      // A model without reasoning may refuse the reasoning include: ask once more without it.
+      if (!(e instanceof ModelRequestError && e.upstreamStatus === 400 && include && round === 0)) throw e;
+      include = undefined;
+      output = await respond(key, name, body, fetcher);
+    }
+    const calls = output.filter((v) => v.type === 'function_call');
+    if (!calls.length || round >= maxRounds) return outputJson(output);
+    items.push(...output);
+    for (const c of calls) {
+      const result = await call({ name: String(c.name), arguments: String(c.arguments ?? '{}'), callId: String(c.call_id) });
+      items.push({ type: 'function_call_output', call_id: c.call_id, output: result });
+    }
   }
-  const r = await result.json();
-  if (r.status !== 'completed' || !Array.isArray(r.output)) throw Error('완료된 모델 결과가 없습니다.');
-  const t = r.output
-    .filter((v: { type: string }) => v.type === 'message')
-    .flatMap((v: { content: { type: string; text?: string }[] }) => v.content)
-    .filter((v: { type: string }) => v.type === 'output_text')
-    .map((v: { text: string }) => v.text)
-    .join('');
-  if (!t) throw Error('모델 답변 대기');
-  return JSON.parse(t);
 }

@@ -3,13 +3,13 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from "react-native";
 import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
-import { groupLines, pct, sample, type Rules } from "./strategy-lab-text";
+import { adoptInput, allocationLine, modeNames, type Allocation, filterLibrary, gradeFilters, groupLines, isLowGrade, kindFilters, nextNames, pct, recommendLine, sample, type Next, type Recommend, type Rules } from "./strategy-lab-text";
 import { parseSymbols } from "./signals-text";
 import { compareRows, decisionLine, pathColumns, proposalNames, proposalRows, proposalTitle, scoreKpis, scoreNames, type Proposal, type ScoreCard, type ScoreStatus } from "./scorecard-text";
 
 // 전략 만들기 and 전략 보관함, matching web/lab.js. The server engine computes every number.
 type Draft = { id?: string; version?: number; saved?: string; name: string; rules: Rules; prompt: string; questions: string[]; model?: string; status?: string; signalSymbols?: string[];
-  scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[] };
+  scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[]; allocation?: Allocation | null };
 type Check = { label: string; state: "pass" | "warn" | "fail"; detail: string };
 type Run = {
   id: string; symbol: string; name: string; market: "KR" | "US"; version: number; from: string; to: string; bars: number;
@@ -19,19 +19,20 @@ type Run = {
   others: { symbol: string; name: string; totalReturnPct: number; buyHoldPct: number; trades: number }[];
   monteCarlo: { returnPct: { p5: number; p50: number; p95: number }; lossProbabilityPct: number } | null;
   assumptions: { capital: number; costs: { buyPct: number; sellPct: number; sellTaxPct: number; slippagePct: number } };
-  explanation?: { verdict: string; tone: "good" | "mixed" | "weak"; points: string[]; cautions: string[] };
+  explanation?: { verdict: string; tone: "good" | "mixed" | "weak"; points: string[]; cautions: string[]; next?: Next };
   aiCommentary?: AiCommentary | null;
 };
 type AiCommentary = { summary: string; strengths: string[]; weaknesses: string[]; tryNext: string[]; model: string; createdAt: string };
 type Item = { id: string; name: string; market: "KR" | "US"; status: string; pinned: boolean; version: number; runId: string | null; grade: string | null;
-  scoreStatus?: ScoreStatus | null; pausedReason?: string | null; pendingProposals?: number;
+  scoreStatus?: ScoreStatus | null; pausedReason?: string | null; pendingProposals?: number; kind?: "recommended" | "mine"; recommend?: Recommend | null; next?: Next; allocation?: Allocation | null;
   summary: { name?: string; totalReturnPct: number; maxDrawdownPct: number; trades: number } | null };
 const statusNames: Record<string, string> = { draft: "초안", verified: "검증됨", signal: "시그널 켜짐", paused: "정지", archived: "보관" };
 const reasonNames: Record<string, string> = { signal: "매도 조건", stop: "손절", target: "익절", time: "보유 기간", end: "기간 끝" };
 const tone = (v: number | null | undefined) => (v == null || v === 0 ? theme.text : v > 0 ? theme.up : theme.down);
 const limits = [["stopLossPct", "손절 %"], ["takeProfitPct", "익절 %"], ["maxHoldDays", "최대 보유 거래일"], ["positionPct", "1회 투입 %"]] as const;
 
-export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { session: Session; mode: "make" | "library"; onExpired: () => void; onOpen: () => void; onSignals: () => void }) {
+export function StrategyLab({ session, mode, onExpired, onOpen, onSignals, openRequest }: { session: Session; mode: "make" | "library"; onExpired: () => void; onOpen: () => void; onSignals: () => void;
+  openRequest?: { id: string; n: number } | null }) {
   const [market, setMarket] = useState<"KR" | "US">("KR");
   const [prompt, setPrompt] = useState("");
   const [templates, setTemplates] = useState<{ label: string; prompt: string }[]>([]);
@@ -44,6 +45,14 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [reviewNote, setReviewNote] = useState("");
+  const [kind, setKind] = useState("");
+  const [gradeFilter, setGradeFilter] = useState("");
+  const [lowOk, setLowOk] = useState(false);
+  useEffect(() => setLowOk(false), [run?.id]);
+  const [adopt, setAdopt] = useState<{ block: string | null; used: number } | null>(null);
+  const [adoptMode, setAdoptMode] = useState<Allocation["mode"]>("alert");
+  const [budget, setBudget] = useState("20");
+  const [maxPositions, setMaxPositions] = useState("5");
   const expiry = useRef(onExpired); expiry.current = onExpired;
   const call = useCallback(async <T,>(path: string, body?: unknown) => {
     try { return await request<T>(session.base, path, session.token, body); }
@@ -77,9 +86,11 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
   });
   const open = (item: Item) => act("open", async () => {
     const s = await call<{ id: string; version: number; name: string; rules: Rules; prompt: string; market: "KR" | "US"; status: string; signalSymbols: string[];
-      scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[] }>("/api/strategies/" + item.id);
+      scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[]; allocation?: Allocation | null }>("/api/strategies/" + item.id);
     setDraft({ id: s.id, version: s.version, name: s.name, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), questions: [], status: s.status, signalSymbols: s.signalSymbols,
-      scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [] });
+      scorecards: s.scorecards ?? [], pausedReason: s.pausedReason ?? null, proposals: s.proposals ?? [], allocation: s.allocation ?? null });
+    await loadAdopt(s.id, s.market);
+    setAdoptMode(s.allocation?.mode ?? "alert"); setBudget(String(s.allocation?.budgetPct ?? 20)); setMaxPositions(String(s.allocation?.maxPositions ?? 5));
     setReviewNote("");
     setSignalText(s.signalSymbols.join(", "));
     setPrompt(s.prompt); setMarket(s.market);
@@ -87,6 +98,14 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
     setRun(r); setSymbol(r?.symbol ?? "");
     onOpen();
   });
+  // 추천 전략 hands over a strategy to open; each request carries a new n so the same strategy can be opened again.
+  const opened = useRef(0);
+  useEffect(() => {
+    if (!openRequest || openRequest.n === opened.current) return;
+    opened.current = openRequest.n;
+    void open({ id: openRequest.id, runId: null } as Item);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest]);
   async function reloadDraft(d: Draft) {
     const s = await call<{ version: number; rules: Rules; prompt: string; status: string; scorecards?: ScoreCard[]; pausedReason?: string | null; proposals?: Proposal[] }>("/api/strategies/" + d.id);
     setDraft({ ...d, version: s.version, rules: s.rules, prompt: s.prompt, saved: JSON.stringify(s.rules), status: s.status,
@@ -114,26 +133,44 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
   const switchSignals = (on: boolean) => act("signal", async () => {
     if (!draft?.id) return;
     const out = await call<{ status: string; signalSymbols: string[]; pausedReason?: string | null }>("/api/strategies/" + draft.id,
-      on ? { status: "signal", signalSymbols: parseSymbols(signalText || run?.symbol || "") } : { status: "paused" });
+      on ? { status: "signal", signalSymbols: parseSymbols(signalText || run?.symbol || ""), confirmLowGrade: lowOk } : { status: "paused" });
     setDraft({ ...draft, status: out.status, signalSymbols: out.signalSymbols, pausedReason: out.pausedReason ?? null });
     if (on) onSignals();
+  });
+  async function loadAdopt(id: string, m: "KR" | "US") {
+    const a = await call<{ block: string | null; allocations: { used: Record<"KR" | "US", number> } }>("/api/strategies/" + id + "/adoption");
+    setAdopt({ block: a.block, used: a.allocations.used[m] ?? 0 });
+  }
+  const changeAdoption = (remove: boolean) => act("adopt", async () => {
+    if (!draft?.id) return;
+    const v = adoptInput(adoptMode, budget, maxPositions);
+    if (!remove && typeof v === "string") throw new Error(v);
+    const out = await call<{ allocation?: Allocation }>("/api/strategies/" + draft.id + "/adoption", remove ? { remove: true } : v);
+    setDraft({ ...draft, allocation: remove ? null : out.allocation ?? null });
+    await loadAdopt(draft.id, draft.rules.market);
   });
   const update = (id: string, body: object) => act("update", async () => { await call("/api/strategies/" + id, body); await loadList(); });
 
   const errorBox = error ? <Text accessibilityRole="alert" style={s.error}>{error}</Text> : null;
+  const shown = items ? filterLibrary(items, kind, gradeFilter) : null;
   if (mode === "library") return (
-    <Box title={"전략 보관함" + (items ? " · " + items.filter((i) => i.status !== "archived").length + "개" : "")}>
+    <Box title={"전략 보관함" + (shown ? " · " + shown.filter((i) => i.status !== "archived").length + "개" : "")}>
+      <View style={s.row}>{kindFilters.map(([v, l]) => <Button key={"k" + v} secondary={kind !== v} selected={kind === v} onPress={() => setKind(v)}>{l}</Button>)}</View>
+      <View style={s.row}>{gradeFilters.map(([v, l]) => <Button key={"g" + v} secondary={gradeFilter !== v} selected={gradeFilter === v} onPress={() => setGradeFilter(v)}>{l}</Button>)}</View>
       {errorBox}
-      {!items ? <Text style={s.muted}>불러오는 중</Text> : !items.length ? <Text style={s.muted}>저장된 전략이 없습니다. 전략 만들기에서 시작하세요.</Text> :
-        <View style={s.cards}>{items.map((i) => (
+      {!shown ? <Text style={s.muted}>불러오는 중</Text> : !shown.length ? <Text style={s.muted}>{items?.length ? "조건에 맞는 전략이 없습니다." : "저장된 전략이 없습니다. 전략 만들기에서 시작하세요."}</Text> :
+        <View style={s.cards}>{shown.map((i) => (
           <View key={i.id} style={[s.card, i.status === "archived" && s.dim]}>
             <View style={s.split}><Text style={s.cardTitle}>{i.pinned ? "📌 " : ""}{i.name}</Text>{i.grade ? <Text style={[s.badge, gradeTone(i.grade)]}>{i.grade}</Text> : null}</View>
+            {i.recommend ? <Text style={[s.muted, { color: i.recommend.status === "active" ? theme.mint : theme.muted }]}>{recommendLine(i.recommend)}</Text> : null}
             <View style={s.row}><Text style={s.muted}>{(i.market === "KR" ? "국내" : "미국") + " · v" + i.version + " · " + (statusNames[i.status] ?? i.status)}</Text>
               {i.scoreStatus ? <Text style={[s.scoreChip, scoreTone(i.scoreStatus)]}>{scoreNames[i.scoreStatus]}</Text> : null}</View>
+            {i.allocation ? <Text style={[s.muted, { color: theme.mint }]}>{"채택 · " + modeNames[i.allocation.mode] + " · 예산 " + Number(i.allocation.budgetPct) + "%"}</Text> : null}
             {i.pendingProposals ? <Text style={[s.scoreChip, scoreTone("watch"), { alignSelf: "flex-start" }]}>수정 제안 {i.pendingProposals}건</Text> : null}
             {i.pausedReason ? <Text style={[s.muted, { color: theme.up }]}>{i.pausedReason}</Text> : null}
             {i.summary ? <Text style={s.text}>{i.summary.name} <Text style={{ color: tone(i.summary.totalReturnPct) }}>{pct(i.summary.totalReturnPct)}</Text>
-              <Text style={s.muted}> · 낙폭 {pct(i.summary.maxDrawdownPct)} · {i.summary.trades}회</Text></Text> : <Text style={s.muted}>아직 백테스트 전</Text>}
+              <Text style={s.muted}> · 낙폭 {pct(i.summary.maxDrawdownPct)} · {i.summary.trades}회</Text></Text> : i.recommend ? null : <Text style={s.muted}>아직 백테스트 전</Text>}
+            <NextLine next={i.next} />
             <View style={s.row}>
               <Button secondary onPress={() => void open(i)}>열기</Button>
               <Button secondary onPress={() => void update(i.id, { pinned: !i.pinned })}>{i.pinned ? "고정 해제" : "고정"}</Button>
@@ -182,11 +219,32 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals }: { s
       {run && draft?.id && <Box title="⑤ 시그널로 켜기">
         <Text style={s.text}>장 마감 뒤 저장된 일봉으로 이 규칙을 평가해 다음 거래일 매수·매도 제안을 만듭니다. 주문은 시그널 화면에서 직접 채택해야 후보가 됩니다.</Text>
         {draft.status === "signal" ? <Text style={[s.text, { color: theme.mint }]}>시그널 켜짐 · {(draft.signalSymbols ?? []).join(", ")}</Text> : null}
+        {isLowGrade(run.grade.letter) && draft.status !== "signal" ? <>
+          <Text style={[s.text, { color: theme.up }]}>신뢰도 {run.grade.letter} 결과입니다. 검증 항목 다수를 통과하지 못해 실제 신호도 맞지 않을 가능성이 큽니다.</Text>
+          <View style={s.row}><Button secondary={!lowOk} selected={lowOk} onPress={() => setLowOk(!lowOk)}>{(lowOk ? "☑ " : "☐ ") + "위험을 이해했고 그래도 켭니다"}</Button></View>
+        </> : null}
         <View style={s.row}>
           <TextInput accessibilityLabel="시그널 종목 코드" style={[s.input, s.flex]} value={signalText || (draft.status === "signal" ? "" : run.symbol)} onChangeText={setSignalText}
             placeholder="종목 코드(쉼표로 구분, 최대 30개)" placeholderTextColor={theme.muted} />
-          <Button disabled={!!busy} onPress={() => void switchSignals(true)}>{busy === "signal" ? "켜는 중…" : draft.status === "signal" ? "종목 바꿔 다시 켜기" : "시그널로 켜기"}</Button>
+          <Button secondary={isLowGrade(run.grade.letter) && draft.status !== "signal"} disabled={!!busy || (isLowGrade(run.grade.letter) && draft.status !== "signal" && !lowOk)}
+            onPress={() => void switchSignals(true)}>{busy === "signal" ? "켜는 중…" : draft.status === "signal" ? "종목 바꿔 다시 켜기" : isLowGrade(run.grade.letter) ? "그래도 시그널로 켜기" : "시그널로 켜기"}</Button>
           {draft.status === "signal" ? <Button secondary disabled={!!busy} onPress={() => void switchSignals(false)}>시그널 끄기</Button> : null}
+        </View>
+      </Box>}
+      {draft?.id && <Box title={"⑥ 채택 → 자동매매" + (adopt ? " · 같은 시장 예산 " + adopt.used + "% 사용 중" : "")}>
+        {draft.allocation ? <Text style={[s.text, { color: theme.mint }]}>{allocationLine(draft.allocation)}</Text>
+          : <Text style={s.muted}>채택하면 장 마감 뒤 이 전략의 신호가 매매 의도가 됩니다. 자동은 위임 한도 안에서 건별 승인 없이 주문 후보가 되고, 알림은 제안 카드로만 올라옵니다.</Text>}
+        {adopt?.block && !draft.allocation ? <Text style={[s.text, { color: theme.up }]}>{adopt.block}</Text> : null}
+        <View style={s.row}>
+          {(["alert", "auto"] as const).map((m) => <Button key={m} secondary={adoptMode !== m} selected={adoptMode === m} onPress={() => setAdoptMode(m)}>{modeNames[m]}</Button>)}
+          <View style={s.limit}><Text style={s.muted}>전략 예산 %</Text>
+            <TextInput accessibilityLabel="전략 예산 %" keyboardType="numeric" style={s.input} value={budget} onChangeText={setBudget} /></View>
+          <View style={s.limit}><Text style={s.muted}>동시 보유 종목 수</Text>
+            <TextInput accessibilityLabel="동시 보유 종목 수" keyboardType="numeric" style={s.input} value={maxPositions} onChangeText={setMaxPositions} /></View>
+        </View>
+        <View style={s.row}>
+          <Button secondary={!!adopt?.block} disabled={!!busy || !!adopt?.block} onPress={() => void changeAdoption(false)}>{busy === "adopt" ? "저장 중…" : draft.allocation ? "조건 바꾸기" : "채택하기"}</Button>
+          {draft.allocation ? <Button secondary disabled={!!busy} onPress={() => void changeAdoption(true)}>채택 해제</Button> : null}
         </View>
       </Box>}
       {draft?.id && <Scorecard card={draft.scorecards?.[0]} pausedReason={draft.pausedReason ?? null} />}
@@ -262,6 +320,12 @@ function ScorePath({ data }: { data: ScoreCard["data"] }) {
 function gradeTone(letter: string) {
   return letter <= "B" ? { backgroundColor: "#13584c", color: "#77e5cc" } : letter === "C" ? { backgroundColor: "#4d4325", color: "#f3c977" } : { backgroundColor: "#57262d", color: "#f2a0a8" };
 }
+/** 다음에 할 일: the server's action sentence, coloured by the kind of action. */
+function NextLine({ next }: { next?: Next }) {
+  if (!next) return null;
+  const color = next.action === "signal" ? theme.mint : next.action === "drop" || next.action === "improve" ? theme.up : theme.focus;
+  return <Text style={s.text}><Text style={{ color, fontWeight: "700" }}>{"[" + nextNames[next.action] + "] "}</Text>{next.text}</Text>;
+}
 /** 해설: the server's sentences from this card, then the model's review when the owner asks. */
 function Commentary({ run, busy, onAsk }: { run: Run; busy: string; onAsk: () => void }) {
   const e = run.explanation, ai = run.aiCommentary;
@@ -272,6 +336,7 @@ function Commentary({ run, busy, onAsk }: { run: Run; busy: string; onAsk: () =>
     <View style={[s.commentary, { borderLeftColor: edge }]}>
       <Text style={s.label}>해설 <Text style={s.muted}>이 결과 카드의 숫자로 계산</Text></Text>
       <Text style={[s.text, { fontWeight: "700" }]}>{e.verdict}</Text>
+      <NextLine next={e.next} />
       {list(e.points)}
       {list(e.cautions, s.muted)}
       <View style={s.aiBox}>

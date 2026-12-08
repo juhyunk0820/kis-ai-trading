@@ -6,6 +6,7 @@ import { marketClock } from './market-calendar.ts';
 import { limitPrice } from './strategy.ts';
 import type { BrokerGateway, BrokerOrder, Market, OrderRequest } from './kis/types.ts';
 import { riskFlags } from './dart.ts';
+import { checkMandate, orderClass, proposeOrder, readMandate } from './mandate.ts';
 export type ExecutionGateway=BrokerGateway & {buyableQuantity:(r:OrderRequest)=>Promise<number|null>};
 type Intent=OrderRequest & {id:string;tradingDate:string;exchange:string};
 export function newFill(previous:number,orderSize:number,incoming:BrokerOrder){
@@ -79,15 +80,26 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
   if(stop)return stop;
   const attempt='O-'+randomUUID();
   const claim=await transaction(async c=>{
-    const controls=(await c.query('SELECT running,live_enabled FROM settings FOR UPDATE')).rows[0];
-    if(!controls.running||(account==='live'&&!controls.live_enabled))return false;
+    const controls=(await c.query('SELECT running,live_enabled,halted,autonomous_live FROM settings FOR UPDATE')).rows[0];
+    // 비상 정지 stops every new order; the 자율 주문 pause only stops orders no person set.
+    if(controls.halted||(account==='live'&&!controls.live_enabled))return false;
     if(review(clock()))return false;
     if((await c.query("SELECT 1 FROM orders WHERE status IN ('sending','uncertain') LIMIT 1")).rowCount)return false;
-    const approved=await c.query(`SELECT EXISTS(SELECT 1 FROM live_approvals a WHERE a.candidate_id=c.id AND a.expires_at>now()) AS live
+    const approved=await c.query(`SELECT c.origin,EXISTS(SELECT 1 FROM live_approvals a WHERE a.candidate_id=c.id AND a.expires_at>$9) AS owner
       FROM candidates c WHERE c.id=$1 AND c.market=$2 AND c.symbol=$3 AND c.exchange=$4 AND c.side=$5
       AND c.quantity=$6 AND c.price=$7 AND c.trading_date=$8 FOR SHARE OF c`,
-      [intent.id,intent.market,intent.symbol,intent.exchange,intent.side,intent.quantity,intent.price,intent.tradingDate]);
-    if(!approved.rowCount||(account==='live'&&!approved.rows[0].live))return false;
+      [intent.id,intent.market,intent.symbol,intent.exchange,intent.side,intent.quantity,intent.price,intent.tradingDate,clock()]);
+    if(!approved.rowCount)return false;
+    const {origin,owner}=approved.rows[0];
+    const autonomous=orderClass(origin,owner)==='autonomous';
+    if(autonomous&&!controls.running)return false;
+    // The mandate as it is now (locked against a concurrent save), not as it was before the broker preflight.
+    if(autonomous){
+      const hold=await checkMandate(c,intent,await readMandate(c,true),clock());
+      if(hold){ await proposeOrder(c,intent.id,hold); return 'mandate' as const; }
+    }
+    // Live: an owner approval (card, password, accepted proposal) or, for autonomous orders, the owner's live mandate.
+    if(account==='live'&&!owner&&!(autonomous&&controls.autonomous_live))return false;
     const r=await c.query(`INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,status,trading_date,cost_basis,owner_approved_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'sending',$9,$10,(SELECT approved_at FROM live_approvals WHERE candidate_id=$2))
       ON CONFLICT(candidate_id) DO UPDATE SET status='sending',cost_basis=excluded.cost_basis,owner_approved_at=excluded.owner_approved_at,updated_at=now()
@@ -101,6 +113,7 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
     return id;
   });
   if(!claim)return 'blocked';
+  if(claim==='mandate')return 'mandate';
   const id=claim, beforeSend=review(clock());
   if(beforeSend){
     await transaction(async c=>{
@@ -128,19 +141,33 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
   }
 }
 export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',market:Market,day:string,clock=()=>new Date()){
-  const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate",c.origin,c.ai_gate
-    FROM candidates c LEFT JOIN orders o ON o.candidate_id=c.id LEFT JOIN live_approvals a ON a.candidate_id=c.id
-    WHERE c.market=$1 AND c.trading_date=$2 AND (o.id IS NULL OR o.status='not_sent')
-      AND (c.origin IN ('strategy','signal') OR $3='live') AND ($3='paper' OR a.expires_at>now()) ORDER BY c.created_at,c.id`,[market,day,account]);
+  const controls=(await db.query('SELECT running,halted,autonomous_live FROM settings')).rows[0];
   const holds: Record<string,number> = {};
+  if(controls.halted)return holds;
+  // AX chat orders are sent by their own card worker; this session sends the pre-open AI's orders and adopted signals.
+  const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate",c.origin,c.ai_gate,
+      coalesce(a.expires_at>$5,false) AS owner
+    FROM candidates c LEFT JOIN orders o ON o.candidate_id=c.id LEFT JOIN live_approvals a ON a.candidate_id=c.id
+    LEFT JOIN order_proposals p ON p.candidate_id=c.id
+    WHERE c.market=$1 AND c.trading_date=$2 AND (o.id IS NULL OR o.status='not_sent') AND c.origin IN ('strategy','signal')
+      AND (p.candidate_id IS NULL OR p.status='accepted')
+      AND ($3='paper' OR a.expires_at>$5 OR (c.origin='strategy' AND $4)) ORDER BY c.created_at,c.id`,[market,day,account,controls.autonomous_live,clock()]);
   // A risk filing published after the pre-open decision still stops the automatic buy before it is sent.
   const risky = market==='KR' ? await riskFlags(db,r.rows.filter(x=>x.side==='buy'&&x.origin==='strategy').map(x=>x.symbol),day) : new Map();
-  for (const {origin,ai_gate,...row} of r.rows) {
+  const mandate = await readMandate();
+  for (const {origin,ai_gate,owner,...row} of r.rows) {
+    const autonomous=orderClass(origin,owner)==='autonomous';
+    if (autonomous&&!controls.running) continue;
     // AI 재량 매수 정지: the decision stays on record (and is scored) but is never sent.
     if (origin==='strategy'&&row.side==='buy'&&ai_gate==='stopped') { holds.aigate = (holds.aigate ?? 0) + 1; continue; }
     if (origin==='strategy'&&row.side==='buy'&&risky.has(row.symbol)) { holds.risk = (holds.risk ?? 0) + 1; continue; }
+    if (autonomous) {
+      // Over the owner's mandate: kept as a proposal the owner can accept (then it is a directed order) instead of being dropped.
+      const hold=await checkMandate(db,row,mandate,clock());
+      if (hold) { await proposeOrder(db,row.id,hold); holds.mandate = (holds.mandate ?? 0) + 1; continue; }
+    }
     const status = await sendIntent(gw,account,row as Intent,clock);
-    if (['invalid','power','quote','blocked','closed'].includes(status)) holds[status] = (holds[status] ?? 0) + 1;
+    if (['invalid','power','quote','blocked','closed','mandate'].includes(status)) holds[status] = (holds[status] ?? 0) + 1;
     if (status === 'uncertain' || status === 'closed') break;
   }
   return holds;

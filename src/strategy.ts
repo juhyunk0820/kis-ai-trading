@@ -396,8 +396,8 @@ export async function planSession(key: ModelKey, market: Market, day: string, fe
           ...work.input.articles.filter(a => !a.symbols.length || a.symbols.includes(row.symbol)).map(a => a.id),
         ];
         await c.query(
-          `INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,strategy_version,feedback_note,ai_gate)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+          `INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,strategy_version,feedback_note,ai_gate,source)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'preopen')`,
           [
             id,
             market,

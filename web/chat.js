@@ -2,11 +2,13 @@
 const chatView = (() => {
   let installed = false, owner = false, tab = "chat", generation = 0, listVersion = 0, readVersion = 0;
   let threads = [], nextList = null, current = "", turns = [], older = null;
-  let sending = false, loading = false, actionBusy = "", initialized = false, pollTimer;
-  const drafts = new Map(), tickets = new Map(), selections = new Map();
+  let sending = false, loading = false, actionBusy = "", initialized = false, pollTimer, docked = false;
+  // passwords: typed into live order cards, kept only in memory until the card is answered (redraws rebuild the card).
+  const drafts = new Map(), tickets = new Map(), selections = new Map(), passwords = new Map();
   const freshKey = () => typeof crypto.randomUUID === "function" ? crypto.randomUUID() :
     Array.from(crypto.getRandomValues(new Uint8Array(16)), x=>x.toString(16).padStart(2,"0")).join("");
-  const active = () => installed && page==="ax" && tab==="chat" && !!session;
+  // The conversation room lives on the AX page, or in the floating panel (docked) on any other page.
+  const active = () => installed && (docked || (page==="ax" && tab==="chat")) && !!session;
   const currentRequest = (run,id) => installed && generation===run && current===id;
   const err = message => { byId("threadError").textContent=message; };
   const busy = () => sending || !!actionBusy || loading || turns.some(t=>t.status==="pending");
@@ -40,6 +42,8 @@ const chatView = (() => {
     return '<div class="thread-action"><strong>'+esc(a.title)+'</strong><p>'+esc(a.description)+'</p>'+
       (a.orderStatus?'':'<small>'+esc(actionLabels[a.status] || a.status)+(a.status==="pending"?' · '+esc(clock(a.expiresAt))+'까지':'')+'</small>')+
       (a.result?'<p>'+esc(a.result)+'</p>':'')+reportButton(a.reportId)+(a.items?batchRows(a):"")+(a.status==="pending"?
+        (a.passwordRequired?'<label class="card-password">실전 주문 · 오너 비밀번호<input type="password" data-card-password="'+esc(a.id)+'" autocomplete="off"'+
+          (actionBusy?' disabled':'')+'></label>':'')+
         '<div class="controls"><button type="button" class="primary" data-confirm-turn="'+esc(a.id)+'"'+
         (actionBusy || (a.items && !selections.get(a.id)?.size)?' disabled':'')+'>'+esc(a.confirmLabel || "실행 확인")+'</button>'+
         '<button type="button" data-cancel-turn="'+esc(a.id)+'"'+(actionBusy?' disabled':'')+'>거부</button></div>':'')+'</div>';
@@ -52,7 +56,8 @@ const chatView = (() => {
       esc(t.question)+'</p></div><div class="thread-answer"><small>AX</small>'+
       (t.status==="pending"?note("답변을 작성하고 있습니다…"):t.status==="interrupted"?note("이전 답변이 중단되었습니다."):
         archiveView.markdown(t.blocks,t.answer))+(t.status==="failed"?note("답변 실패"):"")+refList(t.sources)+actionCard(t.action)+
-      '</div></article>').join("") : note("보유 종목을 물어보거나 “SK하이닉스 1주만 매수해봐”, “국내 후보 수를 10개로 변경해줘”, “자동매매 일시중지”처럼 요청하세요. 변경 사항은 대화에서 승인한 후 적용됩니다.");
+      '</div></article>').join("") : note("보유 종목을 물어보거나 “SK하이닉스 1주만 매수해봐”, “국내 후보 수를 10개로 변경해줘”, “자율 매매 일시중지”, “비상 정지”처럼 요청하세요. 변경 사항은 대화에서 승인한 후 적용됩니다.");
+    for (const el of box.querySelectorAll("[data-card-password]")) el.value=passwords.get(el.dataset.cardPassword)||"";
     box.scrollTop=scroll ? box.scrollHeight : pos;
     updateControls();
   }
@@ -113,7 +118,9 @@ const chatView = (() => {
     const local={id:requestId,requestId,question,answer:"",sources:[],status:"pending"};
     turns.push(local);textarea.value="";drawTurns(true);
     try {
-      const reply=await request("/api/ax",{question,threadId:id,requestId});
+      // From the floating panel the server also gets what is on screen ("이거 10주 사줘" on a chart).
+      const context=docked && typeof screenContext==="function" ? screenContext() : undefined;
+      const reply=await request("/api/ax",context?{question,threadId:id,requestId,context}:{question,threadId:id,requestId});
       if(!currentRequest(run,id))return;
       turns=turns.map(t=>t===local?reply:t);tickets.delete(id);drafts.delete(id);drawTurns(true);
     } catch(e) {
@@ -135,14 +142,18 @@ const chatView = (() => {
     if(!owner || actionBusy || sending || loading) return;
     const run=generation,id=current;
     const selected=Array.from(selections.get(message)||[]);
+    const action=turns.find(t=>t.id===message)?.action;
+    const password=passwords.get(message)||"";
+    if(operation==="confirm" && action?.passwordRequired && !password){err("실전 주문은 카드에 오너 비밀번호를 입력한 뒤 승인하세요.");return;}
     readVersion++;actionBusy=message;err("");drawTurns();
     try {
-      const result=await request("/api/chat-actions/"+encodeURIComponent(message)+"/"+operation,{selected});
+      const result=await request("/api/chat-actions/"+encodeURIComponent(message)+"/"+operation,
+        operation==="confirm" && action?.passwordRequired ? {selected,password} : {selected});
       if(currentRequest(run,id)){
-        selections.delete(message);
+        selections.delete(message);passwords.delete(message);
         turns=turns.map(t=>t.id===message?{...t,action:result.action}:t);
       }
-    } catch(e){if(currentRequest(run,id))err(e.message);}
+    } catch(e){passwords.delete(message);if(currentRequest(run,id))err(e.message);}
     finally{if(currentRequest(run,id)){
       await read(false,true);
       if(currentRequest(run,id)){actionBusy="";drawTurns();}
@@ -181,6 +192,7 @@ const chatView = (() => {
       if(b?.dataset.cancelTurn)void act(b.dataset.cancelTurn,"cancel");
       if(b?.dataset.openChatReport)void archiveView.detail("reports",b.dataset.openChatReport);
     };
+    byId("threadTurns").oninput=e=>{if(e.target.matches("[data-card-password]"))passwords.set(e.target.dataset.cardPassword,e.target.value);};
     byId("threadTurns").onchange=e=>{
       if (!e.target.matches("[data-pick-batch]")) return;
       const id=e.target.dataset.pickBatch, index=Number(e.target.value);
@@ -198,14 +210,28 @@ const chatView = (() => {
   }
   function sync(s) {
     if(!installed)install(s);
+    if(docked)undock();
     show();
-
+  }
+  /** Moves the conversation room (same thread, same state) into the floating panel. */
+  function dock(holder, s) {
+    if(!installed)install(s);
+    const room=document.querySelector("#turnWorkspace .thread-room") || byId("threadTurns").closest(".thread-room");
+    if(!room)return;
+    holder.appendChild(room);docked=true;
+    if(current && owner && !turns.length)void read(false,true);
+    drawTurns(true);
+  }
+  function undock() {
+    const room=document.querySelector("#axDock .thread-room");
+    if(room)byId("turnWorkspace")?.appendChild(room);
+    docked=false;
   }
   function reset() {
-    clearInterval(pollTimer);pollTimer=undefined;
+    clearInterval(pollTimer);pollTimer=undefined;docked=false;
     installed=false;owner=false;generation++;listVersion++;tab="chat";threads=[];turns=[];current="";
     nextList=null;older=null;initialized=false;sending=false;actionBusy="";loading=false;drafts.clear();tickets.clear();selections.clear();
     byId("chatPage").hidden=true;byId("chatPage").replaceChildren();
   }
-  return {sync,reset};
+  return {sync,reset,dock,undock};
 })();

@@ -11,11 +11,17 @@ import { setState } from './market-data.ts';
 import { isPlanningWindow, marketClock } from './market-calendar.ts';
 import { tradeSession, reconcile } from './execution.ts';
 import { expireSignals, generateSignals, scoreSignals } from './signals.ts';
+import { expireIntents } from './adoption.ts';
+import { computeBreadth } from './market-temperature.ts';
+import { routeIntents } from './intent-router.ts';
 import { refreshScorecards } from './scorecards.ts';
 import { weeklyReview } from './weekly-review.ts';
 import { planSession } from './strategy.ts';
 import { collectDisclosures } from './dart.ts';
 import { collectGurus, mapCusips } from './gurus.ts';
+import { backfillTick, refreshIndices, reportProgress } from './history.ts';
+import { scanSignals } from './market-signals.ts';
+import { recommendTick } from './recommend.ts';
 
 let current: KisClient | null = null;
 export function currentBroker() {
@@ -82,7 +88,7 @@ export async function startWorker(changed: () => void) {
     }
     const gateway = current!,
       data = feed!;
-    const controls = (await db.query('SELECT running,live_enabled FROM settings')).rows[0];
+    const controls = (await db.query('SELECT running,live_enabled,halted FROM settings')).rows[0];
     for (const market of ['KR', 'US'] as const) {
       if (closed || leader !== owner) return;
       const session = marketClock(market, now);
@@ -109,9 +115,17 @@ export async function startWorker(changed: () => void) {
         }
       }
       if (closed || leader !== owner) return;
+      // Adopted strategies' intents become candidates on their trading day, before the session sends them.
+      try {
+        const routed = await routeIntents(market, now);
+        if (routed && routed.routed + routed.proposed + routed.held > 0) await observe('intents-' + market, { day: session.date, ok: true, ...routed });
+      } catch (error) {
+        await observe('intents-' + market, { day: session.date, ok: false, message: error instanceof Error ? error.message : String(error) });
+      }
       let stage: 'reconcile' | 'execution' = 'reconcile';
       try {
-        if (session.phase === 'open' && controls.running) {
+        // Directed orders (adopted signals, accepted proposals) still go out while only 자율 주문 is paused; 비상 정지 stops all.
+        if (session.phase === 'open' && !controls.halted) {
           await reconcile(gateway, market, session.date);
           if (!closed && leader === owner) {
             stage = 'execution';
@@ -119,7 +133,7 @@ export async function startWorker(changed: () => void) {
             await observe('execution-' + market, { day: session.date, ok: true, holds });
           }
         }
-        if (!controls.running || session.phase !== 'open') {
+        if (controls.halted || session.phase !== 'open') {
           await data.task('reconcile-' + market, 120_000, async () => {
             if (
               session.open ||
@@ -142,6 +156,20 @@ export async function startWorker(changed: () => void) {
     }
     if (closed || leader !== owner) return;
     await data.tick(now);
+    // 과거 일봉 채우기: one KIS call per turn while a market is closed; index bars after each close.
+    await data.task('history-backfill', 2_500, async () => { await backfillTick(data.client, now); });
+    await data.task('index-history', 6 * 3600_000, () => refreshIndices(data.client, now));
+    await data.task('history-progress', 10 * 60_000, () => reportProgress(now));
+    // 시장 신호: recomputed for instruments whose stored daily history changed, outside each market's session.
+    await data.task('market-signals', 5 * 60_000, async () => {
+      for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await scanSignals(market, now);
+    });
+    // 시장 온도계: market breadth from stored daily bars, recomputed while the market is closed.
+    await data.task('market-temperature', 6 * 3600_000, async () => {
+      for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await computeBreadth(market, now);
+    });
+    // 추천 전략: weekly basket tests of signal + exit combinations; promotes and demotes recommendations.
+    await data.task('recommend', 3 * 3600_000, () => recommendTick(now));
     await data.task('headlines', 2 * 3600_000, collectHeadlines);
     const dartKey = secrets.dart?.apiKey;
     if (typeof dartKey === 'string' && /^[0-9A-Za-z]{40}$/.test(dartKey))
@@ -156,6 +184,7 @@ export async function startWorker(changed: () => void) {
     // Signals read closed daily bars, so they are computed outside the regular session.
     await data.task('signals', 30 * 60_000, async () => {
       await expireSignals(db);
+      await expireIntents(db, now);
       for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await generateSignals(db, market, now);
       await scoreSignals(db);
       await refreshScorecards(db, now.toISOString().slice(0, 10));

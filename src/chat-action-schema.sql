@@ -25,3 +25,6 @@ CREATE TABLE IF NOT EXISTS chat_action_items (
   report_retry_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(message_id,seq)
 );
+-- 실전 카드 승인 때 오너 비밀번호를 확인한 시각. 실전 지시 주문은 이 기록이 있는 카드에서만 전송한다
+-- (비밀번호 확인이 생기기 전에 승인된 묶음 카드는 다시 시작해도 실전으로 보내지 않는다).
+ALTER TABLE chat_actions ADD COLUMN IF NOT EXISTS password_confirmed_at timestamptz;

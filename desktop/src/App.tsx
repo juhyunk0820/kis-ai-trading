@@ -915,6 +915,8 @@ function Dashboard({
                     <Button secondary disabled={busy} onPress={saveTimes}>
                       예약 시각 저장
                     </Button>
+                    <Row left="AX로 만든 보고서 일정" sub="AX 대화에서 추가·삭제"
+                      right={data.reportPlans?.map((p) => p.text).join(" / ") || "없음"} />
                   </Box>
                   {data.mode === "live" && (
                     <Box title="실전 거래 권한">

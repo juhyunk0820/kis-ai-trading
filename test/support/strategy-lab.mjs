@@ -68,6 +68,9 @@ try {
 
   const list = await listStrategies(db);
   assert.equal(list.length, 1); assert.equal(list[0].name, '골든크로스 v2'); assert.equal(list[0].grade, run.grade.letter);
+  assert.equal(list[0].kind, 'mine'); assert.equal(list[0].recommend, null);
+  assert.ok(list[0].next.action && list[0].next.text, 'every card carries one action sentence');
+  assert.equal(list[0].checks, undefined, 'internal columns stay off the card');
   await assert.rejects(readStrategy(db, '999'), /찾을 수 없/);
 } finally {
   await db.end();

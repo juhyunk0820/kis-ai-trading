@@ -17,3 +17,15 @@ test("equity samples keep the first and last points", () => {
   assert.equal(s.length, 90); assert.equal(s[0], 0); assert.equal(s.at(-1), 499);
   assert.equal(sample([1, 2], 90).length, 2);
 });
+
+test("보관함: 추천/내 전략과 신뢰도 필터, 추천 줄", async () => {
+  const { filterLibrary, isLowGrade, recommendLine } = await import("../src/strategy-lab-text.ts");
+  const items = [{ kind: "recommended", grade: null }, { kind: "mine", grade: "A" }, { kind: "mine", grade: "E" }, { kind: "mine", grade: "C" }];
+  assert.equal(filterLibrary(items, "", "").length, 4);
+  assert.equal(filterLibrary(items, "recommended", "").length, 1);
+  assert.deepEqual(filterLibrary(items, "mine", "low").map((i) => i.grade), ["E"]);
+  assert.deepEqual(filterLibrary(items, "", "none").map((i) => i.kind), ["recommended"]);
+  assert.equal(isLowGrade("D"), true); assert.equal(isLowGrade("C"), false);
+  assert.equal(recommendLine({ status: "active", basket: "코스피 대형 50", validatePct: 8, holdPct: 3, trades: 60 }), "추천 · 코스피 대형 50 · 검증 +8.00% (보유 +3.00%) · 60회");
+  assert.match(recommendLine({ status: "demoted", basket: null, validatePct: null, holdPct: null, trades: null }), /^추천 해제/);
+});

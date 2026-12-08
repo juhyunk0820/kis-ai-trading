@@ -36,3 +36,23 @@ export function sample<T>(points: T[], count: number): T[] {
   if (points.length <= count) return points;
   return Array.from({ length: count }, (_, i) => points[Math.round((i * (points.length - 1)) / (count - 1))]);
 }
+
+// 전략 보관함 · 다음에 할 일 (stage 3), matching web/lab.js.
+export type Next = { action: "signal" | "watch" | "retest" | "improve" | "drop" | "test"; text: string };
+export type Recommend = { status: "active" | "demoted"; basket: string | null; demoteReason?: string | null; validatePct: number | null; holdPct: number | null; trades: number | null };
+export const nextNames: Record<Next["action"], string> = { signal: "켜 볼 만함", watch: "지켜보기", retest: "다시 테스트", improve: "고치기", drop: "쓰지 않기", test: "테스트 먼저" };
+export const isLowGrade = (letter: string | null | undefined) => letter === "D" || letter === "E" || letter === "F";
+export const kindFilters = [["", "추천 + 내 전략"], ["recommended", "추천"], ["mine", "내 전략"]] as const;
+export const gradeFilters = [["", "모든 신뢰도"], ["ab", "A·B"], ["c", "C"], ["low", "D 이하"], ["none", "백테스트 전"]] as const;
+type Filterable = { kind?: "recommended" | "mine"; grade: string | null };
+export function filterLibrary<T extends Filterable>(items: T[], kind: string, grade: string): T[] {
+  const ok: Record<string, (i: T) => boolean> = {
+    "": () => true, ab: (i) => i.grade === "A" || i.grade === "B", c: (i) => i.grade === "C", low: (i) => isLowGrade(i.grade), none: (i) => !i.grade,
+  };
+  return items.filter((i) => (!kind || i.kind === kind) && (ok[grade] ?? ok[""])(i));
+}
+export function recommendLine(r: Recommend | null | undefined): string {
+  if (!r) return "";
+  return (r.status === "demoted" ? "추천 해제" : "추천") + (r.basket ? " · " + r.basket : "") +
+    (r.validatePct != null ? " · 검증 " + pct(r.validatePct) + " (보유 " + pct(r.holdPct) + ")" : "") + (r.trades != null ? " · " + r.trades + "회" : "");
+}

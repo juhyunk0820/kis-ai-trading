@@ -159,7 +159,8 @@ const marketView = (() => {
     const m=market,cur=overviews[m];
     if(cur?.loading||(cur&&Date.now()-cur.at<300000))return;
     overviews[m]={...cur,loading:true,at:cur?.at??0};
-    void request("/api/market-overview/"+m).then(data=>{overviews[m]={data,at:Date.now()};})
+    void Promise.all([request("/api/market-overview/"+m),request("/api/market-temperature?market="+m).catch(()=>null)])
+      .then(([data,temp])=>{overviews[m]={data,temp,at:Date.now()};})
       .catch(e=>{overviews[m]={...overviews[m],loading:false,error:e.message,at:Date.now()};}).finally(refreshView);
   }
   function refreshView() { if(page==="markets" && snapshot) draw(byId("data"),snapshot); }

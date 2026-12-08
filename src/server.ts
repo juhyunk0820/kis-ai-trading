@@ -5,6 +5,7 @@ import { coverage } from './history.ts';
 import { listRecommended, runRecommendations } from './recommend.ts';
 import { changeWatchlist, listWatchlist, WatchError } from './watchlist.ts';
 import { eventCalendar } from './event-calendar.ts';
+import { marketTemperature } from './market-temperature.ts';
 import { adoptBlock, adoptStrategy, expireIntents, listAllocations, listIntents, unadoptStrategy } from './adoption.ts';
 import { marketSignalDay, signalKinds, signalScorecard, type Period, type SignalKind } from './market-signals.ts';
 import { parseStrategy, templates } from './strategy-parse.ts';
@@ -398,6 +399,12 @@ const server = http.createServer(async (req, res) => {
       if (method !== 'GET') return reply(res, 405, {error:'이벤트 캘린더 조회 전용입니다.'});
       const q = new URL(req.url!, 'http://localhost').searchParams;
       return reply(res, 200, await eventCalendar({from: q.get('from'), to: q.get('to'), owner: authorized(token, 'owner')}));
+    }
+    if (path === '/api/market-temperature') {
+      // 시장 온도계: breadth and index volatility as a 0~100 score against the past year. No holdings, so no owner check.
+      if (method !== 'GET') return reply(res, 405, {error:'시장 온도계 조회 전용입니다.'});
+      const market = new URL(req.url!, 'http://localhost').searchParams.get('market') === 'US' ? 'US' : 'KR';
+      return reply(res, 200, await marketTemperature(market));
     }
     const overviewRoute = /^\/api\/market-overview\/(KR|US)$/.exec(path ?? '');
     if (overviewRoute) {

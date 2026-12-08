@@ -112,6 +112,19 @@ try {
   const exit = (await db.query(`SELECT quantity,origin FROM candidates WHERE strategy_id=$1 AND side='sell'`, [auto.id])).rows[0];
   assert.deepEqual(exit, { quantity: c1.quantity, origin: 'strategy' });
   assert.match((await listIntents(db, { strategyId: alert.id, limit: 1 }))[0].note, /사고팔기가 엇갈려/);
+  // A second exit of the same holding is not routed while the first is still on its way.
+  await intent(auto.id, '005930', 'sell', null);
+  assert.deepEqual(await routeDay('KR', day), { routed: 0, proposed: 0, held: 1 });
+  assert.match((await listIntents(db, { strategyId: auto.id, limit: 1 }))[0].note, /이미 다른 매도로 나가는 중/);
+  // Cost follows the fills in order: buy 10 at 10,000, sell 10, buy 10 at 20,000 → 10 shares costing 200,000.
+  for (const [n, side, price, at] of [[1, 'buy', 10000, '2020-01-01T01:00:00Z'], [2, 'sell', 12000, '2020-01-02T01:00:00Z'], [3, 'buy', 20000, '2020-01-03T01:00:00Z']]) {
+    await db.query(`INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,source,strategy_id)
+      VALUES($1,'KR','035420','NAVER','KOSPI','2020-01-01',$2,10,$3,'past','adopted',$4)`, ['PAST-' + n, side, price, alert.id]);
+    await db.query(`INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,filled,filled_amount,status,trading_date,created_at)
+      VALUES($1,$1,'KR','035420','KOSPI',$2,10,$3,10,$4,'filled','2020-01-01',$5)`, ['PAST-' + n, side, price, 10 * price, at]);
+  }
+  book = await strategyBook(db, alert.id, day);
+  assert.deepEqual({ held: book.symbols.get('035420').held, cost: book.symbols.get('035420').cost }, { held: 10, cost: 200000 });
 
   // A signal the owner already decided by hand is not routed again.
   const manual = await intent(auto.id, '000660', 'buy', 5);

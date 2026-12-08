@@ -101,7 +101,7 @@ export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, 
     FROM (VALUES ('KR',$1::date),('US',$2::date)) AS s(market,day)
     LEFT JOIN strategy_sessions r ON r.market=s.market AND r.trading_date=s.day
     CROSS JOIN LATERAL (SELECT count(*)::int AS candidates FROM candidates x
-      WHERE x.origin='strategy' AND x.market=s.market AND x.trading_date=s.day) c
+      WHERE x.origin='strategy' AND x.source IS DISTINCT FROM 'adopted' AND x.market=s.market AND x.trading_date=s.day) c
     CROSS JOIN LATERAL (
       SELECT count(*) FILTER (WHERE broker_id IS NOT NULL)::int AS accepted,
         count(*) FILTER (WHERE status IN ('open','partial'))::int AS "openOrders",

@@ -83,7 +83,8 @@ BEGIN
   SELECT name, symbol, market, side, quantity, price INTO c FROM candidates WHERE id = NEW.candidate_id;
   IF TG_OP = 'INSERT' THEN
     PERFORM app_event_put('proposal.created', 'notice', c.market, 'candidate:' || NEW.candidate_id,
-      '[제안] ' || coalesce(c.name, c.symbol) || ' ' || c.quantity || '주 ' || CASE c.side WHEN 'buy' THEN '매수' ELSE '매도' END || ' · 위임 한도 초과',
+      '[제안] ' || coalesce(c.name, c.symbol) || ' ' || c.quantity || '주 ' || CASE c.side WHEN 'buy' THEN '매수' ELSE '매도' END
+        || CASE NEW.code WHEN 'alert' THEN ' · 채택 전략 알림' WHEN 'budget' THEN ' · 전략 예산 초과' ELSE ' · 위임 한도 초과' END,
       NEW.reason, jsonb_build_object('candidate', NEW.candidate_id, 'code', NEW.code), 'proposal:' || NEW.candidate_id);
   ELSIF NEW.status IN ('accepted', 'dismissed') THEN
     PERFORM app_event_put('proposal.' || NEW.status, 'info', c.market, 'candidate:' || NEW.candidate_id,

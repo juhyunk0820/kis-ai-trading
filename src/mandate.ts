@@ -25,6 +25,8 @@ export type Mandate = {
   updatedAt: string;
 };
 export type MandateHold = { code: 'market' | 'order' | 'daily' | 'weight' | 'loss'; reason: string };
+/** Why an order became a proposal: a mandate limit, or an adopted strategy's alert mode or budget (src/intent-router.ts). */
+export type ProposalCode = MandateHold['code'] | 'alert' | 'budget';
 export class MandateError extends Error {
   readonly status: number;
   constructor(message: string, status = 400) { super(message); this.status = status; }
@@ -157,7 +159,7 @@ export async function checkMandate(c: Client, o: Candidate, m: Mandate, now = ne
 }
 
 /** Records an over-limit autonomous order as a proposal once; the owner's decision is never overwritten. */
-export async function proposeOrder(c: Client, candidateId: string, hold: MandateHold) {
+export async function proposeOrder(c: Client, candidateId: string, hold: { code: ProposalCode; reason: string }) {
   await c.query(`INSERT INTO order_proposals(candidate_id,code,reason) VALUES($1,$2,$3)
     ON CONFLICT(candidate_id) DO UPDATE SET code=excluded.code,reason=excluded.reason WHERE order_proposals.status='pending'`,
     [candidateId, hold.code, hold.reason]);

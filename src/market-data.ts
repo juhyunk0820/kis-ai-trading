@@ -76,7 +76,7 @@ export async function saveHistory(item:Pick<Instrument,'market'|'symbol'>&Partia
   });
 }
 export async function scanItems(market:Market,count:number):Promise<Instrument[]>{
-  return (await db.query(`SELECT market,exchange,symbol,name FROM instruments WHERE market=$1 AND active=true AND (scanned_at IS NULL OR scanned_at<now()-interval '18 hours') ORDER BY scanned_at NULLS FIRST,symbol LIMIT $2`,[market,count])).rows;
+  return (await db.query(`SELECT market,exchange,symbol,name FROM instruments WHERE market=$1 AND active=true AND (scanned_at IS NULL OR scanned_at<now()-interval '18 hours') ORDER BY EXISTS(SELECT 1 FROM watchlist w WHERE w.market=instruments.market AND w.symbol=instruments.symbol) DESC,scanned_at NULLS FIRST,symbol LIMIT $2`,[market,count])).rows;
 }
 export async function setState(key:string,value:unknown){
   await db.query('INSERT INTO worker_state(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()',[key,JSON.stringify(value)]);

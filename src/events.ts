@@ -40,6 +40,7 @@ export const eventKinds = {
   'strategy.adoption_changed': '채택 조건 변경 (시그널·전략 작업)',
   'strategy.unadopted': '채택 해제 (시그널·전략 작업)',
   'intent.created': '채택 전략의 매매 의도 (시그널·전략 작업)',
+  'watch.alert': '관심종목 알림 (가격·등락률·시장 신호, 시그널·전략 작업)',
   'intent.routed': '매매 의도가 자율 주문 후보가 됨 (실행 라우터)',
   'intent.held': '매매 의도 보류: 수량·보유·엇갈림 사유 (실행 라우터)',
   'report.published': '보고서 발행 (정기·즉시)',

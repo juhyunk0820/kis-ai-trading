@@ -118,7 +118,7 @@ const marketView = (() => {
     if(!selected){root.replaceChildren();root.dataset.symbol="";return;}
     if(root.dataset.symbol!==selected){
       root.dataset.symbol=selected;
-      root.innerHTML='<section class="panel"><div class="panel-head"><h2 id="marketStockTitle"></h2><button type="button" data-market-close>상세 닫기</button></div>'+
+      root.innerHTML='<section class="panel"><div class="panel-head"><h2 id="marketStockTitle"></h2><div class="controls"><span id="marketWatch"></span><button type="button" data-market-close>상세 닫기</button></div></div>'+
         '<div id="marketStockSummary"></div>'+chartShell()+'<div class="panel-head"><h4>호가</h4><button type="button" data-book-refresh>호가 새로고침</button></div>'+
         '<div id="marketBook"></div><div id="marketHealth"></div><div id="marketSources"></div></section>';
       mountChart();
@@ -127,9 +127,16 @@ const marketView = (() => {
     byId("marketStockTitle").textContent=detail?.name || stocks(s).find(x=>x.symbol===selected)?.name || selected;
     patch("marketStockSummary", row(selected,detail?.exchange || marketName(market),q?fmt(q.price)+' '+(market==="KR"?"KRW":"USD"):"현재가 대기")+
       (q?note(q.quality+" · "+clock(q.sourceTime||q.asOf)):"")+(detailMessage?note(detailMessage):""));
+    patch("marketWatch",watchButton());
     showChart();patch("marketBook",bookMarkup());patch("marketHealth",healthMarkup());patch("marketSources",sourcesMarkup());
     const phase=marketIsOpen();
     if(phase!==chartPhase){chartPhase=phase;if(phase && !document.hidden)void bookWatch?.refresh();}
+  }
+  // ☆ 관심종목 (owner only): adds or removes the open symbol from the watchlist.
+  function watchButton(){
+    if(snapshot?.canManageStrategy!==true||typeof watchlistView==="undefined")return "";
+    const on=watchlistView.has(market,selected);
+    return on==null?"":'<button type="button" data-watch-toggle aria-pressed="'+on+'">'+(on?"★ 관심종목":"☆ 관심종목")+"</button>";
   }
   function draw(root,s) {
     if (!root.querySelector("#marketList")) {
@@ -210,6 +217,7 @@ const marketView = (() => {
       leave();market=el.dataset.stockMarket;search="";matches=null;resultPage=0;candidateCount=6;byId("marketTerm").value="";refreshView();
     } else if(el.dataset.marketSymbol)openSymbol(el.dataset.marketSymbol);
     else if("marketClose" in el.dataset){stopDetail();refreshView();}
+    else if("watchToggle" in el.dataset && selected){el.disabled=true;void watchlistView.toggle(market,selected).then(on=>{detailMessage=on?"관심종목에 담았습니다. 알림은 관심종목 화면에서 겁니다.":"관심종목에서 뺐습니다.";}).catch(e=>{detailMessage=e.message;}).finally(refreshView);}
     else if("bookRefresh" in el.dataset && selected)void bookWatch?.refresh();
     else if(el.dataset.chartInterval && chartView){void chartView.select(el.dataset.chartInterval);}
     else if("marketClear" in el.dataset){++searchSerial;search="";matches=null;searchMessage="";resultPage=0;byId("marketTerm").value="";refreshView();}
@@ -228,5 +236,5 @@ const marketView = (() => {
   }
   /** The symbol on screen, for the AX panel's context ("이거 사줘"). */
   const focus=()=>selected?{market,symbol:selected,name:(snapshot?.quotes||[]).find(q=>q.market===market&&q.symbol===selected)?.name||detail?.quote?.name||selected}:null;
-  return {draw,leave,reset,show,focus};
+  return {draw,leave,reset,show,focus,refresh:refreshView};
 })();

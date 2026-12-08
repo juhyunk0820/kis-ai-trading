@@ -17,13 +17,22 @@ const signalsView = (() => {
   const unit = (m) => (m === "KR" ? "원" : " USD");
   const when = (t) => new Date(t).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 
+  const intentNames = { new: "처리 대기", routed: "주문 후보로 보냄", proposed: "제안 카드로 올림", held: "보류", expired: "만료", cancelled: "채택 해제로 취소" };
   function card(x) {
     const side = x.side === "buy" ? '<span class="sig-badge buy">매수</span>' : '<span class="sig-badge sell">매도</span>';
     const amount = x.quantity ? num(x.quantity * x.limitPrice, 0) + unit(x.market) : "수량은 채택할 때 정함";
-    const evidence = (x.evidence ?? []).map((e) => esc(e.label) + " " + num(e.value, Math.abs(e.value) >= 1000 ? 0 : 2)).join(" · ");
+    const fig = (v) => num(v, Math.abs(v) >= 1000 ? 0 : 2);
+    const evidence = x.checks?.length
+      ? x.checks.map((k) => '<span class="' + (k.pass ? "gain" : "down") + '">' + (k.pass ? "✓" : "✗") + "</span> " + esc(k.label) +
+        (k.value == null ? "" : " (" + fig(k.value) + (k.target == null ? "" : " / " + fig(k.target)) + ")")).join(" · ")
+      : (x.evidence ?? []).map((e) => esc(e.label) + " " + fig(e.value)).join(" · ");
+    // 채택 전략의 매매 의도: the router (AX) owns the signal while the intent waits, was sent or was proposed.
+    const intent = x.intentMode ? '<p class="meta"><span class="chip rec-chip">채택 전략 · ' + (x.intentMode === "auto" ? "자동" : "알림") + "</span> " +
+      esc(intentNames[x.intentStatus] ?? x.intentStatus ?? "") + (x.intentNote ? " · " + esc(x.intentNote) : "") + "</p>" : "";
+    const routed = !!x.intentMode && ["new", "routed", "proposed"].includes(x.intentStatus);
     const graded = x.grade ? '<span class="grade-badge small grade-' + esc(x.grade) + '">' + esc(x.grade) + "</span> 검증 " + pct(x.testReturnPct) + " · 낙폭 " + pct(x.testDrawdownPct) : "검증 결과 없음";
     let actions = "";
-    if (x.status === "open") {
+    if (x.status === "open" && !routed) {
       if (st.editing === x.id) actions = '<div class="controls sig-edit"><label>수량<input type="number" min="1" step="1" id="sigQty" value="' + (x.quantity || "") + '"></label>' +
         '<label>지정가<input type="number" min="0" step="any" id="sigPrice" value="' + x.limitPrice + '"></label>' +
         '<button type="button" class="primary" data-adopt="' + x.id + '"' + (st.busy ? " disabled" : "") + '>이 조건으로 채택</button><button type="button" data-cancel>취소</button></div>';
@@ -44,7 +53,7 @@ const signalsView = (() => {
       '<p class="meta">' + esc(x.strategyName + " v" + x.version) + " · " + graded + "</p>" +
       '<div class="sig-numbers"><div><span class="meta">기준가</span><b>' + num(x.referencePrice) + unit(x.market) + '</b></div><div><span class="meta">제안 지정가</span><b>' + num(x.limitPrice) + unit(x.market) +
       '</b></div><div><span class="meta">수량</span><b>' + (x.quantity ? num(x.quantity, 0) + "주" : "—") + '</b></div><div><span class="meta">금액</span><b>' + amount + "</b></div></div>" +
-      "<p>" + esc(x.reason) + (evidence ? ' <span class="meta">' + evidence + "</span>" : "") + "</p>" +
+      "<p>" + esc(x.reason) + (evidence ? ' <span class="meta">' + evidence + "</span>" : "") + "</p>" + intent +
       (x.risk?.length ? '<p class="status-note">위험 공시·지정: ' + esc(x.risk.map((f) => f.label + (f.date ? " " + f.date : "")).join(", ")) + ". 자동 매수에서는 빠지는 종목입니다. 채택은 직접 판단하세요.</p>" : "") +
       '<p class="meta">주문일 ' + esc(x.tradingDate) + " · 유효 기한 " + esc(when(x.expiresAt)) + "</p>" + actions + "</article>";
   }

@@ -66,7 +66,7 @@ export type Candidate = {
   proposal?: Proposal | null;
 };
 export type Report = {
-  id: string; title: string; body: string; asOf: string;
+  id: string; title: string; body?: string; asOf: string;
   scheduledFor?: string | null; analysisStatus?: "ready" | "pending";
 };
 export type Snapshot = {

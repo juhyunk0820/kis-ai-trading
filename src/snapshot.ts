@@ -2,7 +2,7 @@ import { db, transaction } from './db.ts';
 import { mode, credentials } from './config.ts';
 import { portfolioHistory } from './performance.ts';
 import { dailySchedule, scheduleText } from './report-schedule.ts';
-import { reportFields } from './report-store.ts';
+import { reportListFields } from './report-store.ts';
 import { readAutomationStatus } from './automation-status.ts';
 import { assetAllocation } from './asset-allocation.ts';
 import { marketTape } from './market-tape.ts';
@@ -44,8 +44,10 @@ export async function snapshot() {
        LEFT JOIN strategies s ON s.id=c.strategy_id
        WHERE c.origin='strategy' OR $1='live' ORDER BY c.created_at DESC LIMIT 100`, [mode],
     )).rows;
+    // Titles and status only: screens open a report's body through /api/archive/reports/:id, so the snapshot
+    // that every open screen re-reads stays small.
     const reports = await q(
-      `SELECT ${reportFields} FROM reports ORDER BY as_of DESC,id LIMIT 100`,
+      `SELECT ${reportListFields} FROM reports ORDER BY as_of DESC,id LIMIT 30`,
     );
     const events = await q(
       `SELECT j.id::text,j.order_id AS "orderId",j.occurred_at AS "asOf",j.event,j.detail FROM journal j

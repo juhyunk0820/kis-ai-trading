@@ -18,6 +18,7 @@ import { collectDisclosures } from './dart.ts';
 import { collectGurus, mapCusips } from './gurus.ts';
 import { backfillTick, refreshIndices, reportProgress } from './history.ts';
 import { scanSignals } from './market-signals.ts';
+import { recommendTick } from './recommend.ts';
 
 let current: KisClient | null = null;
 export function currentBroker() {
@@ -153,6 +154,8 @@ export async function startWorker(changed: () => void) {
     await data.task('market-signals', 5 * 60_000, async () => {
       for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await scanSignals(market, now);
     });
+    // 추천 전략: weekly basket tests of signal + exit combinations; promotes and demotes recommendations.
+    await data.task('recommend', 3 * 3600_000, () => recommendTick(now));
     await data.task('headlines', 2 * 3600_000, collectHeadlines);
     const dartKey = secrets.dart?.apiKey;
     if (typeof dartKey === 'string' && /^[0-9A-Za-z]{40}$/.test(dartKey))

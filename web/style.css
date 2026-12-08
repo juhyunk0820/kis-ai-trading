@@ -1412,3 +1412,8 @@ select {
 .sig-list th:nth-child(2) { width: 14%; }
 .sig-list th:nth-child(4) { width: 84px; }
 .sig-list td:first-child { overflow: hidden; text-overflow: ellipsis; }
+/* 추천 전략 */
+.rec-card .sig-numbers div { display: grid; gap: 2px; }
+.rec-chart { height: 120px; }
+.rec-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 13px; }
+.rec-sub { margin: 18px 0 0; font-size: 15px; }

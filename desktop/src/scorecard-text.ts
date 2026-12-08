@@ -6,8 +6,10 @@ export type ScoreData = {
   decisions: { adopted: number; rejected: number; expired: number; open: number; adoptRatePct: number | null; reasons: { label: string; pct: number }[];
     adoptedAvgPct: number | null; rejectedAvgPct: number | null };
   fills: { orders: number; filledPct: number | null; slippagePct: number | null };
+  path?: ScorePoint[];
   expected: { symbol: string; grade: string | null; trades: number; winRatePct: number | null; avgTradePct: number | null; p5Pct: number | null; p25Pct: number | null } | null;
 };
+export type ScorePoint = { n: number; day: string | null; avgPct: number; p5Pct: number | null; p25Pct: number | null; p50Pct: number | null };
 export type ScoreCard = { version: number; day: string; status: ScoreStatus; data: ScoreData };
 export const scoreNames: Record<ScoreStatus, string> = { insufficient: "표본 부족", ok: "정상", watch: "주의", stop: "정지 기준" };
 
@@ -55,4 +57,28 @@ export function proposalRows(p: Proposal): [string, string, string, number | nul
     ["승률", rate(c.winRatePct), rate(n.winRatePct), null, null],
     ["매매 횟수", c.trades + "회", n.trades + "회", null, null],
   ];
+}
+
+/**
+ * 누적 비교 geometry for a view of the given height (top = 0), matching pathChart in web/lab.js: one column per point
+ * with the backtest 5~50% range as a band, the 25% mark, and the running live average.
+ */
+export function pathColumns(path: ScorePoint[] | undefined, height: number) {
+  if (!path || path.length < 2) return null;
+  const values = path.flatMap((p) => [p.avgPct, p.p5Pct, p.p50Pct]).filter((v): v is number => v != null).concat(0);
+  let min = Math.min(...values), max = Math.max(...values);
+  const pad = (max - min || 1) * 0.08; min -= pad; max += pad;
+  const y = (v: number) => Math.round((height - ((v - min) / (max - min)) * height) * 10) / 10;
+  const last = path[path.length - 1];
+  return {
+    zeroY: y(0),
+    columns: path.map((p) => ({
+      n: p.n, liveY: y(p.avgPct),
+      band: p.p5Pct != null && p.p50Pct != null ? { top: y(p.p50Pct), height: Math.max(1, y(p.p5Pct) - y(p.p50Pct)) } : null,
+      p25Y: p.p25Pct != null ? y(p.p25Pct) : null,
+    })),
+    first: path[0].n + "건째" + (path[0].day ? " · " + path[0].day : ""),
+    last: last.n + "건째" + (last.day ? " · " + last.day : ""),
+    summary: "시그널 " + last.n + "건 누적 평균 " + pct(last.avgPct) + (last.p5Pct != null ? " · 백테스트 같은 표본 하위 5% " + pct(last.p5Pct) + " · 중앙 " + pct(last.p50Pct) : ""),
+  };
 }

@@ -8,7 +8,7 @@ import { rejectReasons } from './signals.ts';
 type Client = Pick<PoolClient, 'query'>;
 export const minSample = 20;
 export type ScoreStatus = 'insufficient' | 'ok' | 'watch' | 'stop';
-export type SignalRow = { side: 'buy' | 'sell'; status: string; reasonCode: string | null; r1: number | null; r5: number | null; r20: number | null };
+export type SignalRow = { side: 'buy' | 'sell'; status: string; reasonCode: string | null; r1: number | null; r5: number | null; r20: number | null; day?: string | null };
 export type FillRow = { side: 'buy' | 'sell'; quantity: number; filled: number; limitPrice: number; fillPrice: number | null };
 export type Expected = { grade: string | null; trades: number[]; avgHoldBars: number | null; winRatePct: number | null; symbol: string };
 
@@ -37,9 +37,38 @@ export function sampleMeans(trades: number[], n: number, runs = 1000, seed = 7) 
   return { p5: q(0.05), p25: q(0.25), p50: q(0.5) };
 }
 
+/** Points the path keeps at most; a long history is thinned evenly, always keeping the newest signal. */
+export const pathPoints = 40;
+/** From this many scored buys the backtest range is drawn; fewer would make the range too wide to read. */
+export const pathBandFrom = 5;
+
+/**
+ * 누적 비교: the running average of scored buy signals in signal order, beside what the version's own backtest trades
+ * would give for the same number of signals (5th, 25th and 50th percentile of 300 resamples; the newest point uses the
+ * same 1,000-resample band as the status). This is the stop rule drawn over time.
+ */
+export function scorePath(buys: { day: string | null; r: number }[], trades: number[] | null, lastBand: { p5: number; p25: number; p50: number } | null) {
+  if (!buys.length) return [];
+  const n = buys.length, keep = new Set<number>();
+  if (n <= pathPoints) for (let i = 1; i <= n; i++) keep.add(i);
+  else for (let k = 0; k < pathPoints; k++) keep.add(Math.max(1, Math.round(((k + 1) / pathPoints) * n)));
+  keep.add(n);
+  const out: { n: number; day: string | null; avgPct: number; p5Pct: number | null; p25Pct: number | null; p50Pct: number | null }[] = [];
+  let sum = 0;
+  for (let i = 1; i <= n; i++) {
+    sum += buys[i - 1].r;
+    if (!keep.has(i)) continue;
+    const band = trades && i >= pathBandFrom ? (i === n && lastBand ? lastBand : sampleMeans(trades, i, 300)) : null;
+    out.push({ n: i, day: buys[i - 1].day, avgPct: r2(sum / i), p5Pct: band?.p5 ?? null, p25Pct: band?.p25 ?? null, p50Pct: band?.p50 ?? null });
+  }
+  return out;
+}
+
 export function scorecard(signals: SignalRow[], fills: FillRow[], expected: Expected | null) {
   const horizon = horizonFor(expected?.avgHoldBars);
-  const buys = signals.filter((r) => r.side === 'buy').map((r) => pick(r, horizon)).filter((v): v is number => v != null);
+  const scored = signals.map((r, i) => ({ r, i })).filter(({ r }) => r.side === 'buy' && pick(r, horizon) != null)
+    .sort((a, b) => (a.r.day ?? '').localeCompare(b.r.day ?? '') || a.i - b.i);
+  const buys = scored.map(({ r }) => pick(r, horizon)!);
   const avgAt = (rows: SignalRow[], h: 1 | 5 | 20) => {
     const xs = rows.map((r) => pick(r, h)).filter((v): v is number => v != null);
     return xs.length ? r2(mean(xs)) : null;
@@ -60,8 +89,10 @@ export function scorecard(signals: SignalRow[], fills: FillRow[], expected: Expe
   else if (band && avg! < band.p25) { status = 'watch'; reason = '시그널 평균 ' + avg + '%가 백테스트 기대치 하위 25%(' + band.p25 + '%)보다 낮음'; }
   else if (!band && avg! < 0 && hit! < 40) { status = 'watch'; reason = '백테스트 기준 없음 · 평균 ' + avg + '%, 적중 ' + hit + '%'; }
   else { status = 'ok'; reason = band ? '백테스트 기대 범위 안' : '백테스트 기준 없음 · 평균 수익 양호'; }
+  const lastBand = band ?? (exp && buys.length >= pathBandFrom ? sampleMeans(exp.trades, buys.length) : null);
   return {
     status, reason, horizon, minSample,
+    path: scorePath(scored.map(({ r }, k) => ({ day: r.day ?? null, r: buys[k] })), exp?.trades ?? null, lastBand),
     signals: {
       total: signals.length, buy: signals.filter((r) => r.side === 'buy').length, sell: signals.filter((r) => r.side === 'sell').length,
       scored: buys.length, avgPct: avg, hitPct: hit,
@@ -92,11 +123,11 @@ export async function refreshScorecards(c: Client, day: string) {
   const paused: string[] = [];
   for (const v of versions) {
     const { rows: signals } = await c.query<SignalRow>(
-      `SELECT g.side,g.status,d.reason_code AS "reasonCode",
+      `SELECT g.side,g.status,d.reason_code AS "reasonCode",g.bar_day::text AS day,
          (SELECT return_pct::float8 FROM signal_outcomes o WHERE o.signal_id=g.id AND horizon=1) AS r1,
          (SELECT return_pct::float8 FROM signal_outcomes o WHERE o.signal_id=g.id AND horizon=5) AS r5,
          (SELECT return_pct::float8 FROM signal_outcomes o WHERE o.signal_id=g.id AND horizon=20) AS r20
-       FROM signals g LEFT JOIN signal_decisions d ON d.signal_id=g.id WHERE g.strategy_id=$1 AND g.version=$2`, [v.id, v.version]);
+       FROM signals g LEFT JOIN signal_decisions d ON d.signal_id=g.id WHERE g.strategy_id=$1 AND g.version=$2 ORDER BY g.bar_day,g.id`, [v.id, v.version]);
     const { rows: fills } = await c.query<FillRow>(
       `SELECT c.side,c.quantity,coalesce(o.filled,0) AS filled,c.price::float8 AS "limitPrice",
          CASE WHEN o.filled>0 AND o.filled_amount>0 THEN (o.filled_amount/o.filled)::float8 END AS "fillPrice"

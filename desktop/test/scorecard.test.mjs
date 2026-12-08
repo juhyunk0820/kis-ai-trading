@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {compareRows, decisionLine, scoreKpis, scoreNames} from "../src/scorecard-text.ts";
+import {compareRows, decisionLine, pathColumns, scoreKpis, scoreNames} from "../src/scorecard-text.ts";
 
 const data = {status: "stop", reason: "x", horizon: 5, minSample: 20,
   signals: {total: 25, scored: 25, avgPct: -3, hitPct: 0, avg1dPct: -3, avg5dPct: -3, avg20dPct: null},
@@ -25,4 +25,19 @@ test("weekly review proposal wording reads as on the web", async () => {
   assert.equal(proposalTitle(p), "2026-W50 · v1 수정안 · 직접 요청 · 예시 규칙");
   assert.deepEqual(proposalRows(p)[1], ["총수익률", "-0.63%", "+0.39%", -0.63, 0.39]);
   assert.equal(proposalRows(p)[3][1], "46.2%");
+});
+
+test("누적 비교 columns: band 5~50%, 25% mark, live dot, zero line", () => {
+  const path = [{n: 1, day: "2026-03-01", avgPct: 5, p5Pct: null, p25Pct: null, p50Pct: null},
+    {n: 5, day: "2026-03-05", avgPct: -2, p5Pct: -1, p25Pct: 0.5, p50Pct: 1.5}];
+  const g = pathColumns(path, 100);
+  assert.equal(g.columns[0].band, null);
+  const c = g.columns[1];
+  assert.ok(c.band.top < c.p25Y && c.p25Y < c.band.top + c.band.height, "25% inside the band");
+  assert.ok(c.liveY > c.band.top + c.band.height, "below 5% sits under the band");
+  assert.ok(g.zeroY > 0 && g.zeroY < 100);
+  assert.equal(g.last, "5건째 · 2026-03-05");
+  assert.match(g.summary, /하위 5% -1.00%/);
+  assert.equal(pathColumns([path[0]], 100), null);
+  assert.equal(pathColumns(undefined, 100), null);
 });

@@ -74,6 +74,9 @@ const orderStates: Record<string, string> = {
   unknown: "전송 결과 확인 중",
   pending: "대기",
   planned: "판단 저장",
+  sending: "전송 중",
+  open: "접수",
+  uncertain: "전송 결과 확인 중",
 };
 const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
@@ -472,6 +475,7 @@ function Dashboard({
   const selectedOrder = data?.orders.find((x) => x.id === selected);
   const selectedHolding = data?.holdings.find((x) => x.symbol === selected);
   const latestOrder = data?.orders[0];
+  const homeValue = data?.homeValue ?? { krw: data?.navKrw ?? null, basis: data?.navKrw == null ? null : "nav" };
   const tableOrders = (limit = 1000) => (
     <>
       {data?.orders.length ? (
@@ -528,20 +532,28 @@ function Dashboard({
       <View style={[s.duo, compact && s.stacked]}>
         <View style={[s.feature, s.flex]}>
           <Text style={s.peek}>원화 환산 평가액</Text>
-          <Text style={s.big}>{money(data.navKrw)}</Text>
-          <Text style={s.gain}>
-            {pct(data.returnPct)} <Text style={s.noteLight}>기간 수익률</Text>
-          </Text>
+          <Text style={s.big}>{homeValue.krw == null ? "자료 대기" : money(homeValue.krw)}</Text>
+          {homeValue.basis === "assets" ? <Text style={s.noteLight}>계좌 순자산 자료가 없어 보유 자산 합계로 표시합니다.</Text> : null}
+          {data.returnPct != null ? (
+            <View style={s.inlineRow}>
+              <Text style={data.returnPct < 0 ? s.loss : s.gain}>{pct(data.returnPct)}</Text>
+              <Text style={s.noteLight}>기간 수익률</Text>
+            </View>
+          ) : (
+            <Text style={s.noteLight}>기간 수익률은 평가 기록이 이틀 이상 쌓이면 표시합니다.</Text>
+          )}
           <Trend history={axis} />
         </View>
         <View style={[s.emphasis, s.flex]}>
           <Text style={s.sectionKicker}>최근 주문</Text>
           <Text style={s.featureTitle}>
-            {latestOrder?.symbol || "주문 대기"}
+            {latestOrder ? latestOrder.name || latestOrder.symbol : "주문 대기"}
           </Text>
+          {latestOrder?.name ? <Text style={s.lightBody}>{latestOrder.symbol}</Text> : null}
           <Text style={s.lightBody}>
             {latestOrder
-              ? (orderStates[latestOrder.status] || latestOrder.status) +
+              ? (latestOrder.side.toLowerCase() === "buy" ? "매수 · " : "매도 · ") +
+                (orderStates[latestOrder.status] || latestOrder.status) +
                 " · 체결 " +
                 number(latestOrder.filled) +
                 " / " +
@@ -555,7 +567,7 @@ function Dashboard({
               if (latestOrder) setSelected(latestOrder.id);
             }}
           >
-            체결 내역 보기
+            주문 추적
           </Button>
         </View>
       </View>
@@ -568,7 +580,16 @@ function Dashboard({
             </Button>
           </Box>
         </View>
-        <View style={s.flex}>
+        <View style={[s.flex, s.column]}>
+          <Box title="운용 상태">
+            {data.halted ? <Row left="비상 정지" sub="모든 신규 주문" right="정지 중" /> : null}
+            <Row left="자율 주문" sub="AI가 정한 주문" right={data.running ? "허용" : "일시중지"} />
+            <Row left="장전 후보" sub="국내·미국" right={data.candidates.length + "건"} />
+            <Row left="최근 평가서" right={data.reports[0]?.title || "발행 대기"} />
+            <Button secondary onPress={() => change("운영·계좌")}>
+              계좌 관리
+            </Button>
+          </Box>
           <Box title="최근 매매 일지">
             {tableOrders(4)}
             <Button secondary onPress={() => change("거래 일지")}>
@@ -1178,6 +1199,9 @@ const s = StyleSheet.create({
   positive: { color: theme.mint },
   note: { color: theme.muted, fontSize: 13, lineHeight: 20 },
   noteLight: { color: theme.muted, fontSize: 12 },
+  inlineRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  column: { gap: 14 },
+  loss: { color: theme.down, fontSize: 18, fontWeight: "700", marginVertical: 5 },
   warn: {
     backgroundColor: theme.caution,
     padding: 10,

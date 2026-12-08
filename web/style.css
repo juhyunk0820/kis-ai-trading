@@ -69,7 +69,8 @@ header {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-@media (max-width: 570px) {
+/* Narrow windows keep the price tape: the download link shrinks to its icon. */
+@media (max-width: 1100px) {
   .app-download span {
     display: none;
   }
@@ -325,6 +326,7 @@ nav .nav-group:focus-visible {
 .workspace {
   width: 100%;
   max-width: 1510px;
+  margin-inline: auto;
   padding: clamp(16px, 2.6vw, 38px);
   min-width: 0;
 }
@@ -817,7 +819,8 @@ dialog::backdrop {
   align-items: center;
   overflow: hidden;
   margin: 0 clamp(12px, 2vw, 28px);
-  mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+  /* Items that slide past either edge fade out instead of showing cut-off digits. */
+  mask-image: linear-gradient(90deg, transparent, #000 64px, #000 calc(100% - 64px), transparent);
 }
 .tape[hidden] {
   display: none;
@@ -1474,3 +1477,41 @@ select {
 .ov-temp-parts small { grid-column: 1 / -1; color: var(--muted); }
 .ov-temp-pct { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
 .ov-temp-pct i { display: block; height: 100%; background: var(--mint); }
+
+/* 홈 카드 배치. 좁은 창 1열, 보통 2열, 넓은 화면(본문 1900px 이상)은 3열로 넓혀 오른쪽이 비지 않게 한다. */
+.home-grid {
+  display: grid;
+  gap: 15px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas: "value order" "assets status" "assets journal";
+  align-items: start;
+}
+.home-grid > div { min-width: 0; display: grid; }
+.home-grid > div > .panel { height: 100%; }
+.home-value { grid-area: value; }
+.home-order { grid-area: order; }
+.home-status { grid-area: status; }
+.home-assets { grid-area: assets; }
+.home-journal { grid-area: journal; }
+.home-value, .home-order { align-self: stretch; }
+@media (max-width: 820px) {
+  .home-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "value" "order" "status" "assets" "journal"; }
+}
+@media (min-width: 2100px) {
+  .workspace { max-width: 2240px; }
+  .home-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: "value order status" "assets assets journal"; }
+}
+.metric-name { font-size: clamp(26px, 2.6vw, 40px); letter-spacing: -0.03em; }
+.metric-note { color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
+/* 업종 흐름 표 */
+.sector-row { cursor: pointer; }
+.sector-row:hover td, .sector-row:focus-visible td { background: var(--panel2, #1d3049); }
+.sector-row.is-mine td:first-child { box-shadow: inset 3px 0 0 var(--mint); }
+.sector-mine { display: inline-block; font-size: 11px; color: var(--mint); border: 1px solid var(--mint); border-radius: 4px; padding: 0 5px; margin-left: 4px; }
+.flow { font-size: 12px; white-space: nowrap; }
+.flow-rising { color: var(--up, #f2616d); }
+.flow-fading { color: var(--down, #5c9bff); }
+.flow-steady, .flow-none { color: var(--muted); }
+.ov-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0; }
+.sector-table td { white-space: nowrap; }
+.sector-table td:first-child { white-space: normal; }

@@ -21,6 +21,8 @@ export type Mandate = {
   updatedAt: string;
 };
 export type Order = {
+  /** Instrument name, when the server knows it. */
+  name?: string | null;
   origin?: string | null;
   /** origin 'strategy' 주문의 출처: 장전 AI 판단(preopen) 또는 채택 전략(adopted). */
   source?: "preopen" | "adopted" | null;
@@ -66,7 +68,7 @@ export type Candidate = {
   proposal?: Proposal | null;
 };
 export type Report = {
-  id: string; title: string; body: string; asOf: string;
+  id: string; title: string; body?: string; asOf: string;
   scheduledFor?: string | null; analysisStatus?: "ready" | "pending";
 };
 export type Snapshot = {
@@ -75,6 +77,8 @@ export type Snapshot = {
   mode: "fixture" | "paper" | "live";
   asOf: string;
   navKrw: number | null;
+  /** Home value card: net asset value, or the won total of the asset table when the broker gave none. */
+  homeValue?: { krw: number | null; basis: "nav" | "assets" | null };
   returnPct: number | null;
   cashKrw: number | null;
   accountDetails?: {

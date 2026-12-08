@@ -13,6 +13,7 @@ import { tradeSession, reconcile } from './execution.ts';
 import { expireSignals, generateSignals, scoreSignals } from './signals.ts';
 import { expireIntents } from './adoption.ts';
 import { computeBreadth } from './market-temperature.ts';
+import { routeIntents } from './intent-router.ts';
 import { refreshScorecards } from './scorecards.ts';
 import { weeklyReview } from './weekly-review.ts';
 import { planSession } from './strategy.ts';
@@ -114,6 +115,13 @@ export async function startWorker(changed: () => void) {
         }
       }
       if (closed || leader !== owner) return;
+      // Adopted strategies' intents become candidates on their trading day, before the session sends them.
+      try {
+        const routed = await routeIntents(market, now);
+        if (routed && routed.routed + routed.proposed + routed.held > 0) await observe('intents-' + market, { day: session.date, ok: true, ...routed });
+      } catch (error) {
+        await observe('intents-' + market, { day: session.date, ok: false, message: error instanceof Error ? error.message : String(error) });
+      }
       let stage: 'reconcile' | 'execution' = 'reconcile';
       try {
         // Directed orders (adopted signals, accepted proposals) still go out while only 자율 주문 is paused; 비상 정지 stops all.

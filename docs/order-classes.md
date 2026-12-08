@@ -30,3 +30,7 @@
 - `POST /api/control` `{action:'pause'|'resume'|'halt'|'unhalt'}`
 - `POST /api/chat-actions/:id/confirm` `{selected?, password?}`: 실전 주문 카드는 `passwordRequired`가 참이고 비밀번호가 있어야 승인된다.
 - `/api/snapshot`에 `halted`, `autonomousLive`, `mandate`, 후보별 `orderClass`·`proposal`, 주문별 `orderClass`가 추가됐다.
+
+## 채택 전략 주문 (실행 라우터)
+
+채택한 전략의 매매 의도는 `src/intent-router.ts`가 거래일에 주문 후보로 바꾼다. 자동 방식은 자율 주문(origin `strategy`, source `adopted`)이라 위임 한도 안에서 건별 승인 없이 나가고, 한도를 넘으면 다른 자율 주문처럼 제안이 된다. 알림 방식은 처음부터 제안(code `alert`)이고, 전략 예산이나 동시 보유 종목 수를 넘는 자동 매수도 제안(code `budget`)이 된다. 제안을 확인하면 지시 주문이다. 매도는 그 전략이 산 수량만 판다.

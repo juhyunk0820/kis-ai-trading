@@ -16,3 +16,15 @@ test("signals group by kind in server order", () => {
   assert.deepEqual(groupByKind([x("A", "breakdown20"), x("B", "breakout20"), x("C", "breakout20")]).map(([k, l]) => [k, l.map((i) => i.symbol)]),
     [["breakdown20", ["A"]], ["breakout20", ["B", "C"]]]);
 });
+
+test("내 전략 시그널: 채택 의도 줄, 라우터 처리 중이면 손 채택 숨김, 체크리스트", async () => {
+  const { checksText, intentLine, routerOwns } = await import("../src/signals-text.ts");
+  assert.equal(intentLine({ intentMode: "auto", intentStatus: "routed", intentNote: null }), "채택 전략(자동) · 주문 후보로 보냄");
+  assert.equal(intentLine({ intentMode: "alert", intentStatus: "held", intentNote: "같은 날 매도 의도" }), "채택 전략(알림) · 보류 · 같은 날 매도 의도");
+  assert.equal(intentLine({ intentMode: null }), "");
+  assert.equal(routerOwns({ intentMode: "auto", intentStatus: "new" }), true);
+  assert.equal(routerOwns({ intentMode: "auto", intentStatus: "held" }), false);
+  assert.equal(routerOwns({ intentMode: null, intentStatus: null }), false);
+  assert.equal(checksText([{ label: "종가 위로 돌파 20일 이동평균", value: 52000, target: 50100, pass: true }, { label: "RSI(14) < 30", value: 41.5, target: 30, pass: false }]),
+    "✓ 종가 위로 돌파 20일 이동평균 (52,000 / 50,100) · ✗ RSI(14) < 30 (41.5 / 30)");
+});

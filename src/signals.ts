@@ -144,13 +144,15 @@ export async function listSignals(c: Client, input: { market?: string | null; ta
   const { rows } = await c.query(
     `SELECT s.id::text,s.strategy_id::text AS "strategyId",st.name AS "strategyName",s.version,s.market,s.symbol,s.name,s.side,s.bar_day::text AS "barDay",
        s.reference_price::float8 AS "referencePrice",s.quantity,s.limit_price::float8 AS "limitPrice",s.trading_date::text AS "tradingDate",s.reason,s.evidence,
-       s.status,s.created_at AS "createdAt",s.expires_at AS "expiresAt",
+       s.status,s.created_at AS "createdAt",s.expires_at AS "expiresAt",s.checks,
+       i.id::text AS "intentId",i.mode AS "intentMode",i.status AS "intentStatus",i.note AS "intentNote",i.weight_pct::float8 AS "intentWeightPct",
        d.decision,d.reason_code AS "reasonCode",d.note,d.quantity AS "decidedQuantity",d.price::float8 AS "decidedPrice",d.decided_at AS "decidedAt",
        o.status AS "orderStatus",o.filled,
        r.grade,r.summary->>'totalReturnPct' AS "testReturnPct",r.summary->>'maxDrawdownPct' AS "testDrawdownPct",
        (SELECT json_object_agg(horizon,return_pct) FROM signal_outcomes x WHERE x.signal_id=s.id) AS outcomes
      FROM signals s JOIN strategies st ON st.id=s.strategy_id
      LEFT JOIN signal_decisions d ON d.signal_id=s.id
+     LEFT JOIN strategy_intents i ON i.signal_id=s.id
      LEFT JOIN orders o ON o.candidate_id=d.candidate_id
      LEFT JOIN LATERAL (SELECT grade,summary FROM backtest_runs b WHERE b.strategy_id=s.strategy_id AND b.version=s.version ORDER BY created_at DESC LIMIT 1) r ON true
      WHERE ($1::text IS NULL OR s.market=$1) AND ${where}

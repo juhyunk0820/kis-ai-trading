@@ -22,9 +22,17 @@ INSERT INTO trading_mandate(singleton) VALUES(true) ON CONFLICT DO NOTHING;
 -- 한도를 넘은 자율 주문은 버리지 않고 제안으로 남긴다. 오너가 확인하면 지시 주문(live_approvals 기록)이 된다.
 CREATE TABLE IF NOT EXISTS order_proposals (
   candidate_id text PRIMARY KEY REFERENCES candidates(id),
-  code text NOT NULL CHECK(code IN ('market','order','daily','weight','loss')),
+  code text NOT NULL CHECK(code IN ('market','order','daily','weight','loss','alert','budget')),
   reason text NOT NULL,
   status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','dismissed')),
   created_at timestamptz NOT NULL DEFAULT now(),
   decided_at timestamptz
 );
+-- alert = 알림 방식으로 채택한 전략의 신호, budget = 전략 예산·동시 보유 한도를 넘은 채택 전략 매수 (src/intent-router.ts).
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'order_proposals'::regclass AND conname = 'order_proposals_code_check'
+                 AND pg_get_constraintdef(oid) LIKE '%budget%') THEN
+    ALTER TABLE order_proposals DROP CONSTRAINT IF EXISTS order_proposals_code_check;
+    ALTER TABLE order_proposals ADD CONSTRAINT order_proposals_code_check CHECK (code IN ('market','order','daily','weight','loss','alert','budget'));
+  END IF;
+END $$;

@@ -6,7 +6,21 @@ export type Signal = {
   expiresAt: string; decision: "adopt" | "reject" | null; reasonCode: string | null; note: string | null; decidedQuantity: number | null; decidedPrice: number | null;
   orderStatus: string | null; grade: string | null; testReturnPct: string | number | null; testDrawdownPct: string | number | null;
   outcomes: Record<string, number> | null; risk: { label: string; date?: string }[] | null;
+  checks?: SignalCheck[] | null; intentId?: string | null; intentMode?: "auto" | "alert" | null; intentStatus?: string | null; intentNote?: string | null;
 };
+export type SignalCheck = { label: string; value: number | null; target: number | null; pass: boolean };
+// 채택 전략의 매매 의도: the router (AX) turns it into a candidate (자동) or a proposal card (알림), or holds it with a note.
+const intentNames: Record<string, string> = { new: "처리 대기", routed: "주문 후보로 보냄", proposed: "제안 카드로 올림", held: "보류", expired: "만료", cancelled: "채택 해제로 취소" };
+export function intentLine(x: Pick<Signal, "intentMode" | "intentStatus" | "intentNote">) {
+  if (!x.intentMode) return "";
+  return "채택 전략(" + (x.intentMode === "auto" ? "자동" : "알림") + ") · " + (intentNames[x.intentStatus ?? ""] ?? x.intentStatus ?? "") + (x.intentNote ? " · " + x.intentNote : "");
+}
+/** The router owns the signal while its intent is waiting, sent or proposed; the owner decides by hand only when it was held or has lapsed. */
+export const routerOwns = (x: Pick<Signal, "intentMode" | "intentStatus">) => !!x.intentMode && ["new", "routed", "proposed"].includes(x.intentStatus ?? "");
+export function checksText(list: SignalCheck[] | null | undefined) {
+  return (list ?? []).map((k) => (k.pass ? "✓ " : "✗ ") + k.label + (k.value == null ? "" : " (" + num(k.value, Math.abs(k.value) >= 1000 ? 0 : 2) +
+    (k.target == null ? "" : " / " + num(k.target, Math.abs(k.target) >= 1000 ? 0 : 2)) + ")")).join(" · ");
+}
 export const tabs = [["market", "시장 신호"], ["score", "신호 성적표"], ["today", "내 전략 · 판단 대기"], ["pending", "실행 대기"], ["history", "지난 시그널"]] as const;
 export const rejectReasons: Record<string, string> = { price: "비싸서", evidence: "근거 부족", weight: "비중 초과", other: "다른 이유" };
 export const statusNames: Record<string, string> = { open: "판단 대기", adopted: "채택", rejected: "거절", expired: "만료" };

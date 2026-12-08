@@ -4,7 +4,7 @@ import { StyleSheet, Text, TextInput, View } from "react-native";
 import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
 import { MarketSignals } from "./MarketSignals";
-import { decisionText, evidenceText, gradeText, money, num, outcomeParts, rejectReasons, signed, tabs, type Signal } from "./signals-text";
+import { checksText, decisionText, evidenceText, intentLine, routerOwns, gradeText, money, num, outcomeParts, rejectReasons, signed, tabs, type Signal } from "./signals-text";
 
 // 시그널, matching web/signals.js: 시장 신호 and 신호 성적표 first, then proposals from strategies switched on. Adopting creates an order candidate; rejecting records a reason.
 type Tab = (typeof tabs)[number][0];
@@ -62,10 +62,11 @@ export function SignalsView({ session, onExpired, onChart }: { session: Session;
             ["금액", x.quantity ? money(x.quantity * x.limitPrice, x.market) : "수량은 채택할 때 정함"]] as const).map(([label, value]) => (
             <View key={label} style={s.number}><Text style={s.muted}>{label}</Text><Text style={s.value}>{value}</Text></View>))}
         </View>
-        <Text style={s.text}>{x.reason} <Text style={s.muted}>{evidenceText(x.evidence)}</Text></Text>
+        <Text style={s.text}>{x.reason} <Text style={s.muted}>{x.checks?.length ? checksText(x.checks) : evidenceText(x.evidence)}</Text></Text>
+        {x.intentMode ? <Text style={[s.text, { color: theme.mint }]}>{intentLine(x)}</Text> : null}
         {x.risk?.length ? <Text style={s.risk}>위험 공시·지정: {x.risk.map((f) => f.label + (f.date ? " " + f.date : "")).join(", ")}. 자동 매수에서는 빠지는 종목입니다. 채택은 직접 판단하세요.</Text> : null}
         <Text style={s.muted}>주문일 {x.tradingDate} · 유효 기한 {expiry(x.expiresAt)}</Text>
-        {x.status === "open" ? (
+        {x.status === "open" && !routerOwns(x) ? (
           editing === x.id ? (
             <View style={s.row}>
               <Text style={s.muted}>수량</Text>

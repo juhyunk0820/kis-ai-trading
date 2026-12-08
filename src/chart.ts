@@ -65,7 +65,10 @@ function latestMinuteEnd(item:Instrument, at:Date) {
   return at;
 }
 
-async function storeOriginal(item:Instrument,unit:Interval,bars:Bar[]) {
+async function storeOriginal(item:Instrument,unit:Interval,bars:Bar[],now:Date) {
+  // A daily candle of a session that has not closed yet is still forming: it stays out of both stores, so the
+  // settled close later written for that day is the only version signals, backtests and saved charts ever read.
+  if(unit==='1d')bars=settledBars(item.market,bars,now);
   if(!bars.length)return;
   await db.query(`INSERT INTO chart_bars(market,symbol,unit,at,open,high,low,close,volume,stored_at)
     SELECT $1,$2,$3,b.*,now() FROM jsonb_to_recordset($4) b(at timestamptz,open numeric,high numeric,low numeric,close numeric,volume numeric)
@@ -82,24 +85,32 @@ async function storeOriginal(item:Instrument,unit:Interval,bars:Bar[]) {
       low=coalesce(excluded.low,daily_prices.low),stored_at=excluded.stored_at`,
     [item.market,item.symbol,JSON.stringify(bars)]);
 }
+/** Daily candles up to the last session that has closed at `now` (all of them when the calendar is unknown). */
+export function settledBars<T extends {at:string}>(market:Market,bars:T[],now:Date):T[] {
+  const last=lastClosedSession(market,now);
+  return last?bars.filter(b=>b.at.slice(0,10)<=last.date):bars;
+}
 function originalUnit(market:Market,interval:Interval):Interval {
   if(market==='KR' && minuteCount[interval])return '1m';
   return market==='US' && interval==='1y'?'1mo':interval;
 }
 async function archived(item:Instrument,interval:Interval,until:string) {
   async function read(unit:Interval,limit:number):Promise<Bar[]> {
-    const r=await db.query(`SELECT at,open::float8,high::float8,low::float8,close::float8,volume::float8 FROM chart_bars
+    const r=await db.query(`SELECT at,open::float8,high::float8,low::float8,close::float8,volume::float8,coalesce(stored_at,'epoch') AS stored FROM chart_bars
     WHERE market=$1 AND symbol=$2 AND unit=$3 AND at<$4 ORDER BY at DESC LIMIT $5`,
       [item.market,item.symbol,unit,until,limit]);
-    const bars=new Map<string,Bar>(r.rows.map(b=>[b.at.toISOString(),{...b,at:b.at.toISOString()}]));
+    const stamp=new Map<string,number>();
+    const bars=new Map<string,Bar>(r.rows.map(({stored,...b})=>{const at=b.at.toISOString();stamp.set(at,+stored);return [at,{...b,at}];}));
     if(unit==='1d') {
-      // Days the scanner or the history backfill stored count as saved candles too.
-      const d=await db.query(`SELECT day::timestamp AT TIME ZONE 'UTC' AS at,open::float8,high::float8,low::float8,close::float8,volume::float8
+      // Days the scanner or the history backfill stored count as saved candles too. Of two versions of a day the
+      // newer one wins (a full candle over a close-only one when both are as new), so the candle served is the
+      // same row version the settlement check in savedWindowSettled looks at.
+      const d=await db.query(`SELECT day::timestamp AT TIME ZONE 'UTC' AS at,open::float8,high::float8,low::float8,close::float8,volume::float8,coalesce(stored_at,'epoch') AS stored
         FROM daily_prices WHERE market=$1 AND symbol=$2 AND day<($3::timestamptz AT TIME ZONE 'UTC')::date ORDER BY day DESC LIMIT $4`,
         [item.market,item.symbol,until,limit]);
-      for(const b of d.rows) {
-        const at=b.at.toISOString(), stored=bars.get(at);
-        if(!stored || (stored.open===null && b.open!==null))bars.set(at,ohlcBar({...b,at}));
+      for(const {stored:when,...b} of d.rows) {
+        const at=b.at.toISOString(), stored=bars.get(at), mine=+when, theirs=stamp.get(at) ?? -Infinity;
+        if(!stored || mine>theirs || (mine===theirs && stored.open===null && b.open!==null))bars.set(at,ohlcBar({...b,at}));
       }
     }
     return [...bars.values()].sort((a,b)=>a.at.localeCompare(b.at)).slice(-limit);
@@ -234,7 +245,7 @@ function fromKis(feed:ChartFeed|undefined,item:Instrument,interval:Interval,unti
       const valid=result.bars.filter(b=>Date.parse(b.at)<=edge &&
         (!domesticMinutes || !session.open || Date.parse(b.at)>=Date.parse(session.open)));
       const originals=groupBars(valid,unit,unit,item.market);
-      await storeOriginal(item,unit,originals);
+      await storeOriginal(item,unit,originals,now);
       return originals;
     });
     // Newer (including live) windows win at their overlapping edge.

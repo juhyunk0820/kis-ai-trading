@@ -29,12 +29,22 @@ function Secret({ value, onChange, label = "오너 비밀번호 재확인" }: { 
   );
 }
 
+/** The full terms the owner accepts: market, symbol, limit price with currency, and the order amount. */
+export function proposalTerms(c: Pick<Candidate, "market" | "symbol" | "price" | "quantity">) {
+  const currency = c.market === "US" ? "USD" : "원";
+  const fmt = (v: number) => v.toLocaleString("ko-KR", { maximumFractionDigits: c.market === "US" ? 2 : 0 });
+  return (c.market === "US" ? "미국" : "국내") + " · " + c.symbol + " · 지정가 " +
+    (c.price == null ? "확인 필요" : fmt(c.price) + " " + currency + " · 주문금액 " + fmt(c.price * c.quantity) + " " + currency);
+}
+
 export function OrderControls({ data, session, onDone, onFailure }: Props) {
   const owner = data.canManageStrategy === true;
   const live = data.mode === "live";
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<"" | "pause" | "resume" | "halt" | "unhalt">("");
   const [editing, setEditing] = useState<Record<string, string> | null>(null);
+  // The mandate version the edit started from: a save against a newer version must conflict, not overwrite it.
+  const [editVersion, setEditVersion] = useState<number | null>(null);
   const [markets, setMarkets] = useState<string[]>([]);
   const [secret, setSecret] = useState("");
   const [autoLive, setAutoLive] = useState(false);
@@ -58,20 +68,33 @@ export function OrderControls({ data, session, onDone, onFailure }: Props) {
   function startEdit(m: Mandate) {
     const str = (v: number | null) => (v == null ? "" : String(v));
     setMarkets(m.markets);
+    setEditVersion(m.version);
     setEditing({
       krOrderMax: str(m.orderMax.KR), krDailyBuyMax: str(m.dailyBuyMax.KR),
       usOrderMax: str(m.orderMax.US), usDailyBuyMax: str(m.dailyBuyMax.US),
       maxWeightPct: str(m.maxWeightPct), dailyLossPct: str(m.dailyLossPct),
     });
   }
-  function saveMandate(m: Mandate) {
-    if (!editing) return;
-    const n = (v: string) => (v.trim() === "" ? null : Number(v.replaceAll(",", "")));
+  function saveMandate() {
+    if (!editing || editVersion === null) return;
+    // Empty means no limit. Anything else must be a finite number: "-" or "1e" must not turn into "no limit".
+    const bad: string[] = [];
+    const n = (v: string | undefined, label: string) => {
+      const t = (v ?? "").trim();
+      if (t === "") return null;
+      const x = Number(t.replaceAll(",", ""));
+      if (!Number.isFinite(x) || x <= 0) bad.push(label);
+      return x;
+    };
+    const body = {
+      expectedVersion: editVersion, markets,
+      orderMax: { KR: n(editing.krOrderMax, "국내 1건 최대 금액"), US: n(editing.usOrderMax, "미국 1건 최대 금액") },
+      dailyBuyMax: { KR: n(editing.krDailyBuyMax, "국내 하루 최대 매수"), US: n(editing.usDailyBuyMax, "미국 하루 최대 매수") },
+      maxWeightPct: n(editing.maxWeightPct, "종목당 최대 비중"), dailyLossPct: n(editing.dailyLossPct, "하루 손실 한도"),
+    };
+    if (bad.length) { onFailure(new Error(bad.join(", ") + "은(는) 0보다 큰 숫자이거나 비워 두어야 합니다.")); return; }
     void send("/api/mandate", {
-      expectedVersion: m.version, markets,
-      orderMax: { KR: n(editing.krOrderMax), US: n(editing.usOrderMax) },
-      dailyBuyMax: { KR: n(editing.krDailyBuyMax), US: n(editing.usDailyBuyMax) },
-      maxWeightPct: n(editing.maxWeightPct), dailyLossPct: n(editing.dailyLossPct),
+      ...body,
       ...(live ? { password: secret } : {}),
     }, "위임 한도를 저장했습니다.");
   }
@@ -141,7 +164,7 @@ export function OrderControls({ data, session, onDone, onFailure }: Props) {
               </View>
               {live && <Secret value={secret} onChange={setSecret} />}
               <View style={s.row}>
-                <Button disabled={busy || (live && !secret)} onPress={() => saveMandate(m)}>한도 저장</Button>
+                <Button disabled={busy || (live && !secret)} onPress={() => saveMandate()}>한도 저장</Button>
                 <Button secondary disabled={busy} onPress={() => setEditing(null)}>취소</Button>
               </View>
             </>
@@ -190,6 +213,7 @@ export function OrderControls({ data, session, onDone, onFailure }: Props) {
             <View key={c.id} style={s.card}>
               <Line left={c.name + " " + (c.side === "buy" ? "매수" : "매도") + " " + c.quantity + "주"}
                 sub={c.proposal!.reason} right={c.tradingDate} />
+              <Text style={s.note}>{proposalTerms(c)}</Text>
               {owner && (reviewing === c.id ? (
                 <>
                   {live && <Secret value={secret} onChange={setSecret} label="실전 주문 · 오너 비밀번호" />}

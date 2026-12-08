@@ -82,6 +82,20 @@ test('실전 AX 주문은 카드 안 비밀번호 한 번으로 바로 제출된
       assert.equal((await c.query("SELECT status FROM order_proposals WHERE candidate_id='P1'")).rows[0].status, 'pending');
       assert.equal((await changeChatAction(m.id, true, runtime, undefined, 'correct horse')).status, 200);
       assert.equal((await c.query("SELECT status FROM order_proposals WHERE candidate_id='P1'")).rows[0].status, 'accepted');
+
+      // A live batch approved before the in-card password existed (no password record) is never sent, even after a restart.
+      const {workChatOrders} = await import('../src/chat-actions.ts');
+      const {rows: [legacy]} = await c.query("INSERT INTO chat_messages(thread_id,question,answer,sources,status) VALUES('t','묶음','','[]','answered') RETURNING id::text");
+      await c.query(`INSERT INTO chat_actions(message_id,account_mode,title,description,confirm_label,payload,expires_at,status)
+        VALUES($1,'live','묶음','실전','승인',$2,now()+interval '1 hour','processing')`, [legacy.id, JSON.stringify({kind: 'batch'})]);
+      await c.query(`INSERT INTO chat_action_items(message_id,seq,title,description,payload,state) VALUES($1,1,'매수','실전',$2,'approved')`,
+        [legacy.id, JSON.stringify({kind: 'order', market: 'KR', name: 'NAVER', symbol: '035420', exchange: 'KRX', side: 'buy', quantity: 1, price: 50000, day: '2026-12-03'})]);
+      const before = sent.length;
+      await workChatOrders(runtime);
+      assert.equal(sent.length, before);
+      const item = (await c.query('SELECT state,result FROM chat_action_items WHERE message_id=$1', [legacy.id])).rows[0];
+      assert.equal(item.state, 'failed');
+      assert.match(item.result, /비밀번호를 확인한 경우에만/);
     } finally {
       await db.end();
     }

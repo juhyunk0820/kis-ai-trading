@@ -93,6 +93,11 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
     const {origin,owner}=approved.rows[0];
     const autonomous=orderClass(origin,owner)==='autonomous';
     if(autonomous&&!controls.running)return false;
+    // The mandate as it is now (locked against a concurrent save), not as it was before the broker preflight.
+    if(autonomous){
+      const hold=await checkMandate(c,intent,await readMandate(c,true),clock());
+      if(hold){ await proposeOrder(c,intent.id,hold); return 'mandate' as const; }
+    }
     // Live: an owner approval (card, password, accepted proposal) or, for autonomous orders, the owner's live mandate.
     if(account==='live'&&!owner&&!(autonomous&&controls.autonomous_live))return false;
     const r=await c.query(`INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,status,trading_date,cost_basis,owner_approved_at)
@@ -108,6 +113,7 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
     return id;
   });
   if(!claim)return 'blocked';
+  if(claim==='mandate')return 'mandate';
   const id=claim, beforeSend=review(clock());
   if(beforeSend){
     await transaction(async c=>{
@@ -161,7 +167,7 @@ export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',ma
       if (hold) { await proposeOrder(db,row.id,hold); holds.mandate = (holds.mandate ?? 0) + 1; continue; }
     }
     const status = await sendIntent(gw,account,row as Intent,clock);
-    if (['invalid','power','quote','blocked','closed'].includes(status)) holds[status] = (holds[status] ?? 0) + 1;
+    if (['invalid','power','quote','blocked','closed','mandate'].includes(status)) holds[status] = (holds[status] ?? 0) + 1;
     if (status === 'uncertain' || status === 'closed') break;
   }
   return holds;

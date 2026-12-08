@@ -86,9 +86,10 @@ export function liveMandateGaps(m: Pick<Mandate, 'markets' | 'orderMax' | 'daily
 export async function saveMandate(expectedVersion: unknown, draft: MandateDraft) {
   if (!Number.isInteger(expectedVersion)) throw new MandateError('위임 한도 버전을 확인하세요.');
   return await transaction(async (c) => {
+    // Lock order settings → mandate, the same as the order claim in execution.ts, so the two never deadlock.
+    const { rows: [s] } = await c.query('SELECT autonomous_live FROM settings FOR UPDATE');
     const current = await readMandate(c, true);
     if (current.version !== expectedVersion) throw new MandateError('다른 곳에서 위임 한도가 바뀌었습니다. 새로 불러온 뒤 다시 저장하세요.', 409);
-    const { rows: [s] } = await c.query('SELECT autonomous_live FROM settings FOR UPDATE');
     const gaps = liveMandateGaps(draft);
     if (s.autonomous_live && gaps.length)
       throw new MandateError('실전 자율 운용 중에는 비울 수 없습니다: ' + gaps.join(', '), 409);
@@ -122,7 +123,7 @@ export async function checkMandate(c: Client, o: Candidate, m: Mandate, now = ne
       return { code: 'daily', reason: '오늘 자율 매수 ' + money(d.used, o.market) + ' + 이번 ' + money(amount, o.market) + '가 하루 한도 ' + money(dailyMax, o.market) + '를 넘습니다.' };
   }
   if (m.maxWeightPct !== null || m.dailyLossPct !== null) {
-    const { rows: [v] } = await c.query(`SELECT nav::float8,fx::float8,holdings FROM valuations WHERE as_of > $1::timestamptz - interval '3 days'
+    const { rows: [v] } = await c.query(`SELECT as_of,nav::float8,fx::float8,holdings FROM valuations WHERE as_of > $1::timestamptz - interval '3 days'
       ORDER BY as_of DESC LIMIT 1`, [now]);
     if (m.maxWeightPct !== null) {
       const fx = o.market === 'US' ? v?.fx : 1;
@@ -130,11 +131,20 @@ export async function checkMandate(c: Client, o: Candidate, m: Mandate, now = ne
       const held = (v.holdings as { market: string; symbol: string; valueKrw?: number | null }[])
         .find((h) => h.market === o.market && h.symbol === o.symbol);
       if (held && typeof held.valueKrw !== 'number') return { code: 'weight', reason: '보유 평가액이 없어 종목 비중을 확인하지 못했습니다.' };
-      const weight = ((held?.valueKrw ?? 0) + amount * fx) / v.nav * 100;
+      // Buys of this symbol the valuation does not show yet: orders placed after it (whole amount, filled or not),
+      // and the unfilled rest of earlier buys still working. Directed buys count too: they are exposure all the same.
+      const { rows: [p] } = await c.query(`SELECT coalesce(sum(CASE WHEN o.created_at > $3 THEN o.quantity*o.price
+          ELSE (o.quantity-o.filled)*o.price END),0)::float8 AS pending
+        FROM orders o WHERE o.market=$1 AND o.symbol=$2 AND o.side='buy'
+          AND (o.created_at > $3 OR o.status IN ('sending','uncertain','unknown','open','partial'))
+          AND o.status NOT IN ('rejected','not_sent')`, [o.market, o.symbol, v.as_of]);
+      const weight = ((held?.valueKrw ?? 0) + (p.pending + amount) * fx) / v.nav * 100;
       if (weight > m.maxWeightPct)
         return { code: 'weight', reason: '매수 후 ' + o.symbol + ' 비중 ' + weight.toFixed(1) + '%가 한도 ' + m.maxWeightPct + '%를 넘습니다.' };
     }
-    if (m.dailyLossPct !== null && v?.nav > 0) {
+    if (m.dailyLossPct !== null && !(v?.nav > 0))
+      return { code: 'loss', reason: '최근 계좌 평가가 없어 하루 손실 한도를 확인하지 못했습니다.' };
+    if (m.dailyLossPct !== null) {
       // Loss against the last valuation before today in Korea. Without one (first day) there is nothing to compare.
       const { rows: [base] } = await c.query(`SELECT nav::float8 FROM valuations WHERE nav > 0
         AND as_of < date_trunc('day', $1::timestamptz AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul' ORDER BY as_of DESC LIMIT 1`, [now]);

@@ -6,6 +6,7 @@ import { askModelWithTools, type ModelKey, type ModelTool } from './model.ts';
 import { axActions, runTool, toolSpecs, type AxContext } from './ax-registry.ts';
 import { draftActionCard, type ChatActionView } from './chat-actions.ts';
 import './ax-tools.ts';
+import './ai-roles.ts';
 
 export const cardPrefix = 'card_';
 const maxOutput = 12_000;

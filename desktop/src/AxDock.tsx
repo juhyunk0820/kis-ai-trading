@@ -1,6 +1,6 @@
 // 오른쪽 아래 AX 패널 (Windows). 어느 화면에서든 총괄 AI와 대화하고, 앱의 알림(이벤트 기록)을 본다. 웹 web/dock.js와 같은 동작.
 import React, { useCallback, useEffect, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { fromByteArray } from "base64-js";
 import { request, type Session } from "./connection";
 import { Button } from "./controls";
@@ -19,6 +19,55 @@ const icon = (() => {
   return { uri: "data:image/svg+xml;base64," + fromByteArray(Uint8Array.from(svg, (c) => c.charCodeAt(0))), width: 30, height: 30 };
 })();
 
+export type AiRole = {
+  id: string; label: string; does: string; when: string; model: string | null; modelOverride: string | null; state: string | null;
+  last: { at: string; ok: boolean; ms: number; error: string | null } | null;
+  today: { calls: number; errors: number; inputTokens: number; outputTokens: number };
+};
+type RoleStatus = { defaultModel: string | null; simulated: boolean; ready: boolean; roles: AiRole[] };
+const num = (n: number) => Number(n || 0).toLocaleString("ko-KR");
+
+/** 담당 AI 탭: 역할별 모델, 지금 상태, 마지막 호출, 오늘 호출. 오너는 역할마다 모델을 바꿀 수 있다. 웹 dock.js drawRoles와 같은 내용. */
+function RolesTab({ session, owner }: { session: Session; owner: boolean }) {
+  const [status, setStatus] = useState<RoleStatus | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const load = useCallback(async (payload?: { role: string; model: string | null }) => {
+    if (!owner) return;
+    try {
+      const next = await request<RoleStatus>(session.base, "/api/ai-roles", session.token, payload);
+      setStatus(next); setError("");
+      setDrafts(Object.fromEntries(next.roles.map((r) => [r.id, r.modelOverride ?? ""])));
+    } catch (e) { setError(e instanceof Error ? e.message : "담당 AI를 불러오지 못했습니다."); }
+  }, [owner, session]);
+  useEffect(() => { void load(); }, [load]);
+  const save = async (role: string, model: string | null) => { setBusy(role); await load({ role, model }); setBusy(""); };
+  if (!owner) return <Text style={s.meta}>담당 AI는 오너 로그인에서 볼 수 있습니다.</Text>;
+  return <ScrollView style={s.grow} contentContainerStyle={s.list}>
+    {!!error && <Text style={s.error}>{error}</Text>}
+    {!status && !error && <Text style={s.meta}>담당 AI를 불러오는 중입니다…</Text>}
+    {status && !status.ready && <Text style={s.meta}>OpenAI 키를 등록하면 담당 AI가 일을 시작합니다.</Text>}
+    {status?.roles.map((r) => {
+      const last = r.last;
+      const lastText = last ? stamp(last.at) + " · " + (last.ok ? "성공" : "실패") + " · " + (last.ms / 1000).toFixed(1) + "초" + (last.ok ? "" : " · " + (last.error ?? "")) : "아직 호출 없음";
+      return <View key={r.id} style={[s.event, { borderLeftColor: !last ? "#4f6d8f" : last.ok ? theme.mint : theme.up }]}>
+        <View style={s.roleHead}><Text style={s.title}>{r.label}</Text>{!!r.state && <Text style={s.state}>{r.state}</Text>}</View>
+        <Text style={s.does}>{r.does}</Text>
+        <Text style={s.meta}>언제 · {r.when}</Text>
+        <Text style={s.meta}>모델 · {r.model ?? (status.simulated ? "합성 계좌 · AI 호출 없음" : "키 등록 대기")}{r.modelOverride ? "" : " (기본)"}</Text>
+        <Text selectable style={s.meta}>마지막 · {lastText}</Text>
+        <Text style={s.meta}>오늘 · 호출 {num(r.today.calls)}회{r.today.errors ? " · 실패 " + num(r.today.errors) + "회" : ""} · 토큰 {num(r.today.inputTokens + r.today.outputTokens)}</Text>
+        {r.id !== "other" && <View style={s.roleModel}>
+          <TextInput accessibilityLabel={r.label + " 모델"} placeholder={status.defaultModel ?? "기본 모델"} placeholderTextColor={theme.muted}
+            value={drafts[r.id] ?? ""} onChangeText={(v) => setDrafts({ ...drafts, [r.id]: v })} autoCapitalize="none" autoCorrect={false}
+            maxLength={64} style={s.input} />
+          <Button disabled={!!busy} onPress={() => void save(r.id, (drafts[r.id] ?? "").trim() || null)}>모델 저장</Button>
+          {!!r.modelOverride && <Button secondary disabled={!!busy} onPress={() => void save(r.id, null)}>기본으로</Button>}
+        </View>}
+      </View>;
+    })}
+  </ScrollView>;
+}
+
 /** Which page an event's subject opens. Kept in step with the web panel. */
 export function subjectPage(subject: string | null): string | null {
   const kind = String(subject ?? "").split(":")[0];
@@ -30,7 +79,7 @@ export function AxDock({ session, owner, hidden, context, onNavigate, onOpenRepo
   session: Session; owner: boolean; hidden: boolean;
   context: () => Record<string, string>; onNavigate: (page: string) => void; onOpenReport: (id: string) => void;
 }) {
-  const [open, setOpen] = useState(false), [tab, setTab] = useState<"chat" | "alerts">("chat");
+  const [open, setOpen] = useState(false), [tab, setTab] = useState<"chat" | "alerts" | "roles">("chat");
   const [events, setEvents] = useState<AppEvent[]>([]), [error, setError] = useState(""), [seen, setSeen] = useState(0);
   const { width, height } = useWindowDimensions();
   const poll = useCallback(async () => {
@@ -57,14 +106,15 @@ export function AxDock({ session, owner, hidden, context, onNavigate, onOpenRepo
         <Text style={s.brand}>AX</Text>
         <Button secondary={tab !== "chat"} onPress={() => setTab("chat")}>대화</Button>
         <Button secondary={tab !== "alerts"} onPress={() => { setTab("alerts"); void poll(); }}>알림</Button>
+        <Button secondary={tab !== "roles"} onPress={() => setTab("roles")}>담당 AI</Button>
         <View style={s.grow} />
-        <Button secondary onPress={() => { setOpen(false); onNavigate("AX·보고서"); }}>전체 화면</Button>
+        <Button secondary onPress={() => { setOpen(false); onNavigate("AX·보고서"); }}>전체</Button>
         <Button secondary onPress={() => setOpen(false)}>닫기</Button>
       </View>
       <Text style={s.context} numberOfLines={1}>지금 화면 · {where.title}{where.symbol ? " · " + (where.name || where.symbol) : ""}</Text>
       {tab === "chat" ? <View style={s.grow}>
         <ChatView compact session={session} owner={owner} context={context} onOpenReport={(id) => { setOpen(false); onOpenReport(id); }} />
-      </View> : <ScrollView style={s.grow} contentContainerStyle={s.list}>
+      </View> : tab === "roles" ? <RolesTab session={session} owner={owner} /> : <ScrollView style={s.grow} contentContainerStyle={s.list}>
         {!owner && <Text style={s.meta}>알림은 오너 로그인에서 볼 수 있습니다.</Text>}
         {!!error && <Text style={s.error}>{error}</Text>}
         {owner && !events.length && !error && <Text style={s.meta}>아직 기록된 알림이 없습니다. 주문 접수·체결, 한도 초과 제안, 정지, 시그널, 보고서 발행이 여기에 쌓입니다.</Text>}
@@ -109,4 +159,9 @@ const s = StyleSheet.create({
   event: { backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border, borderLeftWidth: 3, borderRadius: 8, padding: 9, gap: 3 },
   title: { color: theme.text, fontWeight: "600" }, meta: { color: theme.muted, fontSize: 12, lineHeight: 17 },
   error: { color: theme.danger }, links: { flexDirection: "row", marginTop: 4 },
+  roleHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  state: { color: theme.mint, fontSize: 12 }, does: { color: theme.text, fontSize: 13, marginVertical: 2 },
+  roleModel: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
+  input: { flex: 1, minWidth: 0, color: theme.text, backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border,
+    borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5, fontSize: 13 },
 });

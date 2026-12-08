@@ -5,7 +5,7 @@ import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
 import { groupLines, pct, sample, type Rules } from "./strategy-lab-text";
 import { parseSymbols } from "./signals-text";
-import { compareRows, decisionLine, proposalNames, proposalRows, proposalTitle, scoreKpis, scoreNames, type Proposal, type ScoreCard, type ScoreStatus } from "./scorecard-text";
+import { compareRows, decisionLine, pathColumns, proposalNames, proposalRows, proposalTitle, scoreKpis, scoreNames, type Proposal, type ScoreCard, type ScoreStatus } from "./scorecard-text";
 
 // 전략 만들기 and 전략 보관함, matching web/lab.js. The server engine computes every number.
 type Draft = { id?: string; version?: number; saved?: string; name: string; rules: Rules; prompt: string; questions: string[]; model?: string; status?: string; signalSymbols?: string[];
@@ -231,9 +231,32 @@ function Scorecard({ card, pausedReason }: { card?: ScoreCard; pausedReason: str
       <View style={s.line}><Text style={[s.flexText, s.muted]}>항목</Text><Text style={s.cellMuted}>실전 시그널</Text><Text style={s.cellMuted}>백테스트 기대</Text></View>
       {compareRows(d).map(([label, live, expected]) => <View key={label} style={s.line}>
         <Text style={s.flexText}>{label}</Text><Text style={s.cell}>{live}</Text><Text style={s.cellMuted}>{expected}</Text></View>)}
+      <ScorePath data={d} />
       <Text style={[s.text, { marginTop: 8 }]}>{decisionLine(d)}</Text>
       <Text style={s.muted}>채택 여부와 상관없이 시그널 기준가 대비 수익(매도는 하락 회피가 +). 기대 범위 하위 5% 아래로 처음 내려가면 서버가 시그널을 멈춥니다.</Text>
     </Box>
+  );
+}
+/** 누적 비교: live running average over the backtest range for the same number of signals (see pathColumns). */
+function ScorePath({ data }: { data: ScoreCard["data"] }) {
+  const height = 150, g = pathColumns(data.path, height);
+  if (!g) return null;
+  return (
+    <View style={{ marginTop: 10 }} accessible accessibilityLabel={g.summary}>
+      <Text style={s.label}>누적 비교 <Text style={{ color: theme.mint }}>● 실전 평균</Text> <Text style={{ color: theme.focus }}>▮ 백테스트 하위 5~50%</Text> <Text style={s.muted}>– 하위 25%</Text></Text>
+      <View style={[s.pathBox, { height }]}>
+        <View style={[s.pathZero, { top: g.zeroY }]} />
+        {g.columns.map((c) => (
+          <View key={c.n} style={s.pathCol}>
+            {c.band ? <View style={[s.pathBand, { top: c.band.top, height: c.band.height }]} /> : null}
+            {c.p25Y != null ? <View style={[s.pathP25, { top: c.p25Y }]} /> : null}
+            <View style={[s.pathDot, { top: c.liveY - 3 }]} />
+          </View>
+        ))}
+      </View>
+      <View style={s.split}><Text style={s.muted}>{g.first}</Text><Text style={s.muted}>{g.last}</Text></View>
+      <Text style={s.muted}>점이 금색 범위 아래로 내려가면 백테스트가 그 표본 수에서 거의 내지 않던 성적입니다. {data.minSample}건부터 범위 하위 5% 아래면 서버가 시그널을 멈춥니다.</Text>
+    </View>
   );
 }
 function gradeTone(letter: string) {
@@ -329,6 +352,12 @@ const s = StyleSheet.create({
   cardTitle: { color: theme.text, fontWeight: "700", fontSize: 14, flex: 1 },
   badge: { fontWeight: "800", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 5, overflow: "hidden" },
   kpis: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginVertical: 8 },
+  pathBox: { flexDirection: "row", marginTop: 6, borderRadius: 6, backgroundColor: theme.nav, overflow: "hidden", paddingHorizontal: 4 },
+  pathZero: { position: "absolute", left: 0, right: 0, height: 1, backgroundColor: theme.border },
+  pathCol: { flex: 1, marginHorizontal: 1 },
+  pathBand: { position: "absolute", left: 0, right: 0, backgroundColor: "rgba(243,201,119,0.22)", borderRadius: 2 },
+  pathP25: { position: "absolute", left: "20%", right: "20%", height: 1, backgroundColor: "rgba(243,201,119,0.75)" },
+  pathDot: { position: "absolute", alignSelf: "center", width: 6, height: 6, borderRadius: 3, backgroundColor: theme.mint },
   kpi: { minWidth: 120, flexGrow: 1, padding: 10, borderWidth: 1, borderColor: theme.border, borderRadius: 7, backgroundColor: theme.panel2, gap: 3 },
   kpiValue: { fontSize: 19, fontWeight: "700" },
   gradeRow: { flexDirection: "row", gap: 14, alignItems: "center", marginVertical: 6 },

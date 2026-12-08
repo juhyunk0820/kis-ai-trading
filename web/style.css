@@ -1503,3 +1503,15 @@ select {
 }
 .metric-name { font-size: clamp(26px, 2.6vw, 40px); letter-spacing: -0.03em; }
 .metric-note { color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
+/* 업종 흐름 표 */
+.sector-row { cursor: pointer; }
+.sector-row:hover td, .sector-row:focus-visible td { background: var(--panel2, #1d3049); }
+.sector-row.is-mine td:first-child { box-shadow: inset 3px 0 0 var(--mint); }
+.sector-mine { display: inline-block; font-size: 11px; color: var(--mint); border: 1px solid var(--mint); border-radius: 4px; padding: 0 5px; margin-left: 4px; }
+.flow { font-size: 12px; white-space: nowrap; }
+.flow-rising { color: var(--up, #f2616d); }
+.flow-fading { color: var(--down, #5c9bff); }
+.flow-steady, .flow-none { color: var(--muted); }
+.ov-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0; }
+.sector-table td { white-space: nowrap; }
+.sector-table td:first-child { white-space: normal; }

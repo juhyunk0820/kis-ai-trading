@@ -218,7 +218,7 @@ export async function draftActionCard(turn:{threadId:string;messageId:string}, n
 
 class CommandError extends Error {}
 type Runtime = {account:Mode; gateway:ExecutionGateway|null; now:()=>Date};
-async function executeOrder(candidate:string,payload:Order,runtime:Runtime) {
+async function executeOrder(candidate:string,payload:Order,runtime:Runtime,cardId:string) {
     const {account,gateway,now}=runtime;
     if (account==='fixture') return '[합성 계좌] '+payload.name+' '+payload.quantity+'주 '+sideName[payload.side]+' 요청을 확인했습니다. KIS 접수는 0건입니다.';
     const {market,symbol,name,exchange,side,quantity,price,day}=payload;
@@ -229,6 +229,8 @@ async function executeOrder(candidate:string,payload:Order,runtime:Runtime) {
       const state=(await c.query('SELECT halted,live_enabled FROM settings FOR SHARE')).rows[0];
       // A directed order is the owner's own decision: only 비상 정지 (and a disabled live account) stops it.
       if(state.halted || (account==='live' && !state.live_enabled)) throw new CommandError('비상 정지 중이거나 실전 거래가 활성화되지 않았습니다.');
+      if(account==='live' && !(await c.query('SELECT 1 FROM chat_actions WHERE message_id=$1 AND password_confirmed_at IS NOT NULL',[cardId])).rowCount)
+        throw new CommandError('실전 주문은 카드에서 오너 비밀번호를 확인한 경우에만 전송합니다. 새로 요청해 주세요.');
       await c.query(`INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,origin)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'오너가 AX 대화에서 승인한 지정가 주문','[]','owner_chat')
         ON CONFLICT(id) DO NOTHING`,
@@ -255,7 +257,7 @@ async function executeOrder(candidate:string,payload:Order,runtime:Runtime) {
 export async function workChatOrders(runtime:Runtime={account:mode,gateway:currentBroker(),now:marketNow}) {
   if (runtime.account!==mode) return false;
   return await processNextChatBatch(async(candidate,order)=>{
-    try { return {state:'done',result:await executeOrder(candidate,order,runtime)}; }
+    try { return {state:'done',result:await executeOrder(candidate,order,runtime,candidate.split('-')[1])}; }
     catch(e) {
       if (e instanceof CommandError) return {state:'failed',result:e.message};
       throw e;
@@ -265,7 +267,7 @@ export async function workChatOrders(runtime:Runtime={account:mode,gateway:curre
 
 async function executeApproved(id:string,payload:Payload,runtime:Runtime) {
   const {account}=runtime;
-  if (payload.kind==='order') return await executeOrder('AXO-'+id,payload,runtime);
+  if (payload.kind==='order') return await executeOrder('AXO-'+id,payload,runtime,id);
   if (payload.kind==='batch') throw new CommandError('승인할 항목을 선택해 주세요.');
   if (payload.kind==='action') {
     const action=axAction(payload.name);
@@ -312,8 +314,11 @@ async function executeControl(kind:Control,version:string,id:string,account:Mode
 export async function changeChatAction(id:string, approve:boolean, runtime:Runtime={account:mode,gateway:currentBroker(),now:marketNow}, selected?:unknown, password?:unknown) {
   const missing={status:404,body:{error:'작업 요청을 찾을 수 없습니다.'}};
   if (!/^[1-9]\d{0,18}$/.test(id) || BigInt(id)>9223372036854775807n || runtime.account!==mode) return missing;
-  if (approve && runtime.account==='live' && (await getChatActions([id])).get(id)?.passwordRequired && !(await validPassword(password)))
-    return {status:403,body:{error:'실전 주문은 카드에 오너 비밀번호를 입력해야 승인됩니다.'}};
+  if (approve && runtime.account==='live' && (await getChatActions([id])).get(id)?.passwordRequired) {
+    if (!(await validPassword(password))) return {status:403,body:{error:'실전 주문은 카드에 오너 비밀번호를 입력해야 승인됩니다.'}};
+    // Recorded so a live send (now, or after a restart) can tell this card was confirmed with the password.
+    await db.query("UPDATE chat_actions SET password_confirmed_at=now() WHERE message_id=$1 AND account_mode='live' AND status='pending'",[id]);
+  }
   const batch=await approveChatBatch(id,approve,selected);
   if (batch && !batch.ok) return {status:409,body:{error:batch.error}};
   if (batch) {
@@ -356,7 +361,7 @@ const orderPlace:AxAction<{term:string;market?:Market;side:'buy'|'sell';quantity
   },
   execute:async(i,ctx)=>{
     const gateway=(ctx as {gateway?:ExecutionGateway|null}).gateway ?? null;
-    return await executeOrder('AXO-'+ctx.cardId,i.pin as Order,{account:ctx.mode,gateway,now:ctx.now});
+    return await executeOrder('AXO-'+ctx.cardId,i.pin as Order,{account:ctx.mode,gateway,now:ctx.now},ctx.cardId);
   },
 };
 const controlNames:Record<Control,string>={pause:'자율 주문 일시중지',resume:'자율 주문 재개',halt:'비상 정지',unhalt:'비상 정지 해제'};

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {mock} from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {db,initDb} from '../../src/db.ts';
-import {backfillStep,backfillTick,coverage,historyTarget,reportProgress} from '../../src/history.ts';
+import {backfillStep,backfillTick,contiguousStart,coverage,historyTarget,reportProgress} from '../../src/history.ts';
+import {saveHistory} from '../../src/market-data.ts';
 import {chartPage} from '../../src/chart.ts';
 import {axTool} from '../../src/ax-registry.ts';
 
@@ -72,6 +73,18 @@ try {
   assert.equal(await backfillStep(source,'KR',now),null);
   assert.equal(calls.daily.length,before);
 
+  // A first visit starts below the newest gap-free run that reaches today, not below an isolated old page.
+  const put=(symbol,days)=>db.query(`INSERT INTO daily_prices(market,symbol,day,close) SELECT 'KR',$1,d::date,100 FROM unnest($2::text[]) d`,[symbol,days]);
+  await put('GAP',[...weekdays('2024-01-02','2024-03-01'),...weekdays('2026-11-20','2026-12-04')]);
+  assert.equal(await contiguousStart(db,'KR','GAP','2026-12-05'),'2026-11-20');
+  await put('OLD',weekdays('2024-01-02','2024-03-01'));
+  assert.equal(await contiguousStart(db,'KR','OLD','2026-12-05'),null,'nothing recent: start from today');
+  await put('RUN',weekdays('2025-01-02','2026-12-04'));
+  assert.equal(await contiguousStart(db,'KR','RUN','2026-12-05'),'2025-01-02');
+  // The scan never stores a candle of a session that is still trading (Monday 10:00 in Seoul).
+  await saveHistory({market:'KR',symbol:'RUN'},[{tradingDate:'20261204',close:101,volume:1},{tradingDate:'20261207',close:102,volume:1}],new Date('2026-12-07T10:00:00+09:00'),false);
+  assert.deepEqual((await db.query(`SELECT day::text,close::float8 FROM daily_prices WHERE symbol='RUN' AND day>='2026-12-04' ORDER BY day`)).rows,[{day:'2026-12-04',close:101}]);
+
   await reportProgress(now);await reportProgress(now);
   const events=(await db.query(`SELECT kind,title FROM app_events WHERE kind LIKE 'data.backfill.%' ORDER BY id`)).rows;
   assert.deepEqual(events,[{kind:'data.backfill.progress',title:'국내 과거 일봉 50% 채움'}]);
@@ -81,7 +94,8 @@ try {
   const kisCalls=[];
   const feed={mode:'paper',async request(path,id,params){
     kisCalls.push(id+':'+params.FID_INPUT_DATE_2);
-    return {body:{output2:[{stck_bsop_date:'20261204',stck_oprc:'70001',stck_hgpr:'70005',stck_lwpr:'69998',stck_clpr:'70003',acml_vol:'9'}]},more:false};
+    const forming=params.FID_INPUT_DATE_2>='20261207'?[{stck_bsop_date:'20261207',stck_oprc:'70100',stck_hgpr:'70300',stck_lwpr:'70050',stck_clpr:'70200',acml_vol:'3'}]:[];
+    return {body:{output2:[...forming,{stck_bsop_date:'20261204',stck_oprc:'70001',stck_hgpr:'70005',stck_lwpr:'69998',stck_clpr:'70003',acml_vol:'9'}]},more:false};
   }};
   const page=(before)=>chartPage('KR','005930',new URLSearchParams(before?{interval:'1d',before}:{interval:'1d'}),feed);
   mock.timers.enable({apis:['Date'],now});
@@ -106,12 +120,22 @@ try {
   assert.deepEqual(stored,{close:70003,final:true});
   mock.timers.reset();
   // The in-memory page cache is gone after a restart, yet the stored copy keeps KIS quiet.
+  // Of two stored versions of a day the newer one is served: an old chart copy never hides the settled close.
+  await db.query(`INSERT INTO chart_bars(market,symbol,unit,at,open,high,low,close,volume,stored_at)
+    VALUES('KR','005930','1d','2026-12-03T00:00:00Z',1,3,1,2,1,'2026-12-03T03:00:00Z')`);
   mock.timers.enable({apis:['Date'],now:new Date(+now+7*3600_000)});
-  await page();
+  const restarted=await page();
   assert.equal(kisCalls.length,1);
+  const dec3=(await db.query(`SELECT close::float8 FROM daily_prices WHERE symbol='005930' AND day='2026-12-03'`)).rows[0].close;
+  assert.equal(restarted.bars.find(b=>b.at==='2026-12-03T00:00:00.000Z').close,dec3);
   // During a session the newest page is always asked for.
   mock.timers.reset();
   mock.timers.enable({apis:['Date'],now:new Date('2026-12-07T10:00:00+09:00')});
-  await page();
+  let live=await page();
+  for(let i=0;i<30 && live.refreshAfterMs;i++){await delay(5);live=await page();}
   assert.equal(kisCalls.length,2);
+  // The forming Monday candle is shown but stored nowhere until the session has closed.
+  assert.equal(live.bars.at(-1).at,'2026-12-07T00:00:00.000Z');
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM daily_prices WHERE symbol='005930' AND day='2026-12-07'`)).rows[0].n,0);
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM chart_bars WHERE symbol='005930' AND unit='1d' AND at='2026-12-07T00:00:00Z'`)).rows[0].n,0);
 } finally {mock.timers.reset();await db.end();}

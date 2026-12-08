@@ -10,6 +10,7 @@ import { listEvents } from './events.ts';
 import { AxError, presentTurns, reserveTurn } from './chat-threads.ts';
 import { getChatActions, routeChatAction } from './chat-actions.ts';
 import { supervise } from './ax-supervisor.ts';
+import { listSchedules, planSlots } from './report-plans.ts';
 export { AxError } from './chat-threads.ts';
 
 type Source = { id: string; label: string; data: unknown };
@@ -153,8 +154,9 @@ async function answer(question: string, report = false, turn?: {threadId:string;
   // Owner chat turns go through the supervisor: registered read tools, and card tools that only draft a card.
   // The task name says which 담당 AI answered (src/ai-roles.ts): AX chat is the supervisor, reports are the report AI.
   const task = report ? 'portfolio_report' : 'ax_answer';
-  const run = turn
-    ? await supervise(key, task, schema, instructions, input, {threadId:turn.threadId, messageId:turn.id})
+  // Owner chat turns and reports use the registered read tools; only chat turns may draft cards.
+  const run = turn || report
+    ? await supervise(key, task, schema, instructions, input, turn ? {threadId:turn.threadId, messageId:turn.id} : null)
     : { out: await askModel(key, task, schema, instructions, input), sources: [], card: undefined };
   const out = run.out;
   const cited = [...sources, ...run.sources];
@@ -190,15 +192,18 @@ export async function chat(question: string, owner = true, threadId?:unknown, re
     throw issue;
   }
 }
+const marketWord = { KR: '국내', US: '미국' } as const;
 export async function makeReport(id = 'R-' + randomUUID(), title = '포트폴리오 평가서',
-  schedule?: {kind:ReportFormat; at:Date}) {
+  schedule?: {kind:ReportFormat; at:Date}, focus: 'portfolio' | 'KR' | 'US' = 'portfolio') {
   const policy = schedule ? await readReportPolicy() : null;
   if (schedule && policy && !allowsReport(policy, schedule.at)) return id;
   if ((await db.query('SELECT 1 FROM reports WHERE id=$1', [id])).rowCount) return id;
   const r = await answer(
     schedule?.kind === 'market_close'
       ? title + '를 작성해 주세요. 자료에서 해당 시장의 시세 기준, AI 후보, 실제 주문과 체결, 확인 가능한 시장 이슈를 구분하세요.'
-      : '평가 기준 시각, 국내·해외 비중, 수익률과 현금흐름 검증 여부, 후보 선정 이유, 체결과 잔량, 시장 이슈와 출처를 요약한 포트폴리오 평가서를 작성해 주세요.',
+      : focus !== 'portfolio'
+        ? marketWord[focus] + ' 시장 보고서 "' + title + '"를 작성해 주세요. ' + marketWord[focus] + ' 시장의 시세 기준, AI 후보, 실제 주문과 체결, 보유 종목, 확인 가능한 시장 이슈와 출처를 구분하세요.'
+        : '평가 기준 시각, 국내·해외 비중, 수익률과 현금흐름 검증 여부, 후보 선정 이유, 체결과 잔량, 시장 이슈와 출처를 요약한 포트폴리오 평가서를 작성해 주세요.',
     true, undefined, schedule ? policy?.prompts[schedule.kind] : undefined,
   );
   await transaction(async c => {
@@ -223,4 +228,6 @@ export function reportSlots(times: string[], now: Date) {
 export async function scheduledReports(now: Date) {
   const times = (await db.query('SELECT report_times FROM settings')).rows[0]?.report_times ?? [];
   for (const slot of reportSlots(times, now)) await makeReport(slot.id, slot.title, {kind:'scheduled',at:slot.at});
+  // 대화로 만든 요일별 일정 (src/report-plans.ts).
+  for (const slot of planSlots(await listSchedules(), now)) await makeReport(slot.id, slot.title, {kind:'scheduled',at:slot.at}, slot.focus);
 }

@@ -99,6 +99,39 @@ test('자율 주문은 위임 한도 안에서만 나가고, 넘으면 제안으
       assert.deepEqual(await proposal('I'), {code: 'loss', status: 'pending'});
       assert.equal(sent.includes('000009'), false);
 
+      // 비중은 평가에 아직 안 잡힌 매수까지 센다: 평가 뒤에 낸 지시 매수 4.95M + 이번 0.1M = 50.5%.
+      await c.query("INSERT INTO valuations(as_of,nav,cash_krw,fx,holdings,note) VALUES('2026-12-03T00:58:00Z',10000000,10000000,1400,'[]','회복')");
+      await c.query("INSERT INTO orders(id,market,symbol,exchange,side,quantity,price,status,trading_date) VALUES('O-PEND','KR','PEND','KRX','buy',99,50000,'open',$1)", [day]);
+      await add('K', 'PEND', 2, 50000);
+      await tradeSession(gateway, 'live', 'KR', day, now);
+      assert.deepEqual(await proposal('K'), {code: 'weight', status: 'pending'});
+
+      // 브로커 조회 중에 오너가 한도를 줄이면, 전송 직전에 지금 한도로 다시 검사해 제안으로 남긴다.
+      let tighten = true;
+      const racing = {...gateway, buyableQuantity: async () => {
+        if (tighten) {
+          tighten = false;
+          const cur = await readMandate();
+          await saveMandate(cur.version, parse({markets: ['KR'], orderMax: {KR: 10000}, dailyBuyMax: {KR: 2000000}, maxWeightPct: 50, dailyLossPct: 5}));
+        }
+        return 1000;
+      }} as typeof gateway;
+      await add('M', '000013', 1, 50000);
+      await tradeSession(racing, 'live', 'KR', day, now);
+      assert.deepEqual(await proposal('M'), {code: 'order', status: 'pending'});
+      assert.equal(sent.includes('000013'), false);
+
+      // 손실 한도가 있는데 최근 평가액이 없으면 확인할 수 없으니 자율 매수를 멈춘다.
+      const loose = await readMandate();
+      await saveMandate(loose.version, parse({markets: ['KR'], orderMax: {KR: 1000000}, dailyBuyMax: {KR: 2000000}, dailyLossPct: 5}));
+      await c.query("INSERT INTO valuations(as_of,nav,cash_krw,fx,holdings,note) VALUES('2026-12-03T00:59:00Z',NULL,NULL,1400,'[]','평가 실패')");
+      await add('N', '000014', 1, 50000);
+      await tradeSession(gateway, 'live', 'KR', day, now);
+      const held = (await c.query("SELECT code,reason FROM order_proposals WHERE candidate_id='N'")).rows[0];
+      assert.equal(held.code, 'loss');
+      assert.match(held.reason, /최근 계좌 평가가 없어/);
+      assert.equal(sent.includes('000014'), false);
+
       // Live autonomous trading cannot keep running on an emptied mandate.
       const current = await readMandate();
       await assert.rejects(saveMandate(current.version, parse({markets: ['KR'], orderMax: {}, dailyBuyMax: {KR: 1}, dailyLossPct: 5})), /비울 수 없습니다/);

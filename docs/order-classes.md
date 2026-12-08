@@ -4,7 +4,7 @@
 
 | 분류 | 해당 주문 (`candidates.origin`) | 확인 | 모의 계좌 | 실전 계좌 | 서버 규칙 |
 | --- | --- | --- | --- | --- | --- |
-| 자율 | 장전 AI 판단 (`strategy`) | 없음. 위임 한도가 범위를 정한다 | 한도 안이면 전송 | `settings.autonomous_live`가 켜져 있고 한도 안이면 전송. 꺼져 있으면 건별 승인(`/api/approve`) | DART 위험 공시, AI 재량 게이트, 위임 한도, 자율 주문 일시중지(`settings.running`) |
+| 자율 | 장전 AI 판단 (`strategy`), 자동 방식으로 채택한 전략 (`strategy`, source `adopted`) | 없음. 위임 한도가 범위를 정한다 | 한도 안이면 전송 | `settings.autonomous_live`가 켜져 있고 한도 안이면 전송. 꺼져 있으면 건별 승인(`/api/approve`) | DART 위험 공시, AI 재량 게이트, 위임 한도, 자율 주문 일시중지(`settings.running`) |
 | 지시 | AX 대화 (`owner_chat`), 채택한 시그널 (`signal`), 확인한 제안 | 카드에서 한 번 | 확인 즉시 전송 | 대화 주문은 카드 안 비밀번호, 시그널은 `/api/approve` | 정규장, 호가, 주문가능 수량, 비상 정지(`settings.halted`) |
 | 제안 | 위임 한도를 넘은 자율 주문 (`order_proposals`) | 오너가 확인하면 지시 주문 | 전송 안 함 | 전송 안 함 | 거래일이 지나면 확인할 수 없다 |
 

@@ -2,7 +2,7 @@
 // later against the market index. Unlike rule-strategy 시그널 (signals.ts) these never place orders: they are the
 // raw material that 신호 성적표 grades and that 추천 전략 later combines with exit rules.
 import type { PoolClient } from 'pg';
-import { db } from './db.ts';
+import { atomic, db } from './db.ts';
 import { indicator, type Bar } from './backtest.ts';
 import { lastClosedSession, marketClock } from './market-calendar.ts';
 import { recordEvent } from './events.ts';
@@ -131,21 +131,25 @@ export async function scanSignals(market: Market, now: Date, c: Client = db, lim
        WHERE market=$1 AND symbol=$2 AND day<=$3::date ORDER BY day`, [market, item.symbol, last.date]);
     const found = scoreFound(rows, detect(rows), indices.get(bench)!.days.length ? indices.get(bench)! : null);
     const known = (await c.query<{ kind: SignalKind }>('SELECT kind FROM market_signals WHERE market=$1 AND symbol=$2 AND day=$3::date', [market, item.symbol, last.date])).rows;
-    for (const f of found) if (f.day === last.date && !known.some((k) => k.kind === f.kind)) fresh.push({ symbol: item.symbol, kind: f.kind });
+    const mine = found.filter((f) => f.day === last.date && !known.some((k) => k.kind === f.kind)).map((f) => ({ symbol: item.symbol, kind: f.kind }));
+    fresh.push(...mine);
     const payload = JSON.stringify(found.map((f) => ({ kind: f.kind, side: f.side, day: f.day, close: f.close, checks: f.checks,
       ret1: f.ret[0], ret5: f.ret[1], ret20: f.ret[2], bench1: f.bench[0], bench5: f.bench[1], bench20: f.bench[2] })));
-    await c.query(`DELETE FROM market_signals m WHERE market=$1 AND symbol=$2 AND NOT EXISTS
-      (SELECT 1 FROM jsonb_to_recordset($3) AS f(kind text,day date) WHERE f.kind=m.kind AND f.day=m.day)`, [market, item.symbol, payload]);
-    await c.query(`INSERT INTO market_signals(market,symbol,kind,side,day,close,checks,ret1,ret5,ret20,bench1,bench5,bench20)
-      SELECT $1,$2,kind,side,day,close,checks,ret1,ret5,ret20,bench1,bench5,bench20 FROM jsonb_to_recordset($3)
-        AS f(kind text,side text,day date,close numeric,checks jsonb,ret1 numeric,ret5 numeric,ret20 numeric,bench1 numeric,bench5 numeric,bench20 numeric)
-      ON CONFLICT(market,symbol,kind,day) DO UPDATE SET close=excluded.close,checks=excluded.checks,ret1=excluded.ret1,ret5=excluded.ret5,
-        ret20=excluded.ret20,bench1=excluded.bench1,bench5=excluded.bench5,bench20=excluded.bench20`, [market, item.symbol, payload]);
-    await c.query(`INSERT INTO signal_scan(market,symbol,first_day,through,stored,scanned_at) VALUES($1,$2,$3::date,$4::date,$5::timestamptz,now())
-      ON CONFLICT(market,symbol) DO UPDATE SET first_day=excluded.first_day,through=excluded.through,stored=excluded.stored,scanned_at=now()`,
-      [market, item.symbol, item.first, item.last, item.stored]);
+    // Signals, the holding alert and the scan checkpoint commit together, so a failure later in the scan cannot lose an alert.
+    await atomic(c, async (c) => {
+      await c.query(`DELETE FROM market_signals m WHERE market=$1 AND symbol=$2 AND NOT EXISTS
+        (SELECT 1 FROM jsonb_to_recordset($3) AS f(kind text,day date) WHERE f.kind=m.kind AND f.day=m.day)`, [market, item.symbol, payload]);
+      await c.query(`INSERT INTO market_signals(market,symbol,kind,side,day,close,checks,ret1,ret5,ret20,bench1,bench5,bench20)
+        SELECT $1,$2,kind,side,day,close,checks,ret1,ret5,ret20,bench1,bench5,bench20 FROM jsonb_to_recordset($3)
+          AS f(kind text,side text,day date,close numeric,checks jsonb,ret1 numeric,ret5 numeric,ret20 numeric,bench1 numeric,bench5 numeric,bench20 numeric)
+        ON CONFLICT(market,symbol,kind,day) DO UPDATE SET close=excluded.close,checks=excluded.checks,ret1=excluded.ret1,ret5=excluded.ret5,
+          ret20=excluded.ret20,bench1=excluded.bench1,bench5=excluded.bench5,bench20=excluded.bench20`, [market, item.symbol, payload]);
+      await c.query(`INSERT INTO signal_scan(market,symbol,first_day,through,stored,scanned_at) VALUES($1,$2,$3::date,$4::date,$5::timestamptz,now())
+        ON CONFLICT(market,symbol) DO UPDATE SET first_day=excluded.first_day,through=excluded.through,stored=excluded.stored,scanned_at=now()`,
+        [market, item.symbol, item.first, item.last, item.stored]);
+      await alertHoldings(c, market, last.date, mine);
+    });
   }
-  await alertHoldings(c, market, last.date, fresh);
   return { scanned: todo.length, fresh };
 }
 

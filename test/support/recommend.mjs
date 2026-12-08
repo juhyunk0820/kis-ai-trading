@@ -65,10 +65,26 @@ try {
   const kept=card(list.active[0].strategyId);
   assert.equal(kept.recommend.basket,'코스피 대형 50');assert.ok('validatePct' in kept.recommend);assert.equal(kept.next.action,'signal');
 
+  // Running the test again in the same week refreshes results but does not count a second failing week.
+  const again=await runRecommendations('KR',now,db,fake([[goldenTrendLong,pass(1.5)]]));
+  assert.deepEqual(again.demoted,[]);
+  assert.equal((await listRecommended('KR')).active[0].fails,1);
+  await db.query(`UPDATE recommended_strategies SET fail_week='2026-W48' WHERE fail_week IS NOT NULL`);
+
   // Week 3: breakout fails twice in a row (demoted); golden passes but waits 8 weeks before it can return.
   const third=await runRecommendations('KR',now,db,fake([[goldenTrendLong,pass(1.5)]]));
   assert.deepEqual(third.demoted,['KOSPI50:breakout20:none:short']);
   assert.deepEqual(third.promoted,[]);
+
+  // An owner edit of a recommended strategy's rules detaches it: no judgement or pause for rules the tests no longer describe.
+  await db.query(`UPDATE recommended_strategies SET status='active',demoted_at=NULL,demote_reason=NULL WHERE strategy_id=$1`,[golden.strategyId]);
+  await db.query(`UPDATE strategies SET status='signal' WHERE id=$1`,[golden.strategyId]);
+  await db.query(`INSERT INTO strategy_versions(strategy_id,version,prompt,rules)
+    SELECT strategy_id,2,prompt,jsonb_set(rules,'{maxHoldDays}','30') FROM strategy_versions WHERE strategy_id=$1 AND version=1`,[golden.strategyId]);
+  const edited=await runRecommendations('KR',now,db,fake([]));
+  assert.deepEqual(edited.demoted,['KOSPI50:golden_cross:trend:long']);
+  assert.match((await listRecommended('KR')).demoted.find((r)=>r.strategyId===golden.strategyId).demoteReason,/오너가 규칙을 고쳐/);
+  assert.equal((await db.query('SELECT status FROM strategies WHERE id=$1',[golden.strategyId])).rows[0].status,'signal');
   const events=(await db.query(`SELECT kind,title FROM app_events WHERE kind LIKE 'strategy.%' ORDER BY id`)).rows.map((e)=>e.kind);
   assert.deepEqual(events.filter((k)=>k==='strategy.recommended').length,2);
   assert.deepEqual(events.filter((k)=>k==='strategy.demoted').length,2);

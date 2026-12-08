@@ -46,6 +46,16 @@ test('since-promotion results count only later trades',()=>{
   assert.ok(later.trades<all.trades && later.trades>0);
   assert.equal(sinceTest(series,rules,'2099-01-01'),null);
 });
+test('since-promotion results start in cash: a position bought before promotion does not count',()=>{
+  // Flat at 100, one breakout to 110 on bar 80 (bought on bar 81's open), then a fall to 95 that stops it out after promotion.
+  const series=[bars(140,(i)=>i<80?100:i<84?110:95)];
+  const rules=comboRules('KR',{kind:'breakout20',filter:'none',exit:'short'});
+  const promoted=series[0][82].day;
+  const r=sinceTest(series,rules,promoted)!;
+  assert.equal(r.trades,0);
+  assert.equal(r.returnPct,0,'the stop-out of the earlier position is not the follower\'s loss');
+  assert.ok(r.holdPct<0);
+});
 test('choose keeps the best passing combination per signal and ranks by edge over holding',()=>{
   const res=(passed:boolean,strategy:number,hold:number)=>({passed,ratio:{strategy,hold}} as BasketResult);
   const picked=choose([

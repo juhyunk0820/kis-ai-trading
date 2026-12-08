@@ -50,7 +50,8 @@ async function prioritySymbols(c: Client, market: Market) {
   const used = (await c.query<{ symbol: string }>(
     `SELECT DISTINCT unnest(signal_symbols) AS symbol FROM strategies WHERE market=$1
      UNION SELECT DISTINCT r.symbol FROM backtest_runs r JOIN strategies s ON s.id=r.strategy_id WHERE s.market=$1`, [market])).rows.map((r) => r.symbol);
-  return [...new Set([...held, ...tape, ...used])];
+  const watched = (await c.query<{ symbol: string }>('SELECT symbol FROM watchlist WHERE market=$1', [market])).rows.map((r) => r.symbol);
+  return [...new Set([...held, ...watched, ...tape, ...used])];
 }
 
 /** Longest calendar gap between two stored days that still counts as continuous (holidays, long breaks). */

@@ -24,25 +24,34 @@ const money = (n: number, market: Market) =>
 
 /**
  * What an adopted strategy holds and has on the way, from its own orders only (source 'adopted').
- * Budget use is the cost of what it still holds plus buys not filled yet (working orders, today's queued candidates
- * and proposals not dismissed), in the market's currency.
+ * Holdings and their cost follow the fills in order: a sale takes its share of the cost, and a closed position starts over.
+ * Budget use is the cost of what it still holds plus buys not filled yet (working orders, queued candidates of the day
+ * and later, proposals not dismissed), in the market's currency. Sells not filled yet are reserved, so two exits of one
+ * strategy never sell more than it bought.
  */
 export async function strategyBook(c: Client, strategyId: string, day: string) {
-  const { rows } = await c.query<{ symbol: string; bought: number; sold: number; buyAmount: number; working: number; queued: number }>(
-    `SELECT c.symbol,
-       coalesce(sum(o.filled) FILTER (WHERE c.side='buy'),0)::float8 AS bought,
-       coalesce(sum(o.filled) FILTER (WHERE c.side='sell'),0)::float8 AS sold,
-       coalesce(sum(coalesce(o.filled_amount,o.filled*o.price)) FILTER (WHERE c.side='buy' AND o.filled>0),0)::float8 AS "buyAmount",
-       coalesce(sum((o.quantity-o.filled)*o.price) FILTER (WHERE c.side='buy' AND o.status=ANY($3)),0)::float8 AS working,
-       coalesce(sum(c.quantity*c.price) FILTER (WHERE c.side='buy' AND (o.id IS NULL OR o.status='not_sent') AND c.trading_date>=$2::date
-         AND p.status IS DISTINCT FROM 'dismissed'),0)::float8 AS queued
+  const { rows } = await c.query<{ symbol: string; side: 'buy' | 'sell'; filled: number; amount: number; open: number; queued: number; price: number }>(
+    `SELECT c.symbol,c.side,coalesce(o.filled,0)::float8 AS filled,coalesce(o.filled_amount,coalesce(o.filled,0)*o.price,0)::float8 AS amount,
+       CASE WHEN o.status=ANY($3) THEN (o.quantity-o.filled)::float8 ELSE 0 END AS open,
+       CASE WHEN (o.id IS NULL OR o.status='not_sent') AND c.trading_date>=$2::date AND p.status IS DISTINCT FROM 'dismissed'
+         THEN c.quantity::float8 ELSE 0 END AS queued,
+       coalesce(o.price,c.price)::float8 AS price
      FROM candidates c LEFT JOIN orders o ON o.candidate_id=c.id LEFT JOIN order_proposals p ON p.candidate_id=c.id
-     WHERE c.strategy_id=$1 AND c.source='adopted' GROUP BY c.symbol`, [strategyId, day, working]);
-  const symbols = new Map<string, { held: number; cost: number; pending: number }>();
+     WHERE c.strategy_id=$1 AND c.source='adopted' ORDER BY coalesce(o.created_at,c.created_at),c.id`, [strategyId, day, working]);
+  const symbols = new Map<string, { held: number; cost: number; pending: number; selling: number }>();
   for (const r of rows) {
-    const held = Math.max(0, r.bought - r.sold);
-    const cost = held > 0 && r.bought > 0 ? held * (r.buyAmount / r.bought) : 0;
-    symbols.set(r.symbol, { held, cost, pending: r.working + r.queued });
+    const s = symbols.get(r.symbol) ?? { held: 0, cost: 0, pending: 0, selling: 0 };
+    if (r.side === 'buy') {
+      s.held += r.filled; s.cost += r.amount;
+      s.pending += (r.open + r.queued) * r.price;
+    } else {
+      const sold = Math.min(r.filled, s.held);
+      s.cost = s.held > 0 ? s.cost * (1 - sold / s.held) : 0;
+      s.held -= sold;
+      if (s.held <= 0) { s.held = 0; s.cost = 0; }
+      s.selling += r.open + r.queued;
+    }
+    symbols.set(r.symbol, s);
   }
   const used = [...symbols.values()].reduce((x, s) => x + s.cost + s.pending, 0);
   const positions = [...symbols.entries()].filter(([, s]) => s.held > 0 || s.pending > 0).map(([symbol]) => symbol);
@@ -91,10 +100,12 @@ export async function routeIntent(c: Client, id: string, now = new Date()): Prom
   const notes: string[] = [];
 
   if (i.side === 'sell') {
-    const mine = book.symbols.get(i.symbol)?.held ?? 0;
+    const own = book.symbols.get(i.symbol);
+    const mine = Math.max(0, (own?.held ?? 0) - (own?.selling ?? 0));
     const account = Number(v.holdings.find((h) => h.market === i.market && h.symbol === i.symbol)?.quantity ?? 0);
     quantity = Math.floor(Math.min(mine, account));
-    if (quantity < 1) return hold(c, i, '이 전략이 산 수량이 없어 팔지 않습니다. 계좌의 다른 보유분은 건드리지 않습니다.');
+    if (quantity < 1) return hold(c, i, own?.selling ? '이 전략이 산 수량은 이미 다른 매도로 나가는 중입니다.'
+      : '이 전략이 산 수량이 없어 팔지 않습니다. 계좌의 다른 보유분은 건드리지 않습니다.');
     if (quantity < mine) notes.push('계좌 보유 ' + account + '주까지만 매도');
   } else {
     // Opposite intents on one symbol and day: the exit goes, the entry waits (no buying and selling the same stock at once).

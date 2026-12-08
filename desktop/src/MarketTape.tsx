@@ -67,6 +67,8 @@ export function TapeStrip({ tape }: { tape?: MarketTape }) {
           <View key={n} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><Run items={items} /></View>
         ))}
       </Animated.View>
+      <EdgeFade side="left" />
+      <EdgeFade side="right" />
     </Pressable>
   );
 }
@@ -105,10 +107,20 @@ export function MarketQuotes({ tape }: { tape?: MarketTape }) {
   );
 }
 
+// React Native Windows has no CSS mask, so each edge gets stepped strips in the top bar's colour:
+// items sliding past the edge fade out instead of showing cut-off digits (as the web's mask-image does).
+const fadeSteps = [0.92, 0.75, 0.55, 0.36, 0.18, 0.06];
+function EdgeFade({ side }: { side: "left" | "right" }) {
+  return <View pointerEvents="none" style={[s.fade, side === "left" ? { left: 0 } : { right: 0, flexDirection: "row-reverse" }]}>
+    {fadeSteps.map((o) => <View key={o} style={[s.fadeStep, { opacity: o }]} />)}
+  </View>;
+}
 const s = StyleSheet.create({
   // Lives in the top bar between the account mode and the clock, so every page shows it.
   tape: { overflow: "hidden", flex: 1, minWidth: 0, marginHorizontal: 18, alignSelf: "stretch", justifyContent: "center" },
   track: { flexDirection: "row" },
+  fade: { position: "absolute", top: 0, bottom: 0, flexDirection: "row" },
+  fadeStep: { width: 9, backgroundColor: theme.background },
   run: { flexDirection: "row" },
   item: { flexDirection: "row", alignItems: "baseline", gap: 8, paddingVertical: 2, paddingHorizontal: 16, borderRightWidth: 1, borderColor: theme.border },
   name: { color: theme.muted, fontSize: 12 },

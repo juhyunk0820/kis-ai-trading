@@ -6,7 +6,8 @@ import { instrument } from './market-detail.ts';
 import { chartIntervals, exchangeStamp, kisChartPage, minuteCount, type Bar, type Interval } from './kis/chart.ts';
 import type { Instrument, Market } from './kis/types.ts';
 import type { KisHttp } from './kis/http.ts';
-import { marketClock } from './market-calendar.ts';
+import { lastClosedSession, marketClock } from './market-calendar.ts';
+export { lastClosedSession } from './market-calendar.ts';
 
 const minute=60_000, day=86_400_000, pageSize=80;
 export class ChartInputError extends Error {}
@@ -249,15 +250,6 @@ function fromKis(feed:ChartFeed|undefined,item:Instrument,interval:Interval,unti
 
 /** Largest calendar gap between consecutive stored bars that still means "nothing missing" (holidays included). */
 const settledGapDays:Partial<Record<Interval,number>>={'1d':12,'1w':21,'1mo':62,'1y':400};
-/** The most recent session of a market that has closed by `now`. */
-export function lastClosedSession(market:Market,now:Date) {
-  for(let i=0;i<=12;i++) {
-    const s=marketClock(market,new Date(+now-i*day));
-    if(s.phase==='unknown')return null;
-    if(s.close && +now>=Date.parse(s.close))return {date:s.date,close:s.close};
-  }
-  return null;
-}
 /**
  * True when the saved bars already fill a whole page: complete candles, no hole wider than a holiday break,
  * reaching up to the requested edge. The newest daily page also needs today's (or the last session's) candle

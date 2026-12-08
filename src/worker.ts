@@ -17,6 +17,7 @@ import { planSession } from './strategy.ts';
 import { collectDisclosures } from './dart.ts';
 import { collectGurus, mapCusips } from './gurus.ts';
 import { backfillTick, refreshIndices, reportProgress } from './history.ts';
+import { scanSignals } from './market-signals.ts';
 
 let current: KisClient | null = null;
 export function currentBroker() {
@@ -148,6 +149,10 @@ export async function startWorker(changed: () => void) {
     await data.task('history-backfill', 2_500, async () => { await backfillTick(data.client, now); });
     await data.task('index-history', 6 * 3600_000, () => refreshIndices(data.client, now));
     await data.task('history-progress', 10 * 60_000, () => reportProgress(now));
+    // 시장 신호: recomputed for instruments whose stored daily history changed, outside each market's session.
+    await data.task('market-signals', 5 * 60_000, async () => {
+      for (const market of ['KR', 'US'] as const) if (marketClock(market, now).phase !== 'open') await scanSignals(market, now);
+    });
     await data.task('headlines', 2 * 3600_000, collectHeadlines);
     const dartKey = secrets.dart?.apiKey;
     if (typeof dartKey === 'string' && /^[0-9A-Za-z]{40}$/.test(dartKey))

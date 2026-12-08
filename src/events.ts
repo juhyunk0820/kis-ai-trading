@@ -31,6 +31,7 @@ export const eventKinds = {
   'control.live': '실전 거래 활성화·비활성화',
   'mandate.changed': '운용 위임 한도 저장',
   'signal.created': '규칙 전략의 시그널 생성',
+  'signal.holding': '보유 종목에 시장 매도 신호 (시그널·전략 작업)',
   'strategy.started': '전략 시그널 켜짐',
   'strategy.paused': '전략 일시정지 (성적표 자동 정지 포함)',
   'strategy.recommended': '추천 전략으로 승격 (시그널·전략 작업)',

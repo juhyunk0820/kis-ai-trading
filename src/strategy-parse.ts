@@ -78,6 +78,7 @@ const scheduleParts = [
   /[\d,.]+\s*(?:만|천|억)?\s*원(?:어치|씩)?|\$\s*[\d,.]+|[\d,.]+\s*(?:달러|usd)(?:어치|씩)?/gi,
   /\([A-Z0-9.]{1,12}\)/gi,
 ];
+const clauseEnding = /(?:면|때|시|고|서|며|게|도록|거나|는데|니까|으로|하여|해서|되|한|할|인|일)$/u;
 const fillerWord = /^(?:매수|구매|적립|사|모으|모아|모은|buy|정기|계속|꾸준히|주식|종목|전략|실행|해|하는|하기|줘|봐|만들|시작|and|of|shares?|each)/i;
 /** Only a plain "buy N on a schedule" (an optional stock name aside) becomes a schedule without the model. */
 export function plainSchedule(prompt: string) {
@@ -85,7 +86,8 @@ export function plainSchedule(prompt: string) {
   for (const p of scheduleParts) rest = rest.replace(p, ' ');
   // What may remain is the stock's name: one word, plus Latin-capital prefixes or tickers (SK 하이닉스, AAPL).
   const left = rest.split(/[\s,.!·]+/u).filter((w) => w && !fillerWord.test(w) && !/^[A-Z][A-Z0-9.&-]*$/.test(w));
-  if (extraRule.test(prompt) || /\d/.test(rest) || left.length > 1) return null;
+  // That one word is a name, never a clause: no conditional or verb ending ("반등하면", "오를 때", "도달 시").
+  if (extraRule.test(prompt) || /\d/.test(rest) || left.length > 1 || left.some((w) => clauseEnding.test(w))) return null;
   return detectSchedule(prompt);
 }
 const scheduleName = (s: Schedule) => (s.every === 'day' ? '매 거래일' : s.every === 'week' ? '매주' : '매월') + ' ' +

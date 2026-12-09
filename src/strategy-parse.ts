@@ -70,7 +70,11 @@ export function detectSchedule(prompt: string): Schedule | null {
 }
 /** Words that mean more than "buy N on a schedule" (a filter, an exit, a limit): those prompts are never shortened to a plain schedule. */
 const extraRule = /rsi|macd|볼린저|이동\s*평균|이평|\d+\s*일\s*선|선이|손절|익절|%|돌파|조건|때만|일\s*때|경우|이상|이하|넘으면|넘을|아래|위로|밑|하락|상승|오르|떨어|거래량|팔|매도|청산|보유\s*기간/i;
-export const plainSchedule = (prompt: string) => (extraRule.test(prompt) ? null : detectSchedule(prompt));
+/** Any condition word left once the schedule's own timing phrase ("장이 열리면") is taken out: "…이면", "…때", "미만", "보다"… */
+const conditionWord = /면(?=[\s,.!]|$)|때|미만|초과|보다|까지|만큼|되면|if\b|when\b|below|above|under|over/i;
+const openingPhrase = /장이?\s*(?:열리면|시작하면|열릴\s*때|시작할\s*때)|개장\s*(?:때|시|하면)/g;
+export const plainSchedule = (prompt: string) =>
+  (extraRule.test(prompt) || conditionWord.test(prompt.replace(openingPhrase, ' ')) ? null : detectSchedule(prompt));
 const scheduleName = (s: Schedule) => (s.every === 'day' ? '매 거래일' : s.every === 'week' ? '매주' : '매월') + ' ' +
   (s.shares != null ? s.shares + '주' : (s.amount ?? 0).toLocaleString('ko-KR') + '어치') + ' 정기 매수';
 function scheduleDraft(market: 'KR' | 'US', plan: Schedule, model: string) {

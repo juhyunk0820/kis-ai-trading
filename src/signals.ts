@@ -3,7 +3,7 @@
 // and the live account still needs the owner's password approval, exactly like other live candidates.
 import type { PoolClient } from 'pg';
 import { atomic } from './db.ts';
-import { evaluate, indicator, krTick, type Bar, type Condition, type Operand, type Rules } from './backtest.ts';
+import { evaluate, indicator, krTick, scheduledDay, scheduleQuantity, scheduleText, type Bar, type Condition, type Operand, type Rules } from './backtest.ts';
 import { loadBars, LabError } from './strategy-lab.ts';
 import { marketClock } from './market-calendar.ts';
 import { riskFlags } from './dart.ts';
@@ -41,6 +41,12 @@ export function operandLabel(o: Operand): string {
     macd: 'MACD', macdSignal: 'MACD 시그널', macdHist: 'MACD 히스토그램', bbUpper: '볼린저 상단', bbLower: '볼린저 하단' } as Record<string, string>)[o.ind] ?? o.ind;
 }
 const limitPrice = (market: Market, price: number) => (market === 'US' ? Math.round(price * 100) / 100 : Math.round(price / krTick(price)) * krTick(price));
+/** 정기 매수 goes in at the open, so its limit sits this far above the last close: a normal opening gap still fills (at the ask). */
+export const scheduleHeadroomPct = 2;
+export const limitAbove = (market: Market, close: number) => {
+  const p = close * (1 + scheduleHeadroomPct / 100);
+  return market === 'US' ? Math.ceil(p * 100) / 100 : Math.ceil(p / krTick(p)) * krTick(p);
+};
 const round = (v: number, d = 2) => Number(v.toFixed(d));
 
 async function account(c: Client, market: Market) {
@@ -82,7 +88,14 @@ export async function generateSignals(c: Client, market: Market, now = new Date(
         if (exit) { side = 'sell'; reason = '매도 조건 충족'; group = s.rules.exit; }
         else if (avg && s.rules.stopLossPct != null && last.close <= avg * (1 - s.rules.stopLossPct / 100)) { side = 'sell'; reason = '손절 ' + s.rules.stopLossPct + '% 도달(평균단가 기준)'; }
         else if (avg && s.rules.takeProfitPct != null && last.close >= avg * (1 + s.rules.takeProfitPct / 100)) { side = 'sell'; reason = '익절 ' + s.rules.takeProfitPct + '% 도달(평균단가 기준)'; }
-      } else if (evaluate(bars, s.rules.entry, cache)[i]) { side = 'buy'; reason = '매수 조건 충족'; }
+      }
+      const plan = s.rules.schedule ?? null;
+      const filtered = (s.rules.entry?.all?.length ?? 0) + (s.rules.entry?.any?.length ?? 0) > 0;
+      // An exit comes first. 정기 매수 buys every scheduled session, held or not (it accumulates); entry conditions, if any, filter the day.
+      if (!side && plan) {
+        if (scheduledDay(plan.every, last.day, session.date) && (!filtered || evaluate(bars, s.rules.entry, cache)[i]))
+          { side = 'buy'; reason = '정기 매수 · ' + scheduleText(plan, market) + (filtered ? ' · 조건 충족' : ''); }
+      } else if (!side && !position && evaluate(bars, s.rules.entry, cache)[i]) { side = 'buy'; reason = '매수 조건 충족'; }
       if (!side) continue;
       // A stop or target is judged against the average price, so that is the evidence; otherwise the rule's own operands.
       const priceExit = side === 'sell' && reason !== '매도 조건 충족';
@@ -96,10 +109,14 @@ export async function generateSignals(c: Client, market: Market, now = new Date(
         const v = indicator(bars, o, cache)[i];
         if (v != null) evidence.push({ label: operandLabel(o), value: round(v, 4) });
       }
-      const price = limitPrice(market, last.close);
-      const quantity = side === 'sell' ? position!.quantity : cash ? Math.floor((cash * (s.rules.positionPct ?? 100)) / 100 / price) : 0;
+      const scheduled = side === 'buy' && !!plan;
+      const price = scheduled ? limitAbove(market, last.close) : limitPrice(market, last.close);
+      const quantity = side === 'sell' ? position!.quantity : scheduled ? scheduleQuantity(plan!, price)
+        : cash ? Math.floor((cash * (s.rules.positionPct ?? 100)) / 100 / price) : 0;
+      if (scheduled && quantity < 1) continue;
       const name = (await c.query<{ name: string }>('SELECT name FROM instruments WHERE market=$1 AND symbol=$2', [market, symbol])).rows[0]?.name ?? symbol;
-      const checks: Check[] = priceExit
+      const checks: Check[] = scheduled && !filtered ? [{ label: '정기 매수일 (' + scheduleText(plan!, market) + ')', value: null, target: null, pass: true }]
+        : priceExit
         ? [{ label: reason, value: last.close, target: round(position!.averagePrice! * (1 + (reason.startsWith('손절') ? -s.rules.stopLossPct! : s.rules.takeProfitPct!) / 100), 4), pass: true }]
         : conditionChecks(bars, conditions, i, cache);
       // The signal and its intent commit together: a failed intent leaves no signal behind, so the next pass makes both.
@@ -111,7 +128,8 @@ export async function generateSignals(c: Client, market: Market, now = new Date(
         if (!row) return false;
         // 채택한 전략이면 같은 시그널로 매매 의도를 쓴다. 실행 라우터(AX)가 자동은 후보로, 알림은 제안으로 바꾼다.
         await writeIntent(u, { id: row.id, strategyId: s.id, strategyName: s.name, version: s.version, market, symbol, name, side, barDay: last.day,
-          tradingDate: session.date, referencePrice: last.close, reason, checks, positionPct: s.rules.positionPct ?? null, expiresAt: session.close });
+          tradingDate: session.date, referencePrice: last.close, reason, checks, positionPct: s.rules.positionPct ?? null, expiresAt: session.close,
+          quantity: scheduled ? quantity : null });
         return true;
       });
       if (made) added++;

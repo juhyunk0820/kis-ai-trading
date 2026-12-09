@@ -14,7 +14,7 @@ type Client = Pick<PoolClient, 'query'>;
 export type RouteResult = { routed: number; proposed: number; held: number };
 type Intent = {
   id: string; strategyId: string; strategyName: string; version: number; signalId: string; market: Market; symbol: string; name: string;
-  side: 'buy' | 'sell'; tradingDate: string; weightPct: number | null; reason: string; checks: { pass: boolean }[]; status: string;
+  side: 'buy' | 'sell'; tradingDate: string; weightPct: number | null; quantity: number | null; reason: string; checks: { pass: boolean }[]; status: string;
 };
 type Valuation = { nav: number; fx: number | null; holdings: { market: string; symbol: string; quantity?: number | null }[] };
 
@@ -77,7 +77,7 @@ async function hold(c: Client, i: Intent, note: string) {
 export async function routeIntent(c: Client, id: string, now = new Date()): Promise<'routed' | 'proposed' | 'held' | null> {
   const { rows: [i] } = await c.query<Intent>(
     `SELECT i.id::text,i.strategy_id::text AS "strategyId",s.name AS "strategyName",i.version,i.signal_id::text AS "signalId",i.market,i.symbol,i.name,
-       i.side,i.trading_date::text AS "tradingDate",i.weight_pct::float8 AS "weightPct",i.reason,i.checks,i.status
+       i.side,i.trading_date::text AS "tradingDate",i.weight_pct::float8 AS "weightPct",i.quantity,i.reason,i.checks,i.status
      FROM strategy_intents i JOIN strategies s ON s.id=i.strategy_id WHERE i.id=$1 FOR UPDATE OF i`, [id]);
   if (!i || i.status !== 'new') return null;
   const { rows: [a] } = await c.query<{ mode: 'auto' | 'alert'; budgetPct: number; maxPositions: number }>(
@@ -112,8 +112,9 @@ export async function routeIntent(c: Client, id: string, now = new Date()): Prom
     const { rowCount: crossing } = await c.query(`SELECT 1 FROM strategy_intents WHERE market=$1 AND symbol=$2 AND trading_date=$3 AND side='sell'
       AND status IN ('new','routed','proposed') AND id<>$4 LIMIT 1`, [i.market, i.symbol, i.tradingDate, i.id]);
     if (crossing) return hold(c, i, '같은 날 다른 채택 전략이 이 종목을 팝니다. 사고팔기가 엇갈려 매수는 보류했습니다.');
-    if (!i.weightPct) return hold(c, i, '권장 비중이 없어 수량을 정하지 못했습니다.');
-    const want = Math.floor((v.nav * i.weightPct) / 100 / unitKrw);
+    // 정기 매수 names its shares; other strategies a weight of the account.
+    if (!i.quantity && !i.weightPct) return hold(c, i, '권장 비중이 없어 수량을 정하지 못했습니다.');
+    const want = i.quantity ?? Math.floor((v.nav * i.weightPct!) / 100 / unitKrw);
     if (want < 1) return hold(c, i, '권장 비중 ' + i.weightPct + '%로는 한 주도 살 수 없습니다.');
     const leftKrw = (v.nav * a.budgetPct) / 100 - book.used * fx;
     const room = Math.max(0, Math.floor(leftKrw / unitKrw));

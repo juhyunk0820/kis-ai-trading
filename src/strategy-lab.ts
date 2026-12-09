@@ -46,7 +46,7 @@ export async function updateStrategy(c: Client, id: string, input: { name?: unkn
   if (input.status === 'signal' && !(symbols as string[] | undefined)?.length && !current.signalSymbols.length && !current.runs.length)
     throw new LabError('시그널로 켜려면 종목을 정하거나 먼저 백테스트를 실행하세요.');
   // Grade-consistent switch: a D·E·F latest result turns on only when the owner confirmed it on screen.
-  if (input.status === 'signal' && current.status !== 'signal' && isLowGrade(current.runs[0]?.grade) && input.confirmLowGrade !== true)
+  if (input.status === 'signal' && current.status !== 'signal' && !current.rules.schedule && isLowGrade(current.runs[0]?.grade) && input.confirmLowGrade !== true)
     throw new LabError('최근 백테스트 신뢰도가 ' + current.runs[0].grade + '입니다. 그래도 켜려면 화면에서 위험을 확인하세요.', 409);
   let version = current.version;
   if (input.rules !== undefined || input.prompt !== undefined) {

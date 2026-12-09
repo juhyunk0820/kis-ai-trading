@@ -126,7 +126,7 @@ const stopAction: AxAction<{ strategyId: string }> = {
     if (!s) return '전략을 찾을 수 없습니다.';
     if (!s.allocation && s.status !== 'signal') return s.name + '은(는) 이미 꺼져 있습니다.';
     return { title: s.name + ' 멈추기', confirmLabel: '멈추기', expiresSec: 300,
-      description: (s.allocation ? '자동매매 채택을 풀고 ' : '') + '시그널을 끕니다. 아직 주문이 되지 않은 매매 의도는 취소하고, 이미 보유한 종목은 그대로 둡니다.' };
+      description: (s.allocation ? '자동매매 채택을 풀고 ' : '') + '시그널을 끕니다. 아직 주문이 되지 않은 매매 의도는 취소하고, 이미 보유한 종목은 그대로 둡니다. 증권사로 전송을 시작한 주문은 되돌리지 않습니다.' };
   },
   execute: async (i) => {
     const out = await transaction(async (c) => {

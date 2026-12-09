@@ -90,7 +90,7 @@ try {
   await db.query(`UPDATE order_proposals SET status='accepted' WHERE candidate_id=$1`, [budgetHeld.candidateId]);
   const sendable = (id) => db.query(`SELECT c.id FROM candidates c LEFT JOIN order_proposals p ON p.candidate_id=c.id WHERE c.id=$1
     AND (c.source IS DISTINCT FROM 'adopted' OR (NOT EXISTS(SELECT 1 FROM strategy_intents i WHERE i.candidate_id=c.id AND i.status='cancelled')
-    AND (p.status='accepted' OR EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id))))`, [id]);
+    AND (p.status='accepted' OR EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id AND s.adopted_at<=c.created_at))))`, [id]);
   assert.equal((await sendable(waiting.candidateId)).rowCount, 1);
   assert.equal((await sendable(budgetHeld.candidateId)).rowCount, 1);
 
@@ -151,6 +151,12 @@ try {
   } finally { sender.release(); }
   assert.equal((await stopped).cancelled, 0);
   assert.equal((await listIntents(db, { strategyId: lab.id }))[0].status, 'routed', 'an intent whose order went out is not cancelled');
+  // The send then fails its own check (not_sent) after the stop: adopting again does not make that old candidate sendable.
+  await db.query(`UPDATE orders SET status='not_sent' WHERE id='o-race'`);
+  await transaction((c) => updateStrategy(c, lab.id, { status: 'signal' }));
+  await transaction((c) => adoptStrategy(c, lab.id, { mode: 'auto', budgetPct: 5, maxPositions: 1 }));
+  assert.equal((await sendable(routed.candidateId)).rowCount, 0, 'a candidate from an earlier adoption stays out');
+  await transaction((c) => unadoptStrategy(c, lab.id));
 
   // Switching on with new rules is judged by the rules being saved: dropping the schedule of an F-graded strategy needs the confirmation.
   await db.query(`INSERT INTO backtest_runs(strategy_id,version,symbol,from_day,to_day,test_share,costs,grade,score,summary,result)

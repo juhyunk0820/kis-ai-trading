@@ -90,7 +90,7 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
       AND c.quantity=$6 AND c.price=$7 AND c.trading_date=$8
       AND (c.source IS DISTINCT FROM 'adopted' OR (NOT EXISTS(SELECT 1 FROM strategy_intents i WHERE i.candidate_id=c.id AND i.status='cancelled')
         AND (EXISTS(SELECT 1 FROM order_proposals p WHERE p.candidate_id=c.id AND p.status='accepted')
-        OR EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id)))) FOR SHARE OF c`,
+        OR EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id AND s.adopted_at<=c.created_at)))) FOR SHARE OF c`,
       [intent.id,intent.market,intent.symbol,intent.exchange,intent.side,intent.quantity,intent.price,intent.tradingDate,clock()]);
     if(!approved.rowCount)return false;
     const {origin,owner}=approved.rows[0];
@@ -155,9 +155,10 @@ export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',ma
     WHERE c.market=$1 AND c.trading_date=$2 AND (o.id IS NULL OR o.status='not_sent') AND c.origin IN ('strategy','signal')
       AND (p.candidate_id IS NULL OR p.status='accepted')
       -- An adopted strategy's candidate goes out only while the strategy is still adopted, unless the owner accepted it.
-      -- A candidate whose intent was cancelled (전략 중지) never goes out, even after re-adoption or an earlier acceptance.
+      -- A candidate whose intent was cancelled (전략 중지) never goes out, even after re-adoption or an earlier acceptance;
+      -- one made under an earlier adoption (stopped since) does not come back with a new one either.
       AND (c.source IS DISTINCT FROM 'adopted' OR (NOT EXISTS(SELECT 1 FROM strategy_intents i WHERE i.candidate_id=c.id AND i.status='cancelled')
-        AND (p.status='accepted' OR EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id))))
+        AND (p.status='accepted' OR EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id AND s.adopted_at<=c.created_at))))
       AND ($3='paper' OR a.expires_at>$5 OR (c.origin='strategy' AND $4)) ORDER BY c.created_at,c.id`,[market,day,account,controls.autonomous_live,clock()]);
   // A risk filing published after the pre-open decision still stops the automatic buy before it is sent.
   const risky = market==='KR' ? await riskFlags(db,r.rows.filter(x=>x.side==='buy'&&x.origin==='strategy').map(x=>x.symbol),day) : new Map();

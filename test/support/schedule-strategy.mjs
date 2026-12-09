@@ -89,8 +89,9 @@ try {
   // The owner accepts the earlier over-budget proposal; stopping still keeps it from going out.
   await db.query(`UPDATE order_proposals SET status='accepted' WHERE candidate_id=$1`, [budgetHeld.candidateId]);
   const sendable = (id) => db.query(`SELECT c.id FROM candidates c LEFT JOIN order_proposals p ON p.candidate_id=c.id WHERE c.id=$1
+    AND (p.candidate_id IS NULL OR p.status='accepted')
     AND (c.source IS DISTINCT FROM 'adopted' OR (NOT EXISTS(SELECT 1 FROM strategy_intents i WHERE i.candidate_id=c.id AND i.status='cancelled')
-    AND (p.status='accepted' OR EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id AND s.adopted_at<=c.created_at))))`, [id]);
+    AND EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id AND s.adopted_at<=c.created_at)))`, [id]);
   assert.equal((await sendable(waiting.candidateId)).rowCount, 1);
   assert.equal((await sendable(budgetHeld.candidateId)).rowCount, 1);
 

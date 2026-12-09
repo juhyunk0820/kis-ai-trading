@@ -62,7 +62,7 @@ test('정기 매수 백테스트: 매일 개장 때 1주씩 모으고 끝까지 
   assert.ok(filtered.trades.length > 0 && filtered.trades.every((t) => t.entryPrice > 55000));
 });
 
-test('말로 쓴 정기 매수를 읽는다', () => {
+test('말로 쓴 정기 매수를 읽는다', async () => {
   assert.deepEqual(detectSchedule('장이 열리면 매일 삼성전자 주식 1주 매수'), { every: 'day', shares: 1 });
   assert.deepEqual(detectSchedule('매일 장이 열리면 삼성전자 주식을 1주 매수하는 전략을 실행해봐'), { every: 'day', shares: 1 });
   assert.deepEqual(detectSchedule('매주 10만원어치 삼성전자 사줘'), { every: 'week', amount: 100000 });
@@ -70,9 +70,13 @@ test('말로 쓴 정기 매수를 읽는다', () => {
   assert.equal(detectSchedule('20일선이 60일선을 뚫으면 사고 손절 8%'), null);
   assert.equal(detectSchedule('매일 사과 1주'), null);
   // Only a plain recurring buy is read without the model; anything with a filter or an exit is never shortened to one.
-  assert.deepEqual(plainSchedule('장이 열리면 매일 삼성전자 주식 1주 매수'), { every: 'day', shares: 1 });
-  assert.equal(plainSchedule('RSI 40 아래일 때만 매일 1주 매수, 손절 5%'), null);
-  assert.equal(plainSchedule('매일 1주 사고 10% 오르면 팔아'), null);
+  const names = (w: string) => ['삼성전자', '카카오'].includes(w);
+  assert.deepEqual(await plainSchedule('장이 열리면 매일 삼성전자 주식 1주 매수', names), { every: 'day', shares: 1 });
+  assert.deepEqual(await plainSchedule('매일 삼성전자를 1주 매수해줘', names), { every: 'day', shares: 1 });
+  assert.equal(await plainSchedule('장이 열리면 매일 삼성전자 주식 1주 매수'), null, 'an unverified word is never taken as a name');
+  assert.equal(await plainSchedule('급락해야 매일 1주 매수', names), null);
+  assert.equal(await plainSchedule('RSI 40 아래일 때만 매일 1주 매수, 손절 5%'), null);
+  assert.equal(await plainSchedule('매일 1주 사고 10% 오르면 팔아'), null);
 });
 
 test('카드의 첫 매수일은 시그널과 같은 규칙: 매주는 다음 주 첫 거래일', () => {
@@ -100,10 +104,10 @@ test('정기 매수 전략: AX 카드 → 저장·채택·시그널 → 매일 �
 });
 
 test('parseStrategy without a model key never turns a conditional schedule into the plain template', async () => {
-  const plain = await parseStrategy({ prompt: '장이 열리면 매일 삼성전자 주식 1주 매수' }, null, true);
+  const plain = await parseStrategy({ prompt: '장이 열리면 매일 삼성전자 주식 1주 매수' }, null, true, fetch, (w) => w === '삼성전자');
   assert.deepEqual(plain.rules.schedule, { every: 'day', shares: 1 });
-  for (const prompt of ['매일 1주 정기 매수, 손절 5%', 'RSI 40 이하일 때만 매일 1주 적립', '종가가 50000원 미만이면 매일 1주 매수', '삼성전자가 5만원보다 싸면 매주 1주 매수', '종가가 5만원 도달 시 매일 1주 매수', '외국인 순매수 매일 1주 매수', '반등하면 매일 1주 매수', '하락한 날 매일 1주 매수', '급락 시 매일 1주 매수']) {
-    await assert.rejects(parseStrategy({ prompt }, null, true), /조건\(손절·필터·매도 등\)이 붙은 정기 매수/, prompt);
+  for (const prompt of ['매일 1주 정기 매수, 손절 5%', 'RSI 40 이하일 때만 매일 1주 적립', '종가가 50000원 미만이면 매일 1주 매수', '삼성전자가 5만원보다 싸면 매주 1주 매수', '종가가 5만원 도달 시 매일 1주 매수', '외국인 순매수 매일 1주 매수', '반등하면 매일 1주 매수', '하락한 날 매일 1주 매수', '급락 시 매일 1주 매수', '급락해야 매일 1주 매수']) {
+    await assert.rejects(parseStrategy({ prompt }, null, true), /조건\(손절·필터·매도 등\)이나 종목 목록에 없는 말이 붙은 정기 매수/, prompt);
   }
   const chip = await parseStrategy({ prompt: '매일 장이 열리면 1주씩 사서 계속 모은다.' }, null, true);
   assert.deepEqual(chip.rules.schedule, { every: 'day', shares: 1 });

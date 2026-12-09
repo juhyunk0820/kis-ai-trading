@@ -79,7 +79,8 @@ const scheduleParts = [
   /\([A-Z0-9.]{1,12}\)/gi,
 ];
 const clauseEnding = /(?:면|때|시|고|서|며|게|도록|거나|는데|니까|으로|하여|해서|되|한|할|인|일)$/u;
-const fillerWord = /^(?:매수|구매|적립|사|모으|모아|모은|buy|정기|계속|꾸준히|주식|종목|전략|실행|해|하는|하기|줘|봐|만들|시작|and|of|shares?|each)/i;
+// Whole words only (never a prefix): a word that merely starts like a verb ("사상최저가면") is not filler.
+const fillerWord = /^(?:(?:정기\s*)?(?:매수|구매|적립)(?:해|하는|하기|할|해서|하고)?(?:줘|봐|봐줘|주세요|요|라)?|사|사서|사고|사줘|사라|사자|사요|사기|산다|모으기|모아|모아줘|모은다|모으자|모아서|buy|정기|계속|꾸준히|주식|주식을|주식을|종목|종목을|전략|전략을|전략으로|실행|실행해|실행해줘|실행해봐|실행해봐줘|만들어|만들어줘|시작|시작해|시작해줘|해줘|해봐|줘|봐|and|of|shares?|each)$/i;
 /** A plain "buy N on a schedule" split into its plan and the one word left over (the stock's name, if anything). */
 export function scheduleLeftover(prompt: string): { plan: Schedule; word: string | null } | null {
   let rest = prompt;

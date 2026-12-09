@@ -106,7 +106,7 @@ test('정기 매수 전략: AX 카드 → 저장·채택·시그널 → 매일 �
 test('parseStrategy without a model key never turns a conditional schedule into the plain template', async () => {
   const plain = await parseStrategy({ prompt: '장이 열리면 매일 삼성전자 주식 1주 매수' }, null, true, fetch, (w) => w === '삼성전자');
   assert.deepEqual(plain.rules.schedule, { every: 'day', shares: 1 });
-  for (const prompt of ['매일 1주 정기 매수, 손절 5%', 'RSI 40 이하일 때만 매일 1주 적립', '종가가 50000원 미만이면 매일 1주 매수', '삼성전자가 5만원보다 싸면 매주 1주 매수', '종가가 5만원 도달 시 매일 1주 매수', '외국인 순매수 매일 1주 매수', '반등하면 매일 1주 매수', '하락한 날 매일 1주 매수', '급락 시 매일 1주 매수', '급락해야 매일 1주 매수']) {
+  for (const prompt of ['매일 1주 정기 매수, 손절 5%', 'RSI 40 이하일 때만 매일 1주 적립', '종가가 50000원 미만이면 매일 1주 매수', '삼성전자가 5만원보다 싸면 매주 1주 매수', '종가가 5만원 도달 시 매일 1주 매수', '외국인 순매수 매일 1주 매수', '반등하면 매일 1주 매수', '하락한 날 매일 1주 매수', '급락 시 매일 1주 매수', '급락해야 매일 1주 매수', '사상최저가면 매일 1주 매수', '사상최고가 매일 1주 매수']) {
     await assert.rejects(parseStrategy({ prompt }, null, true), /조건\(손절·필터·매도 등\)이나 종목 목록에 없는 말이 붙은 정기 매수/, prompt);
   }
   const chip = await parseStrategy({ prompt: '매일 장이 열리면 1주씩 사서 계속 모은다.' }, null, true);

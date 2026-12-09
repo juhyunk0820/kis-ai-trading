@@ -138,6 +138,8 @@ try {
   // Stop racing a send: the send claim holds the settings lock until its order row exists, so the stop waits and leaves the sent intent alone.
   assert.deepEqual(await routeDay('KR', first.tradingDate), { routed: 1, proposed: 0, held: 0 });
   const [routed] = await listIntents(db, { strategyId: lab.id });
+  // The owner had accepted it as a proposal: acceptance does not carry it past the stop either.
+  await db.query(`INSERT INTO order_proposals(candidate_id,code,reason,status,decided_at) VALUES($1,'budget','시험','accepted',now())`, [routed.candidateId]);
   const sender = await db.connect();
   let stopped;
   try {
@@ -167,6 +169,7 @@ try {
     async quote() { return { market: 'KR', symbol: '005930', currency: 'KRW', price: 50000, kind: 'snapshot', receivedAt: at.toISOString(), sourceTime: null }; },
     async order() { sends++; return { brokerOrderId: 'B' + sends, branch: '01' }; },
   };
+  assert.equal((await db.query('SELECT status FROM order_proposals WHERE candidate_id=$1', [routed.candidateId])).rows[0].status, 'accepted');
   await tradeSession(gw, 'paper', 'KR', routed.tradingDate, () => at);
   assert.equal(sends, 0, 'tradeSession does not retry a not_sent order of a stopped-and-readopted strategy');
   await db.query(`UPDATE strategy_allocations SET adopted_at='2000-01-01' WHERE strategy_id=$1`, [lab.id]);

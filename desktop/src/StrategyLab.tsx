@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from "react-native";
 import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
-import { adoptInput, allocationLine, buyLines, everyNames, modeNames, sellLines, type Allocation, filterLibrary, gradeFilters, isLowGrade, kindFilters, nextNames, pct, recommendLine, sample, type Next, type Recommend, type Rules } from "./strategy-lab-text";
+import { adoptInput, allocationLine, buyLines, everyNames, scheduleUnit, withScheduleSize, modeNames, sellLines, type Allocation, filterLibrary, gradeFilters, isLowGrade, kindFilters, nextNames, pct, recommendLine, sample, type Next, type Recommend, type Rules } from "./strategy-lab-text";
 import { parseSymbols } from "./signals-text";
 import { compareRows, decisionLine, pathColumns, proposalNames, proposalRows, proposalTitle, scoreKpis, scoreNames, type Proposal, type ScoreCard, type ScoreStatus } from "./scorecard-text";
 
@@ -207,11 +207,12 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals, openR
         {r.schedule ? <View style={s.row}>
           {(["day", "week", "month"] as const).map((e) => <Button key={e} secondary={r.schedule!.every !== e} selected={r.schedule!.every === e}
             onPress={() => setDraft({ ...draft, rules: { ...r, schedule: { ...r.schedule!, every: e } } })}>{everyNames[e]}</Button>)}
-          <View style={s.limit}><Text style={s.muted}>{r.schedule.shares != null ? "1회 수량(주)" : "1회 금액(" + (r.market === "KR" ? "원" : "USD") + ")"}</Text>
+          <View style={s.limit}><Text style={s.muted}>{scheduleUnit(r.schedule) === "shares" ? "1회 수량(주)" : "1회 금액(" + (r.market === "KR" ? "원" : "USD") + ")"}</Text>
             <TextInput accessibilityLabel="정기 매수 1회 수량" keyboardType="numeric" style={s.input}
-              value={String((r.schedule.shares != null ? r.schedule.shares : r.schedule.amount) ?? "")}
+              value={String(r.schedule[scheduleUnit(r.schedule)] ?? "")}
               onChangeText={(v) => { const n = v.trim() === "" ? null : Number(v);
-                setDraft({ ...draft, rules: { ...r, schedule: r.schedule!.shares != null ? { ...r.schedule!, shares: n } : { ...r.schedule!, amount: n } } }); }} /></View>
+                // The unit stays what it was, so clearing the box and typing again keeps shares as shares.
+                setDraft({ ...draft, rules: { ...r, schedule: withScheduleSize(r.schedule!, n) } }); }} /></View>
         </View> : null}
         <View style={s.row}>{limits.filter(([key]) => !(r.schedule && key === "positionPct")).map(([key, label]) => (
           <View key={key} style={s.limit}><Text style={s.muted}>{label}</Text>

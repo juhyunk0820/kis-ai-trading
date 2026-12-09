@@ -80,10 +80,36 @@ try {
   await transaction((c) => updateStrategy(c, id, { status: 'paused' }));
   await transaction((c) => updateStrategy(c, id, { status: 'signal' }));
 
+  // A routed buy that was not sent yet: stopping cancels it and the send path no longer takes it.
+  day = await next(day, 2);
+  await db.query(`UPDATE strategy_allocations SET budget_pct=5`);
+  assert.deepEqual(await routeDay('KR', day), { routed: 1, proposed: 0, held: 0 });
+  const [waiting, budgetHeld] = await listIntents(db);
+  assert.equal(budgetHeld.status, 'proposed');
+  // The owner accepts the earlier over-budget proposal; stopping still keeps it from going out.
+  await db.query(`UPDATE order_proposals SET status='accepted' WHERE candidate_id=$1`, [budgetHeld.candidateId]);
+  const sendable = (id) => db.query(`SELECT c.id FROM candidates c LEFT JOIN order_proposals p ON p.candidate_id=c.id WHERE c.id=$1
+    AND (p.candidate_id IS NULL OR p.status='accepted')
+    AND (c.source IS DISTINCT FROM 'adopted' OR (NOT EXISTS(SELECT 1 FROM strategy_intents i WHERE i.candidate_id=c.id AND i.status='cancelled')
+    AND EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id AND s.adopted_at<=c.created_at)))`, [id]);
+  assert.equal((await sendable(waiting.candidateId)).rowCount, 1);
+  assert.equal((await sendable(budgetHeld.candidateId)).rowCount, 1);
+
   // Stopping: adoption off, signal off, nothing sold.
   const stop = axAction('strategy_stop');
   assert.match((await stop.draft({ strategyId: id }, ctx)).description, /이미 보유한 종목은 그대로/);
-  assert.match(await stop.execute({ strategyId: id }, { ...ctx, cardId: 'y' }), /멈췄습니다/);
+  assert.match(await stop.execute({ strategyId: id }, { ...ctx, cardId: 'y' }), /멈췄습니다.*2건을 취소/);
+  assert.equal((await sendable(waiting.candidateId)).rowCount, 0, 'the unsent candidate is not sent any more');
+  assert.equal((await sendable(budgetHeld.candidateId)).rowCount, 0, 'an accepted proposal of a stopped strategy is not sent either');
+  assert.deepEqual((await listIntents(db, { strategyId: id })).slice(0, 2).map((x) => x.status), ['cancelled', 'cancelled']);
+  assert.equal((await db.query(`SELECT status FROM order_proposals WHERE candidate_id=$1`, [budgetHeld.candidateId])).rows[0].status, 'dismissed');
+  // Adopting it again does not bring the cancelled candidates back.
+  await transaction((c) => updateStrategy(c, id, { status: 'signal' }));
+  await transaction((c) => adoptStrategy(c, id, { mode: 'auto', budgetPct: 5, maxPositions: 1 }));
+  assert.equal((await sendable(waiting.candidateId)).rowCount, 0, 're-adoption does not revive a cancelled candidate');
+  const { unadoptStrategy: undo } = await import('../../src/adoption.ts');
+  await transaction((c) => undo(c, id));
+  await transaction((c) => updateStrategy(c, id, { status: 'paused' }));
   const after = await readStrategy(db, id);
   assert.deepEqual([after.status, after.allocation], ['paused', null]);
 
@@ -101,6 +127,63 @@ try {
   await transaction((c) => adoptStrategy(c, lab.id, { mode: 'auto', budgetPct: 5, maxPositions: 1 }));
   const [first] = await listIntents(db, { strategyId: lab.id });
   assert.deepEqual([first.side, first.quantity, first.status], ['buy', 2, 'new']);
+  // Unadopted before routing and adopted again: the same waiting purchase comes back.
+  const { unadoptStrategy } = await import('../../src/adoption.ts');
+  await transaction((c) => unadoptStrategy(c, lab.id));
+  assert.equal((await listIntents(db, { strategyId: lab.id }))[0].status, 'cancelled');
+  await transaction((c) => adoptStrategy(c, lab.id, { mode: 'auto', budgetPct: 5, maxPositions: 1 }));
+  const again = await listIntents(db, { strategyId: lab.id });
+  assert.deepEqual(again.map((x) => [x.id, x.status]), [[first.id, 'new']]);
+
+  // Stop racing a send: the send claim holds the settings lock until its order row exists, so the stop waits and leaves the sent intent alone.
+  assert.deepEqual(await routeDay('KR', first.tradingDate), { routed: 1, proposed: 0, held: 0 });
+  const [routed] = await listIntents(db, { strategyId: lab.id });
+  // The owner had accepted it as a proposal: acceptance does not carry it past the stop either.
+  await db.query(`INSERT INTO order_proposals(candidate_id,code,reason,status,decided_at) VALUES($1,'budget','시험','accepted',now())`, [routed.candidateId]);
+  const sender = await db.connect();
+  let stopped;
+  try {
+    await sender.query('BEGIN');
+    await sender.query('SELECT 1 FROM settings FOR UPDATE');
+    stopped = transaction((c) => unadoptStrategy(c, lab.id));
+    const early = await Promise.race([stopped.then(() => 'done'), new Promise((r) => setTimeout(() => r('waiting'), 300))]);
+    assert.equal(early, 'waiting', 'stop waits for the send claim');
+    await sender.query(`INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,filled,filled_amount,status,trading_date)
+      VALUES('o-race',$1,'KR','005930','KOSPI','buy',2,51000,0,0,'sending',$2)`, [routed.candidateId, routed.tradingDate]);
+    await sender.query('COMMIT');
+  } finally { sender.release(); }
+  assert.equal((await stopped).cancelled, 0);
+  assert.equal((await listIntents(db, { strategyId: lab.id }))[0].status, 'routed', 'an intent whose order went out is not cancelled');
+  // The send then fails its own check (not_sent) after the stop: adopting again does not make that old candidate sendable.
+  await db.query(`UPDATE orders SET status='not_sent' WHERE id='o-race'`);
+  await transaction((c) => updateStrategy(c, lab.id, { status: 'signal' }));
+  await transaction((c) => adoptStrategy(c, lab.id, { mode: 'auto', budgetPct: 5, maxPositions: 1 }));
+  assert.equal((await sendable(routed.candidateId)).rowCount, 0, 'a candidate from an earlier adoption stays out');
+  // Through the real send path: the session skips it; the same candidate under an allocation older than itself does go out.
+  const { tradeSession } = await import('../../src/execution.ts');
+  await db.query('UPDATE settings SET running=true');
+  let sends = 0;
+  const at = new Date(routed.tradingDate + 'T01:10:00Z');
+  const gw = {
+    async buyableQuantity() { return 10; },
+    async quote() { return { market: 'KR', symbol: '005930', currency: 'KRW', price: 50000, kind: 'snapshot', receivedAt: at.toISOString(), sourceTime: null }; },
+    async order() { sends++; return { brokerOrderId: 'B' + sends, branch: '01' }; },
+  };
+  assert.equal((await db.query('SELECT status FROM order_proposals WHERE candidate_id=$1', [routed.candidateId])).rows[0].status, 'accepted');
+  await tradeSession(gw, 'paper', 'KR', routed.tradingDate, () => at);
+  assert.equal(sends, 0, 'tradeSession does not retry a not_sent order of a stopped-and-readopted strategy');
+  await db.query(`UPDATE strategy_allocations SET adopted_at='2000-01-01' WHERE strategy_id=$1`, [lab.id]);
+  const holds = await tradeSession(gw, 'paper', 'KR', routed.tradingDate, () => at);
+  assert.equal(sends, 1, 'control: the same path sends it when the adoption predates it ' + JSON.stringify(holds));
+  await db.query(`UPDATE settings SET running=false`);
+  await transaction((c) => unadoptStrategy(c, lab.id));
+
+  // Switching on with new rules is judged by the rules being saved: dropping the schedule of an F-graded strategy needs the confirmation.
+  await db.query(`INSERT INTO backtest_runs(strategy_id,version,symbol,from_day,to_day,test_share,costs,grade,score,summary,result)
+    SELECT $1,1,symbol,from_day,to_day,test_share,costs,'F',0,summary,result FROM backtest_runs LIMIT 1`, [lab.id]);
+  await transaction((c) => updateStrategy(c, lab.id, { status: 'paused' }));
+  const plainRules = { version: 1, market: 'KR', entry: { all: [{ left: { ind: 'close' }, op: '>', right: { value: 1 } }] }, exit: {}, stopLossPct: 5 };
+  await assert.rejects(transaction((c) => updateStrategy(c, lab.id, { status: 'signal', rules: plainRules, expectedVersion: 1 })), /신뢰도가 F/);
 } finally {
   await db.end();
 }

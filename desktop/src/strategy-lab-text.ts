@@ -9,6 +9,11 @@ export type Rules = {
   schedule?: Schedule | null;
 };
 export type Schedule = { every: "day" | "week" | "month"; shares?: number | null; amount?: number | null };
+/** Which size a plan uses: the one with a value; with both empty, the one the plan names (a cleared box keeps its unit). */
+export const scheduleUnit = (s: Schedule): "shares" | "amount" =>
+  s.shares != null ? "shares" : s.amount != null ? "amount" : "amount" in s && !("shares" in s) ? "amount" : "shares";
+/** A plan with one size: the other unit is dropped so the server never sees both. */
+export const withScheduleSize = (s: Schedule, n: number | null): Schedule => ({ every: s.every, [scheduleUnit(s)]: n });
 export const everyNames: Record<Schedule["every"], string> = { day: "매 거래일", week: "매주 첫 거래일", month: "매월 첫 거래일" };
 /** Same words as the server's scheduleText. */
 export function scheduleLine(sc: Schedule, market: "KR" | "US") {
@@ -25,7 +30,10 @@ export function buyLines(r: Rules): string[] {
 export function sellLines(r: Rules): string[] {
   if (filled(r.exit)) return groupLines(r.exit);
   if (!r.schedule) return ["매도 조건 없음 · 아래 한도로만 청산"];
-  return [[r.stopLossPct, r.takeProfitPct, r.maxHoldDays].some((v) => v != null) ? "매도 조건 없음 · 아래 한도에 닿으면 평균단가 기준 전량 매도" : "팔지 않고 계속 모읍니다"];
+  const lines: string[] = [];
+  if (r.stopLossPct != null || r.takeProfitPct != null) lines.push("손절·익절에 닿으면 평균단가 기준 전량 매도");
+  if (r.maxHoldDays != null) lines.push("첫 매수 뒤 " + r.maxHoldDays + "거래일이 지나면 다음 개장 때 전량 매도");
+  return lines.length ? lines : ["팔지 않고 계속 모읍니다"];
 }
 const num = (v: number) => v.toLocaleString("ko-KR", { maximumFractionDigits: 4 });
 export function operandText(o: Operand): string {

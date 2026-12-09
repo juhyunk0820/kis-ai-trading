@@ -2,7 +2,7 @@
 // 카드를 승인하면 화면에서 하는 일과 같은 순서로 처리한다: 전략 저장 → 백테스트 기록 → 시그널 켜기 → 자동매매 채택 → 다음 장의 매수 시그널.
 // 주문 자체는 이 모듈이 내지 않는다. 채택한 전략의 매매 의도는 실행 라우터가 위임 한도·전략 예산 안에서 자율 주문 후보로 바꾼다.
 import { db, transaction } from './db.ts';
-import { scheduleText, type Rules, type Schedule } from './backtest.ts';
+import { scheduledDay, scheduleText, type Rules, type Schedule } from './backtest.ts';
 import { adoptStrategy, isScheduled, modeNames, unadoptStrategy, type AdoptMode } from './adoption.ts';
 import { AxActionError, registerActions, registerTools, type AxAction, type AxTool } from './ax-registry.ts';
 import { generateSignals, limitAbove, nextSession, scheduleHeadroomPct } from './signals.ts';
@@ -13,6 +13,18 @@ import type { Market } from './kis/types.ts';
 type Input = { market: Market; symbol: string; every: Schedule['every']; shares?: number; amount?: number; budgetPct: number; mode?: AdoptMode };
 const money = (n: number, market: Market) => n.toLocaleString('ko-KR', { maximumFractionDigits: market === 'US' ? 2 : 0 }) + (market === 'US' ? ' USD' : '원');
 const tradingDaysPerMonth = { day: 21, week: 4.3, month: 1 } as const;
+
+/** The first session the plan buys in, by the same rule generateSignals applies (previous stored bar, then each session after it). */
+export function firstScheduled(market: Market, every: Schedule['every'], lastBar: string, now: Date): string | null {
+  let previous = lastBar, at = now;
+  for (let k = 0; k < 40; k++) {
+    const s = nextSession(market, at);
+    if (!s) return null;
+    if (scheduledDay(every, previous, s.date)) return s.date;
+    previous = s.date; at = new Date(Date.parse(s.close) + 60_000);
+  }
+  return null;
+}
 
 /** Everything the card needs, or the sentence saying why it cannot be made. Reads only. */
 export async function planSchedule(i: Input, now = new Date()) {
@@ -40,8 +52,8 @@ export async function planSchedule(i: Input, now = new Date()) {
   if (budget != null && budget < perBuy)
     return '전략 예산 ' + i.budgetPct + '%(약 ' + money(budget, i.market) + ')로는 한 번 매수분(약 ' + money(perBuy, i.market) + ')도 살 수 없습니다. 예산을 늘려 주세요.';
   const clock = marketClock(i.market, now);
-  const session = nextSession(i.market, now);
-  return { plan, name: inst.name, close: bars.close, closeDay: bars.day!, limit, perBuy, budget, open: clock.phase === 'open', session: session?.date ?? null,
+  const first = firstScheduled(i.market, plan.every, bars.day!, now);
+  return { plan, name: inst.name, close: bars.close, closeDay: bars.day!, limit, perBuy, budget, open: clock.phase === 'open' && first === clock.date, session: first,
     perMonth: perBuy * tradingDaysPerMonth[i.every] };
 }
 
@@ -114,7 +126,7 @@ const stopAction: AxAction<{ strategyId: string }> = {
     if (!s) return '전략을 찾을 수 없습니다.';
     if (!s.allocation && s.status !== 'signal') return s.name + '은(는) 이미 꺼져 있습니다.';
     return { title: s.name + ' 멈추기', confirmLabel: '멈추기', expiresSec: 300,
-      description: (s.allocation ? '자동매매 채택을 풀고 ' : '') + '시그널을 끕니다. 아직 주문이 되지 않은 매매 의도는 취소하고, 이미 보유한 종목은 그대로 둡니다.' };
+      description: (s.allocation ? '자동매매 채택을 풀고 ' : '') + '시그널을 끕니다. 아직 주문이 되지 않은 매매 의도는 취소하고, 이미 보유한 종목은 그대로 둡니다. 증권사로 전송을 시작한 주문은 되돌리지 않습니다.' };
   },
   execute: async (i) => {
     const out = await transaction(async (c) => {

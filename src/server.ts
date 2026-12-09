@@ -320,7 +320,9 @@ const server = http.createServer(async (req, res) => {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'전략 보관함은 오너 로그인이 필요합니다.'});
       if (method !== 'POST') return reply(res, 405, {error:'지원하지 않는 요청 방식입니다.'});
       try {
-        return reply(res, 200, await parseStrategy(await body(req, 16 * 1024), (await credentials()).openai ?? null, mode === 'fixture'));
+        // A word left in a plain schedule must be a listed stock name, or the prompt goes the long way (model or rejection).
+        const isName = async (w: string) => !!(await db.query('SELECT 1 FROM instruments WHERE name=$1 LIMIT 1', [w])).rowCount;
+        return reply(res, 200, await parseStrategy(await body(req, 16 * 1024), (await credentials()).openai ?? null, mode === 'fixture', fetch, isName));
       } catch (e) {
         if (e instanceof ModelRequestError) return reply(res, e.upstreamStatus === 429 ? 429 : 502, {error: e.message});
         throw e;

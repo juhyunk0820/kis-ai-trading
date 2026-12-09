@@ -68,6 +68,36 @@ export function detectSchedule(prompt: string): Schedule | null {
   if (usd) return { every, amount: Number((usd[1] ?? usd[2]).replaceAll(',', '')) };
   return null;
 }
+/** Words that mean more than "buy N on a schedule" (a filter, an exit, a limit): those prompts are never shortened to a plain schedule. */
+const extraRule = /rsi|macd|볼린저|이동\s*평균|이평|\d+\s*일\s*선|선이|손절|익절|%|돌파|조건|때만|일\s*때|경우|이상|이하|넘으면|넘을|아래|위로|밑|하락|상승|오르|떨어|거래량|팔|매도|청산|보유\s*기간/i;
+/** The words a plain schedule is made of: timing, size and the buy verb. Anything else is a condition the shortcut would drop. */
+const scheduleParts = [
+  /장이?\s*(?:열리면|시작하면|열릴\s*때|시작할\s*때)|개장\s*(?:때|시|하면)/g,
+  /매\s*(?:일|주|월|달|거래일)(?:마다)?|날마다|하루\s*한\s*번|일주일마다|every\s*(?:day|week|month)|daily|weekly|monthly/gi,
+  /\d[\d,]*\s*주(?:씩)?(?!일|간|마다)|\d[\d,]*\s*shares?\b/gi,
+  /[\d,.]+\s*(?:만|천|억)?\s*원(?:어치|씩)?|\$\s*[\d,.]+|[\d,.]+\s*(?:달러|usd)(?:어치|씩)?/gi,
+  /\([A-Z0-9.]{1,12}\)/gi,
+];
+const clauseEnding = /(?:면|때|시|고|서|며|게|도록|거나|는데|니까|으로|하여|해서|되|한|할|인|일)$/u;
+// Whole words only (never a prefix): a word that merely starts like a verb ("사상최저가면") is not filler.
+const fillerWord = /^(?:(?:정기\s*)?(?:매수|구매|적립)(?:해|하는|하기|할|해서|하고)?(?:줘|봐|봐줘|주세요|요|라)?|사|사서|사고|사줘|사라|사자|사요|사기|산다|모으기|모아|모아줘|모은다|모으자|모아서|buy|정기|계속|꾸준히|주식|주식을|주식을|종목|종목을|전략|전략을|전략으로|실행|실행해|실행해줘|실행해봐|실행해봐줘|만들어|만들어줘|시작|시작해|시작해줘|해줘|해봐|줘|봐|and|of|shares?|each)$/i;
+/** A plain "buy N on a schedule" split into its plan and the one word left over (the stock's name, if anything). */
+export function scheduleLeftover(prompt: string): { plan: Schedule; word: string | null } | null {
+  let rest = prompt;
+  for (const p of scheduleParts) rest = rest.replace(p, ' ');
+  // Latin-capital prefixes and tickers (SK 하이닉스, AAPL) are part of a name.
+  const left = rest.split(/[\s,.!·]+/u).filter((w) => w && !fillerWord.test(w) && !/^[A-Z][A-Z0-9.&-]*$/.test(w));
+  if (extraRule.test(prompt) || /\d/.test(rest) || left.length > 1 || left.some((w) => clauseEnding.test(w))) return null;
+  const plan = detectSchedule(prompt);
+  return plan ? { plan, word: left[0] ? left[0].replace(/(?:을|를|은|는|이|가|의)$/u, '') || left[0] : null } : null;
+}
+/** Only a plain schedule becomes one without the model; a leftover word must be a known stock name, never a guess. */
+export async function plainSchedule(prompt: string, isName: (word: string) => Promise<boolean> | boolean = () => false) {
+  const s = scheduleLeftover(prompt);
+  if (!s) return null;
+  return s.word === null || await isName(s.word) ? s.plan : null;
+}
+
 const scheduleName = (s: Schedule) => (s.every === 'day' ? '매 거래일' : s.every === 'week' ? '매주' : '매월') + ' ' +
   (s.shares != null ? s.shares + '주' : (s.amount ?? 0).toLocaleString('ko-KR') + '어치') + ' 정기 매수';
 function scheduleDraft(market: 'KR' | 'US', plan: Schedule, model: string) {
@@ -100,14 +130,20 @@ export const templates: { label: string; match: RegExp; prompt: string; name: st
       { left: { ind: 'volumeRatio', period: 20 }, op: '>=', right: { value: 2 } }] }, exit: {}, stopLossPct: 6, takeProfitPct: 15, maxHoldDays: 30, positionPct: 100 }) },
 ];
 
-export async function parseStrategy(input: { prompt?: unknown; market?: unknown }, key: ModelKey | null, simulated: boolean, fetcher: typeof fetch = fetch) {
+export async function parseStrategy(input: { prompt?: unknown; market?: unknown }, key: ModelKey | null, simulated: boolean, fetcher: typeof fetch = fetch,
+  isName: (word: string) => Promise<boolean> | boolean = () => false) {
   const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
   if (!prompt || prompt.length > 4000) throw new LabError('전략 설명은 1~4,000자여야 합니다.');
   const market = input.market === 'US' ? 'US' : 'KR';
-  const plan = detectSchedule(prompt);
+  const plan = await plainSchedule(prompt, isName);
   if (simulated || !key) {
     if (plan && validateRules({ version: 1, market, entry: {}, exit: {}, schedule: plan }).rules) return scheduleDraft(market, plan, 'template');
-    const t = templates.find((x) => x.prompt === prompt) ?? templates.find((x) => x.match.test(prompt));
+    const exact = templates.find((x) => x.prompt === prompt);
+    // A schedule with a filter, an exit or a limit is more than the plain template: never drop those words silently.
+    if (!exact && detectSchedule(prompt))
+      throw new LabError('조건(손절·필터·매도 등)이나 종목 목록에 없는 말이 붙은 정기 매수는 ' + (simulated ? '합성 계좌에서' : 'AI 키 없이') +
+        ' 변환하지 않습니다. "매일 1주 매수"처럼 정기 매수만 적어 만든 뒤 손절·조건 칸을 직접 채우세요.', 422);
+    const t = exact ?? templates.find((x) => x.match.test(prompt));
     if (!t) throw new LabError(simulated ? '합성 계좌에서는 예시 전략(골든크로스 · RSI 과매도 · 200일선 돌파 · 거래량 급증 돌파)과 "매일 1주 매수" 같은 정기 매수만 변환합니다.'
       : '먼저 해당 계좌 환경의 OpenAI 모델과 API 키를 등록하세요. 키 없이도 예시 전략은 변환할 수 있습니다.', 409);
     return { name: t.name, rules: t.rules(market), summary: t.prompt, questions: ['예시 규칙으로 만든 초안입니다. 설명과 다르면 칸을 직접 고치세요.'], model: 'template' };

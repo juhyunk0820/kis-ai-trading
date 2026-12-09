@@ -78,22 +78,38 @@ export async function adoptStrategy(c: Client, strategyId: string, input: { mode
       referencePrice: number; reason: string; checks: Check[]; quantity: number; expiresAt: Date }>(
       `SELECT id::text,version,symbol,name,side,bar_day::text AS "barDay",trading_date::text AS "tradingDate",reference_price::float8 AS "referencePrice",
          reason,checks,quantity,expires_at AS "expiresAt" FROM signals WHERE strategy_id=$1 AND version=$2 AND status='open' AND expires_at>now() ORDER BY id`, [strategyId, s.version]);
-    for (const g of rows) await writeIntent(c, { ...g, strategyId, strategyName: s.name, market: s.market, positionPct: s.rules.positionPct ?? null,
+    for (const g of rows) {
+      // Unadopted before routing and adopted again: the same waiting purchase comes back instead of hitting the one-intent-per-signal rule.
+      if ((await c.query(`UPDATE strategy_intents SET status='new',note=NULL,mode=$2 WHERE signal_id=$1 AND status='cancelled' AND candidate_id IS NULL AND expires_at>now()`,
+        [g.id, v.mode])).rowCount) continue;
+      await writeIntent(c, { ...g, strategyId, strategyName: s.name, market: s.market, positionPct: s.rules.positionPct ?? null,
       expiresAt: g.expiresAt.toISOString(), quantity: g.side === 'buy' ? g.quantity : null });
+    }
   }
   return readAllocation(c, strategyId);
 }
 
 /** Stops new intents; ones the router has not picked up yet are cancelled. Positions already held stay. */
 export async function unadoptStrategy(c: Client, strategyId: string) {
+  // The send claim holds this row lock until its order row exists, so stop and send never interleave:
+  // either the order is in (and its intent stays), or the claim runs after and sees the cancellation.
+  await c.query('SELECT 1 FROM settings FOR UPDATE');
   const s = await readStrategy(c, strategyId);
   const { rowCount } = await c.query('DELETE FROM strategy_allocations WHERE strategy_id=$1', [strategyId]);
   if (!rowCount) return { removed: false, cancelled: 0 };
   const cancelled = (await c.query(`UPDATE strategy_intents SET status='cancelled',note='채택 해제' WHERE strategy_id=$1 AND status='new'`, [strategyId])).rowCount ?? 0;
+  // Candidates already routed but not sent stop too: the send path only takes an adopted strategy's candidate while it is adopted.
+  // Proposals it left (알림·예산 초과) are dismissed as well, accepted or not: a stopped strategy sends nothing more.
+  const stopped = await c.query<{ candidate_id: string }>(`UPDATE strategy_intents i SET status='cancelled',note='채택 해제 · 전송 전 취소'
+    WHERE i.strategy_id=$1 AND i.status IN ('routed','proposed')
+    AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.candidate_id=i.candidate_id AND o.status<>'not_sent') RETURNING i.candidate_id`, [strategyId]);
+  const unsent = stopped.rowCount ?? 0;
+  if (unsent) await c.query(`UPDATE order_proposals SET status='dismissed' WHERE candidate_id=ANY($1::text[]) AND status<>'dismissed'`,
+    [stopped.rows.map(r => r.candidate_id)]);
   await recordEvent({ kind: 'strategy.unadopted', severity: 'notice', market: s.market, subject: 'strategy:' + strategyId,
-    title: '[채택 해제] ' + s.name, body: '새 매매 의도를 만들지 않습니다. 보유 중인 종목은 그대로입니다.' + (cancelled ? ' 처리 전 의도 ' + cancelled + '건 취소.' : ''),
-    data: { strategy: strategyId, cancelled } }, c);
-  return { removed: true, cancelled };
+    title: '[채택 해제] ' + s.name, body: '새 매매 의도를 만들지 않습니다. 보유 중인 종목은 그대로입니다.' + (cancelled ? ' 처리 전 의도 ' + cancelled + '건 취소.' : '') + (unsent ? ' 전송 전 후보 ' + unsent + '건 취소.' : ''),
+    data: { strategy: strategyId, cancelled: cancelled + unsent } }, c);
+  return { removed: true, cancelled: cancelled + unsent };
 }
 
 export type SignalForIntent = {

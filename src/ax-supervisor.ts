@@ -8,6 +8,8 @@ import { draftActionCard, type ChatActionView } from './chat-actions.ts';
 import './ax-tools.ts';
 import './ai-roles.ts';
 import './report-plans.ts';
+import './adoption.ts';
+import './schedule-strategy.ts';
 
 export const cardPrefix = 'card_';
 const maxOutput = 12_000;

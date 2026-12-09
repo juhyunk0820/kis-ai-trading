@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from "react-native";
 import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
-import { adoptInput, allocationLine, modeNames, type Allocation, filterLibrary, gradeFilters, groupLines, isLowGrade, kindFilters, nextNames, pct, recommendLine, sample, type Next, type Recommend, type Rules } from "./strategy-lab-text";
+import { adoptInput, allocationLine, buyLines, everyNames, modeNames, sellLines, type Allocation, filterLibrary, gradeFilters, isLowGrade, kindFilters, nextNames, pct, recommendLine, sample, type Next, type Recommend, type Rules } from "./strategy-lab-text";
 import { parseSymbols } from "./signals-text";
 import { compareRows, decisionLine, pathColumns, proposalNames, proposalRows, proposalTitle, scoreKpis, scoreNames, type Proposal, type ScoreCard, type ScoreStatus } from "./scorecard-text";
 
@@ -18,7 +18,7 @@ type Run = {
   trades: { entryDay: string; entryPrice: number; exitDay: string; exitPrice: number; returnPct: number; reason: string }[];
   others: { symbol: string; name: string; totalReturnPct: number; buyHoldPct: number; trades: number }[];
   monteCarlo: { returnPct: { p5: number; p50: number; p95: number }; lossProbabilityPct: number } | null;
-  assumptions: { capital: number; costs: { buyPct: number; sellPct: number; sellTaxPct: number; slippagePct: number } };
+  assumptions: { capital: number; costs: { buyPct: number; sellPct: number; sellTaxPct: number; slippagePct: number }; schedule?: string | null };
   explanation?: { verdict: string; tone: "good" | "mixed" | "weak"; points: string[]; cautions: string[]; next?: Next };
   aiCommentary?: AiCommentary | null;
 };
@@ -182,6 +182,8 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals, openR
   );
 
   const r = draft?.rules;
+  // 정기 매수 is the owner's own plan: its grade is shown but does not gate switching it on.
+  const low = !!run && isLowGrade(run.grade.letter) && !r?.schedule;
   return (
     <>
       <Box title="① 말로 설명하기">
@@ -199,10 +201,19 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals, openR
       {draft && r && <Box title={"② 전략 확인" + (draft.version ? " · v" + draft.version : "")}>
         <Text style={s.label}>전략 이름</Text>
         <TextInput accessibilityLabel="전략 이름" maxLength={80} value={draft.name} onChangeText={(name) => setDraft({ ...draft, name })} style={s.input} />
-        <Text style={s.label}>언제 사나요</Text>{groupLines(r.entry).map((l) => <Text key={l} style={s.text}>• {l}</Text>)}
-        <Text style={s.label}>언제 파나요</Text>{(groupLines(r.exit).length ? groupLines(r.exit) : ["매도 조건 없음 · 아래 한도로만 청산"]).map((l) => <Text key={l} style={s.text}>• {l}</Text>)}
-        <Text style={s.muted}>봉 마감 확인 후 다음 봉 시가 · {r.market === "KR" ? "수수료 0.015% · 매도 거래세 0.20%" : "수수료 0.25%"} · 슬리피지 0.05%</Text>
-        <View style={s.row}>{limits.map(([key, label]) => (
+        <Text style={s.label}>언제 사나요</Text>{buyLines(r).map((l) => <Text key={l} style={s.text}>• {l}</Text>)}
+        <Text style={s.label}>언제 파나요</Text>{sellLines(r).map((l) => <Text key={l} style={s.text}>• {l}</Text>)}
+        <Text style={s.muted}>{r.schedule ? "정기 매수일 개장 시가 (실제 주문은 전날 종가 +2% 지정가)" : "봉 마감 확인 후 다음 봉 시가"} · {r.market === "KR" ? "수수료 0.015% · 매도 거래세 0.20%" : "수수료 0.25%"} · 슬리피지 0.05%</Text>
+        {r.schedule ? <View style={s.row}>
+          {(["day", "week", "month"] as const).map((e) => <Button key={e} secondary={r.schedule!.every !== e} selected={r.schedule!.every === e}
+            onPress={() => setDraft({ ...draft, rules: { ...r, schedule: { ...r.schedule!, every: e } } })}>{everyNames[e]}</Button>)}
+          <View style={s.limit}><Text style={s.muted}>{r.schedule.shares != null ? "1회 수량(주)" : "1회 금액(" + (r.market === "KR" ? "원" : "USD") + ")"}</Text>
+            <TextInput accessibilityLabel="정기 매수 1회 수량" keyboardType="numeric" style={s.input}
+              value={String((r.schedule.shares != null ? r.schedule.shares : r.schedule.amount) ?? "")}
+              onChangeText={(v) => { const n = v.trim() === "" ? null : Number(v);
+                setDraft({ ...draft, rules: { ...r, schedule: r.schedule!.shares != null ? { ...r.schedule!, shares: n } : { ...r.schedule!, amount: n } } }); }} /></View>
+        </View> : null}
+        <View style={s.row}>{limits.filter(([key]) => !(r.schedule && key === "positionPct")).map(([key, label]) => (
           <View key={key} style={s.limit}><Text style={s.muted}>{label}</Text>
             <TextInput accessibilityLabel={label} keyboardType="numeric" style={s.input} value={r[key] == null ? "" : String(r[key])} placeholder="없음" placeholderTextColor={theme.muted}
               onChangeText={(v) => setDraft({ ...draft, rules: { ...r, [key]: v.trim() === "" ? null : Number(v) } })} /></View>))}</View>
@@ -217,17 +228,18 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals, openR
       </Box>}
       {run && <Result run={run} busy={busy} onAsk={() => void comment()} />}
       {run && draft?.id && <Box title="⑤ 시그널로 켜기">
-        <Text style={s.text}>장 마감 뒤 저장된 일봉으로 이 규칙을 평가해 다음 거래일 매수·매도 제안을 만듭니다. 주문은 시그널 화면에서 직접 채택해야 후보가 됩니다.</Text>
+        <Text style={s.text}>{draft.rules.schedule ? "켜면 정기 매수일마다 시그널 화면에 매수 제안을 올립니다. 아래에서 채택하면 전략 예산 안에서 정해진 날 개장 때 자동으로 삽니다. 정기 매수는 신뢰도 등급과 관계없이 켤 수 있습니다."
+          : "장 마감 뒤 저장된 일봉으로 이 규칙을 평가해 다음 거래일 매수·매도 제안을 만듭니다. 주문은 시그널 화면에서 직접 채택해야 후보가 됩니다."}</Text>
         {draft.status === "signal" ? <Text style={[s.text, { color: theme.mint }]}>시그널 켜짐 · {(draft.signalSymbols ?? []).join(", ")}</Text> : null}
-        {isLowGrade(run.grade.letter) && draft.status !== "signal" ? <>
+        {low && draft.status !== "signal" ? <>
           <Text style={[s.text, { color: theme.up }]}>신뢰도 {run.grade.letter} 결과입니다. 검증 항목 다수를 통과하지 못해 실제 신호도 맞지 않을 가능성이 큽니다.</Text>
           <View style={s.row}><Button secondary={!lowOk} selected={lowOk} onPress={() => setLowOk(!lowOk)}>{(lowOk ? "☑ " : "☐ ") + "위험을 이해했고 그래도 켭니다"}</Button></View>
         </> : null}
         <View style={s.row}>
           <TextInput accessibilityLabel="시그널 종목 코드" style={[s.input, s.flex]} value={signalText || (draft.status === "signal" ? "" : run.symbol)} onChangeText={setSignalText}
             placeholder="종목 코드(쉼표로 구분, 최대 30개)" placeholderTextColor={theme.muted} />
-          <Button secondary={isLowGrade(run.grade.letter) && draft.status !== "signal"} disabled={!!busy || (isLowGrade(run.grade.letter) && draft.status !== "signal" && !lowOk)}
-            onPress={() => void switchSignals(true)}>{busy === "signal" ? "켜는 중…" : draft.status === "signal" ? "종목 바꿔 다시 켜기" : isLowGrade(run.grade.letter) ? "그래도 시그널로 켜기" : "시그널로 켜기"}</Button>
+          <Button secondary={low && draft.status !== "signal"} disabled={!!busy || (low && draft.status !== "signal" && !lowOk)}
+            onPress={() => void switchSignals(true)}>{busy === "signal" ? "켜는 중…" : draft.status === "signal" ? "종목 바꿔 다시 켜기" : low ? "그래도 시그널로 켜기" : "시그널로 켜기"}</Button>
           {draft.status === "signal" ? <Button secondary disabled={!!busy} onPress={() => void switchSignals(false)}>시그널 끄기</Button> : null}
         </View>
       </Box>}
@@ -361,7 +373,7 @@ function Result({ run, busy, onAsk }: { run: Run; busy: string; onAsk: () => voi
   const mark = { pass: "✓", warn: "△", fail: "✕" };
   return (
     <Box title={"④ 결과 · " + run.name + " " + run.symbol + " · v" + run.version}>
-      <Text style={s.muted}>{run.from} ~ {run.to} · {run.bars}거래일 · 매수 {c.buyPct}% · 매도 {c.sellPct}% · 매도세 {c.sellTaxPct}% · 슬리피지 {c.slippagePct}% · 단순 보유 {pct(m.buyHoldPct)}</Text>
+      <Text style={s.muted}>{run.from} ~ {run.to} · {run.bars}거래일{run.assumptions.schedule ? " · 정기 매수 " + run.assumptions.schedule + " · 시작 자금 = 계획 전체 매수 금액" : ""} · 매수 {c.buyPct}% · 매도 {c.sellPct}% · 매도세 {c.sellTaxPct}% · 슬리피지 {c.slippagePct}% · 단순 보유 {pct(m.buyHoldPct)}</Text>
       <View style={s.kpis}>{kpis.map(([label, value, t]) => (
         <View key={label} style={s.kpi}><Text style={s.muted}>{label}</Text><Text style={[s.kpiValue, { color: t == null ? theme.text : tone(t) }]}>{value}</Text></View>))}</View>
       <View style={s.gradeRow}>

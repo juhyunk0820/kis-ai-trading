@@ -157,6 +157,22 @@ try {
   await transaction((c) => updateStrategy(c, lab.id, { status: 'signal' }));
   await transaction((c) => adoptStrategy(c, lab.id, { mode: 'auto', budgetPct: 5, maxPositions: 1 }));
   assert.equal((await sendable(routed.candidateId)).rowCount, 0, 'a candidate from an earlier adoption stays out');
+  // Through the real send path: the session skips it; the same candidate under an allocation older than itself does go out.
+  const { tradeSession } = await import('../../src/execution.ts');
+  await db.query('UPDATE settings SET running=true');
+  let sends = 0;
+  const at = new Date(routed.tradingDate + 'T01:10:00Z');
+  const gw = {
+    async buyableQuantity() { return 10; },
+    async quote() { return { market: 'KR', symbol: '005930', currency: 'KRW', price: 50000, kind: 'snapshot', receivedAt: at.toISOString(), sourceTime: null }; },
+    async order() { sends++; return { brokerOrderId: 'B' + sends, branch: '01' }; },
+  };
+  await tradeSession(gw, 'paper', 'KR', routed.tradingDate, () => at);
+  assert.equal(sends, 0, 'tradeSession does not retry a not_sent order of a stopped-and-readopted strategy');
+  await db.query(`UPDATE strategy_allocations SET adopted_at='2000-01-01' WHERE strategy_id=$1`, [lab.id]);
+  const holds = await tradeSession(gw, 'paper', 'KR', routed.tradingDate, () => at);
+  assert.equal(sends, 1, 'control: the same path sends it when the adoption predates it ' + JSON.stringify(holds));
+  await db.query(`UPDATE settings SET running=false`);
   await transaction((c) => unadoptStrategy(c, lab.id));
 
   // Switching on with new rules is judged by the rules being saved: dropping the schedule of an F-graded strategy needs the confirmation.

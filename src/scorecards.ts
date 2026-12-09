@@ -116,9 +116,10 @@ export const statusLabels: Record<ScoreStatus, string> = { insufficient: '표본
 
 /** Recomputes today's scorecard for every strategy version that has signals; pauses a version that newly reaches 'stop'. */
 export async function refreshScorecards(c: Client, day: string) {
-  const { rows: versions } = await c.query<{ id: string; version: number; latest: number; status: string; name: string }>(
+  const { rows: versions } = await c.query<{ id: string; version: number; latest: number; status: string; name: string; scheduled: boolean }>(
     `SELECT DISTINCT g.strategy_id::text AS id,g.version,s.status,s.name,
-       (SELECT max(version) FROM strategy_versions v WHERE v.strategy_id=g.strategy_id)::int AS latest
+       (SELECT max(version) FROM strategy_versions v WHERE v.strategy_id=g.strategy_id)::int AS latest,
+       coalesce((SELECT jsonb_typeof(v.rules->'schedule')='object' FROM strategy_versions v WHERE v.strategy_id=g.strategy_id AND v.version=g.version),false) AS scheduled
      FROM signals g JOIN strategies s ON s.id=g.strategy_id`);
   const paused: string[] = [];
   for (const v of versions) {
@@ -146,7 +147,8 @@ export async function refreshScorecards(c: Client, day: string) {
        ON CONFLICT(strategy_id,version,day) DO UPDATE SET status=excluded.status,data=excluded.data,computed_at=now()`,
       [v.id, v.version, day, card.status, JSON.stringify(card)]);
     // Only a change into 'stop' pauses, so an owner who switches the strategy back on is not overruled every day.
-    if (card.status === 'stop' && before !== 'stop' && v.version === v.latest && v.status === 'signal') {
+    // 정기 매수 is the owner's standing instruction, so the scorecard reports on it but never pauses it.
+    if (card.status === 'stop' && before !== 'stop' && v.version === v.latest && v.status === 'signal' && !v.scheduled) {
       await c.query(`UPDATE strategies SET status='paused',paused_reason=$2,paused_at=now(),updated_at=now() WHERE id=$1 AND status='signal'`,
         [v.id, '자동 정지 · v' + v.version + ' ' + card.reason]);
       paused.push(v.name);

@@ -33,3 +33,16 @@ test('incomplete direct requests ask for order details and never fall through to
     assert.equal(parse(input),null,input);
   }
 });
+
+test('recurring buy requests go to the supervisor as strategies, not one-time orders', () => {
+  for (const input of ['매일 장이 열리면 삼성전자 주식을 1주 매수하는 전략을 실행해봐','매일 장이 열리면 삼성전자 1주 매수해줘',
+    '장이 열리면 매일 삼성전자 주식 1주 매수','매주 삼성전자 1주 매수해줘','매월 애플 2주씩 사줘','날마다 삼성전자 1주 사줘','삼성전자 매일 1주 매수해줘','매주 1주씩 애플 매수해줘']) {
+    assert.equal(parse(input),null,input);
+  }
+  assert.deepEqual(parse('삼성전자 1주 매수해줘'),{kind:'order',term:'삼성전자',quantity:1,side:'buy',market:null,price:null,currency:null});
+});
+
+test('control words that contain 매 are not mistaken for recurring buys', () => {
+  assert.deepEqual(parse('자동 매매 일시중지'),{kind:'pause'});
+  assert.deepEqual(parse('자동매매 일시중지해줘'),{kind:'pause'});
+});

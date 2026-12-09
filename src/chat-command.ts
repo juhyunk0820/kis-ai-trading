@@ -12,6 +12,8 @@ const details = new RegExp('^(.+?)\\s+'+quantityPart+'(?:\\s+'+pricePart+')?$','
 const leadingPrice = new RegExp('^(.+?)\\s+'+pricePart+'$','iu');
 const target = /^(?:(국내|한국|미국|해외)\s+)?([\p{L}0-9][\p{L}0-9 .&-]{0,69}?)(?:\s*\(\s*([A-Z0-9][A-Z0-9.-]{0,15})\s*\))?$/iu;
 const hypothetical = /(?:라면|으면|다면|되면|르면|나면|경우(?:에는|에)?|일\s*때|만약|예를\s*들어|지\s*말고|라고|이하일|이상일|오르면|내리면|하지\s*마)(?=[\s,]|$)/u;
+// Recurring buys are strategies (card_strategy_schedule_start), not one-time orders.
+const recurring = /(?:(?<!\p{L})매(?:일|주|월|달|\s*거래일)|날마다|주마다|달마다|매일매일|장이?\s*(?:열리면|시작하면|열릴\s*때)|개장(?:하면|\s*때|\s*시)|정기\s*(?:매수|구매)|적립식|꾸준히|계속\s*모)/u;
 const regionMarket = (region:string):Market => ['국내','한국'].includes(region)?'KR':'US';
 const punctuation = /[.!。！]+$/u;
 const isDecimal = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
@@ -65,7 +67,7 @@ export function parseChatCommand(message:string):ChatRequest|null {
   const line=message.trim().replace(punctuation,'').trim().replaceAll('（','(').replaceAll('）',')');
   const strategy = /^(국내|한국|미국|해외)\s+((?:시장\s*)?(?:전략|후보|정렬|보유|최소|최대|등락률|거래량|프롬프트|고려사항|일봉|추가\s*조건)[\s\S]{1,2600}?(?:바꿔|설정|변경|수정|저장|추가|삭제|제거)(?:\s*(?:해\s*)?(?:줘|주세요|봐))?)$/u.exec(line);
   if (strategy) return {kind:'strategy',market:regionMarket(strategy[1]),instruction:strategy[2]};
-  if (/[?？"'“”‘’`]/u.test(line) || hypothetical.test(line)) return null;
+  if (/[?？"'“”‘’`]/u.test(line) || hypothetical.test(line) || recurring.test(line)) return null;
   const control = new RegExp('^(?:자동\\s*(?:매매|주문)|자율\\s*(?:매매|주문)|신규\\s*주문)(?:을|를)?\\s*(일시\\s*중지|중지|정지|재개)\\s*'+run+'$','u').exec(line);
   if (control) return {kind:control[1]==='재개'?'resume':'pause'};
   // 비상 정지 stops every new order, including the owner's own; it is lifted by an explicit 해제.

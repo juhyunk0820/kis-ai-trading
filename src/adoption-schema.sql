@@ -37,3 +37,6 @@ CREATE TABLE IF NOT EXISTS strategy_intents (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS strategy_intents_new ON strategy_intents(market, status, trading_date);
+
+-- 정기 매수(전략 규칙의 schedule): 비중 대신 정해진 주식 수로 사는 의도. 매도와 비중 의도는 NULL.
+ALTER TABLE strategy_intents ADD COLUMN IF NOT EXISTS quantity integer CHECK (quantity > 0);

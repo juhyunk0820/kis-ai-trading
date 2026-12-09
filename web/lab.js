@@ -38,6 +38,28 @@ const labView = (() => {
       (any.length ? "<li>" + esc((all.length ? "그리고 다음 중 하나: " : "다음 중 하나: ") + any.map(condition).join(" · ")) + "</li>" : "");
   }
 
+  // 정기 매수: same words as the server's scheduleText.
+  function scheduleLine(sc, market) {
+    const every = ({ day: "매 거래일", week: "매주 첫 거래일", month: "매월 첫 거래일" })[sc.every] ?? sc.every;
+    const size = sc.shares != null ? sc.shares + "주" : Number(sc.amount ?? 0).toLocaleString("ko-KR") + (market === "KR" ? "원어치" : " USD어치");
+    return every + " 개장 때 " + size;
+  }
+  function buyRule(r) {
+    if (!r.schedule) return group(r.entry);
+    const filtered = (r.entry?.all?.length ?? 0) + (r.entry?.any?.length ?? 0) > 0;
+    return "<li>" + esc("정기 매수 · " + scheduleLine(r.schedule, r.market) + (filtered ? " (아래 조건일 때만)" : "")) + "</li>" + (filtered ? group(r.entry) : "");
+  }
+  function sellRule(r) {
+    if (r.exit?.all?.length || r.exit?.any?.length) return group(r.exit);
+    if (r.schedule) {
+      const lines = [];
+      if (r.stopLossPct != null || r.takeProfitPct != null) lines.push("손절·익절에 닿으면 평균단가 기준 전량 매도");
+      if (r.maxHoldDays != null) lines.push("첫 매수 뒤 " + r.maxHoldDays + "거래일이 지나면 다음 개장 때 전량 매도");
+      return (lines.length ? lines : ["팔지 않고 계속 모읍니다"]).map((l) => "<li>" + esc(l) + "</li>").join("");
+    }
+    return "<li>" + esc("매도 조건 없음 · 아래 한도로만 청산") + "</li>";
+  }
+
   // ---------- create screen ----------
   function intro() {
     const chips = (st.templates ?? []).map((t, i) => '<button type="button" class="chip" data-template="' + i + '">' + esc(t.label) + "</button>").join("");
@@ -51,8 +73,19 @@ const labView = (() => {
   function limits(r) {
     const field = (key, label, unit) => '<label class="lab-limit">' + esc(label) + '<span><input type="number" min="0" step="any" data-limit="' + key + '" value="' +
       (r[key] ?? "") + '" placeholder="없음"> ' + unit + "</span></label>";
-    return '<div class="lab-limits">' + field("stopLossPct", "손절", "%") + field("takeProfitPct", "익절", "%") + field("maxHoldDays", "최대 보유", "거래일") +
-      field("positionPct", "1회 투입 비중", "%") + "</div>";
+    let size = field("positionPct", "1회 투입 비중", "%");
+    if (r.schedule) {
+      // The unit is the size with a value; with both empty, the key the plan names, so a cleared box keeps shares as shares.
+      const key = scheduleUnit(r.schedule), byShares = key === "shares";
+      const opt = (v, label) => '<option value="' + v + '"' + (r.schedule.every === v ? " selected" : "") + ">" + label + "</option>";
+      size = '<label class="lab-limit">정기 매수<span><select data-schedule="every">' + opt("day", "매 거래일") + opt("week", "매주") + opt("month", "매월") + "</select></span></label>" +
+        '<label class="lab-limit">' + (byShares ? "1회 수량" : "1회 금액") + '<span><input type="number" min="0" step="' + (byShares ? "1" : "any") + '" data-schedule="' + key + '" value="' +
+        (r.schedule[key] ?? "") + '"> ' + (byShares ? "주" : r.market === "KR" ? "원" : "USD") + "</span></label>";
+    }
+    return '<div class="lab-limits">' + field("stopLossPct", "손절", "%") + field("takeProfitPct", "익절", "%") + field("maxHoldDays", "최대 보유", "거래일") + size + "</div>";
+  }
+  function scheduleUnit(s) {
+    return s.shares != null ? "shares" : s.amount != null ? "amount" : "amount" in s && !("shares" in s) ? "amount" : "shares";
   }
   function confirmCard() {
     const d = st.draft; if (!d) return "";
@@ -61,9 +94,8 @@ const labView = (() => {
       '<div class="controls"><button type="button" data-act="json">' + (st.json == null ? "원문(JSON) 편집" : "JSON 닫기") + '</button><button type="button" data-act="parse"' + (st.busy ? " disabled" : "") + ">잘못 이해했어요(다시 변환)</button></div></div>" +
       '<label>전략 이름<input id="labName" maxlength="80" value="' + esc(d.name) + '"></label>' +
       '<dl class="lab-sentence"><dt>대상</dt><dd>' + (r.market === "KR" ? "국내" : "미국") + " 한 종목 · 일봉</dd>" +
-      "<dt>언제 사나요</dt><dd><ul>" + group(r.entry) + "</ul></dd><dt>언제 파나요</dt><dd><ul>" +
-      ((r.exit?.all?.length || r.exit?.any?.length) ? group(r.exit) : "<li>" + esc("매도 조건 없음 · 아래 한도로만 청산") + "</li>") + "</ul></dd>" +
-      "<dt>체결 가정</dt><dd>봉 마감 확인 후 다음 봉 시가 · " + esc(costs) + "</dd></dl>" + limits(r) +
+      "<dt>언제 사나요</dt><dd><ul>" + buyRule(r) + "</ul></dd><dt>언제 파나요</dt><dd><ul>" + sellRule(r) + "</ul></dd>" +
+      "<dt>체결 가정</dt><dd>" + (r.schedule ? "정기 매수일 개장 시가 (실제 주문은 전날 종가 +2% 지정가)" : "봉 마감 확인 후 다음 봉 시가") + " · " + esc(costs) + "</dd></dl>" + limits(r) +
       (d.questions?.length ? '<div class="status-note"><strong>확인 필요</strong><ul>' + d.questions.map((q) => "<li>" + esc(q) + "</li>").join("") + "</ul></div>" : "") +
       (st.json != null ? '<label>규칙 JSON<textarea id="labJson" rows="14" spellcheck="false">' + esc(st.json) + '</textarea></label><div class="controls"><button type="button" data-act="applyJson">JSON 적용</button></div>' : "") +
       "</section>" + runForm();
@@ -152,7 +184,7 @@ const labView = (() => {
       '<div class="lab-kpis">' + kpi("총수익률", pct(m.totalReturnPct), tone(m.totalReturnPct)) + kpi("CAGR", pct(m.cagrPct), tone(m.cagrPct)) +
       kpi("최대 낙폭", pct(m.maxDrawdownPct), "down") + kpi("승률", m.winRatePct == null ? "—" : num(m.winRatePct, 1) + "%") + kpi("매매 횟수", m.trades + "회") +
       kpi("단순 보유 대비", pct(m.excessPct), tone(m.excessPct)) + "</div>" +
-      '<p class="meta">시작 자금 ' + num(a.capital, 0) + (run.market === "KR" ? "원" : " USD") + " · 1회 " + a.positionPct + "% 투입 · " + esc(a.fill) +
+      '<p class="meta">시작 자금 ' + num(a.capital, 0) + (run.market === "KR" ? "원" : " USD") + (a.schedule ? " · 정기 매수 " + esc(a.schedule) : " · 1회 " + a.positionPct + "% 투입") + " · " + esc(a.fill) +
       " · 매수 " + c.buyPct + "% · 매도 " + c.sellPct + "% · 매도세 " + c.sellTaxPct + "% · 슬리피지 " + c.slippagePct + "% · 단순 보유 " + pct(m.buyHoldPct) + "</p>" +
       grade(run.grade) + commentary(run) +
       '<details class="lab-block"><summary>위험 조정 지표</summary>' + dataRows(["지표", "값"], risk.map(([k, v]) => [esc(k), esc(v)])) + "</details>" +
@@ -173,9 +205,12 @@ const labView = (() => {
   }
   // 시그널로 켜기 follows the grade: A~C get the primary button, D·E·F only a plain one behind an explicit risk check.
   function signalBlock(run) {
-    const low = lowGrade(run.grade.letter), on = st.draft?.status === "signal";
+    // 정기 매수 is the owner's own plan: its grade is shown but does not gate switching it on or adopting it.
+    const sched = !!st.draft?.rules?.schedule, low = lowGrade(run.grade.letter) && !sched, on = st.draft?.status === "signal";
     const ready = !low || st.lowOk;
-    return '<div class="lab-block"><h3>시그널로 켜기</h3><p class="meta">켜면 장 마감 뒤 저장된 일봉으로 조건을 확인해 시그널 화면에 매수·매도 제안을 올립니다. 주문은 채택해야만 나갑니다.</p>' +
+    return '<div class="lab-block"><h3>시그널로 켜기</h3><p class="meta">' + (sched
+      ? "켜면 정기 매수일마다 시그널 화면에 매수 제안을 올립니다. 아래에서 채택하면 전략 예산 안에서 정해진 날 개장 때 자동으로 삽니다. 정기 매수는 신뢰도 등급과 관계없이 켤 수 있습니다."
+      : "켜면 장 마감 뒤 저장된 일봉으로 조건을 확인해 시그널 화면에 매수·매도 제안을 올립니다. 주문은 채택해야만 나갑니다.") + "</p>" +
       (low && !on ? '<p class="status-note">신뢰도 ' + esc(run.grade.letter) + " 결과입니다. 검증 항목 다수를 통과하지 못해 실제 신호도 맞지 않을 가능성이 큽니다.</p>" +
         '<label class="lab-check"><input type="checkbox" id="labLowOk"' + (st.lowOk ? " checked" : "") + "> 위험을 이해했고 그래도 켭니다</label>" : "") +
       '<div class="controls"><label>종목 코드(쉼표로 구분, 최대 30개)<input id="labSignalSymbols" value="' + esc(st.signalSymbols ?? run.symbol) + '"></label>' +
@@ -341,10 +376,25 @@ const labView = (() => {
     st.prompt = s.prompt;
   }
   async function loadList() { st.list = (await request("/api/strategies")).items; }
+  // The open JSON editor shows what the fields just changed, so 'JSON 적용' never brings back the old values. Focus stays in the field.
+  function syncJson() {
+    if (st.json == null) return;
+    st.json = JSON.stringify(st.draft.rules, null, 2);
+    const box = document.getElementById("labJson");
+    if (box) box.value = st.json;
+  }
   root.addEventListener("input", (e) => {
+    if (e.target.dataset.schedule && st.draft?.rules.schedule) {
+      const k = e.target.dataset.schedule, v = e.target.value.trim();
+      const plan = st.draft.rules.schedule;
+      // One size only: editing the amount drops a stale shares key (and the other way round).
+      st.draft.rules.schedule = k === "every" ? { ...plan, every: v } : { every: plan.every, [k]: v === "" ? null : Number(v) };
+      syncJson();
+      return;
+    }
     if (e.target.dataset.limit && st.draft) {
       const v = e.target.value.trim(); st.draft.rules[e.target.dataset.limit] = v === "" ? null : Number(v);
-      if (st.json != null) st.json = JSON.stringify(st.draft.rules, null, 2);
+      syncJson();
       return;
     }
     read();

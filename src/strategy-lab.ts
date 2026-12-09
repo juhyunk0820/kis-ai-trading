@@ -45,13 +45,14 @@ export async function updateStrategy(c: Client, id: string, input: { name?: unkn
     throw new LabError('시그널 종목은 종목 코드 30개 이하로 입력하세요.');
   if (input.status === 'signal' && !(symbols as string[] | undefined)?.length && !current.signalSymbols.length && !current.runs.length)
     throw new LabError('시그널로 켜려면 종목을 정하거나 먼저 백테스트를 실행하세요.');
-  // Grade-consistent switch: a D·E·F latest result turns on only when the owner confirmed it on screen.
-  if (input.status === 'signal' && current.status !== 'signal' && isLowGrade(current.runs[0]?.grade) && input.confirmLowGrade !== true)
+  const changing = input.rules !== undefined || input.prompt !== undefined;
+  if (changing && input.expectedVersion !== current.version) throw new LabError('다른 곳에서 전략이 바뀌었습니다. 새로 불러온 뒤 다시 저장하세요.', 409);
+  const rules = input.rules !== undefined ? checkRules(input.rules, current.market) : current.rules;
+  // Grade-consistent switch: a D·E·F latest result turns on only when the owner confirmed it on screen (정기 매수, as saved now, is exempt).
+  if (input.status === 'signal' && current.status !== 'signal' && !rules.schedule && isLowGrade(current.runs[0]?.grade) && input.confirmLowGrade !== true)
     throw new LabError('최근 백테스트 신뢰도가 ' + current.runs[0].grade + '입니다. 그래도 켜려면 화면에서 위험을 확인하세요.', 409);
   let version = current.version;
-  if (input.rules !== undefined || input.prompt !== undefined) {
-    if (input.expectedVersion !== current.version) throw new LabError('다른 곳에서 전략이 바뀌었습니다. 새로 불러온 뒤 다시 저장하세요.', 409);
-    const rules = input.rules !== undefined ? checkRules(input.rules, current.market) : current.rules;
+  if (changing) {
     const prompt = text(input.prompt, 4000, '설명') ?? current.prompt;
     version = current.version + 1;
     await c.query('INSERT INTO strategy_versions(strategy_id,version,prompt,rules) VALUES($1,$2,$3,$4)', [id, version, prompt, JSON.stringify(rules)]);

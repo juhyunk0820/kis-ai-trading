@@ -7,6 +7,9 @@ import { recordEvent } from './events.ts';
 import { AxActionError, registerActions, registerTools, type AxAction, type AxTool } from './ax-registry.ts';
 import { LabError, readStrategy } from './strategy-lab.ts';
 import { isLowGrade } from './strategy-next.ts';
+import type { Rules } from './backtest.ts';
+
+export const isScheduled = (rules: Rules | null | undefined) => !!rules?.schedule;
 import type { Market } from './kis/types.ts';
 
 type Client = Pick<PoolClient, 'query'>;
@@ -26,6 +29,9 @@ export async function readAllocation(c: Client, strategyId: string): Promise<All
 export async function adoptBlock(c: Client, strategyId: string): Promise<string | null> {
   const s = await readStrategy(c, strategyId);
   if (s.status !== 'signal') return '먼저 시그널로 켜세요. 채택은 시그널이 켜진 전략만 할 수 있습니다.';
+  // 정기 매수 is the owner's standing instruction, not a bet on a pattern: its backtest grade informs but does not gate it.
+  // The strategy budget still caps what it may spend, and every order passes the mandate.
+  if (isScheduled(s.rules)) return null;
   const grade = s.runs[0]?.grade ?? null;
   if (isLowGrade(grade)) return '최근 백테스트 신뢰도가 ' + grade + '입니다. D 이하 전략은 채택할 수 없습니다.';
   const { rows: [r] } = await c.query<{ status: string }>('SELECT status FROM recommended_strategies WHERE strategy_id=$1', [strategyId]);
@@ -66,39 +72,67 @@ export async function adoptStrategy(c: Client, strategyId: string, input: { mode
     body: (v.mode === 'auto' ? '장 마감 뒤 신호가 나오면 매매 의도를 만들고, 실행 라우터가 위임 한도 안에서 자율 주문 후보로 바꿉니다.'
       : '장 마감 뒤 신호가 나오면 매매 의도를 만들고, 실행 라우터가 제안 카드로 올립니다. 확인해야 주문이 나갑니다.') + ' 동시 보유 최대 ' + v.maxPositions + '종목.',
     data: { strategy: strategyId, mode: v.mode, budgetPct: v.budgetPct, maxPositions: v.maxPositions } }, c);
+  // 정기 매수 adopted after it was switched on: the buy signal already waiting for the next session becomes its first intent.
+  if (!before && isScheduled(s.rules)) {
+    const { rows } = await c.query<{ id: string; version: number; symbol: string; name: string; side: 'buy' | 'sell'; barDay: string; tradingDate: string;
+      referencePrice: number; reason: string; checks: Check[]; quantity: number; expiresAt: Date }>(
+      `SELECT id::text,version,symbol,name,side,bar_day::text AS "barDay",trading_date::text AS "tradingDate",reference_price::float8 AS "referencePrice",
+         reason,checks,quantity,expires_at AS "expiresAt" FROM signals WHERE strategy_id=$1 AND version=$2 AND status='open' AND expires_at>now() ORDER BY id`, [strategyId, s.version]);
+    for (const g of rows) {
+      // Unadopted before routing and adopted again: the same waiting purchase comes back instead of hitting the one-intent-per-signal rule.
+      if ((await c.query(`UPDATE strategy_intents SET status='new',note=NULL,mode=$2 WHERE signal_id=$1 AND status='cancelled' AND candidate_id IS NULL AND expires_at>now()`,
+        [g.id, v.mode])).rowCount) continue;
+      await writeIntent(c, { ...g, strategyId, strategyName: s.name, market: s.market, positionPct: s.rules.positionPct ?? null,
+      expiresAt: g.expiresAt.toISOString(), quantity: g.side === 'buy' ? g.quantity : null });
+    }
+  }
   return readAllocation(c, strategyId);
 }
 
 /** Stops new intents; ones the router has not picked up yet are cancelled. Positions already held stay. */
 export async function unadoptStrategy(c: Client, strategyId: string) {
+  // The send claim holds this row lock until its order row exists, so stop and send never interleave:
+  // either the order is in (and its intent stays), or the claim runs after and sees the cancellation.
+  await c.query('SELECT 1 FROM settings FOR UPDATE');
   const s = await readStrategy(c, strategyId);
   const { rowCount } = await c.query('DELETE FROM strategy_allocations WHERE strategy_id=$1', [strategyId]);
   if (!rowCount) return { removed: false, cancelled: 0 };
   const cancelled = (await c.query(`UPDATE strategy_intents SET status='cancelled',note='채택 해제' WHERE strategy_id=$1 AND status='new'`, [strategyId])).rowCount ?? 0;
+  // Candidates already routed but not sent stop too: the send path only takes an adopted strategy's candidate while it is adopted.
+  // Proposals it left (알림·예산 초과) are dismissed as well, accepted or not: a stopped strategy sends nothing more.
+  const stopped = await c.query<{ candidate_id: string }>(`UPDATE strategy_intents i SET status='cancelled',note='채택 해제 · 전송 전 취소'
+    WHERE i.strategy_id=$1 AND i.status IN ('routed','proposed')
+    AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.candidate_id=i.candidate_id AND o.status<>'not_sent') RETURNING i.candidate_id`, [strategyId]);
+  const unsent = stopped.rowCount ?? 0;
+  if (unsent) await c.query(`UPDATE order_proposals SET status='dismissed' WHERE candidate_id=ANY($1::text[]) AND status<>'dismissed'`,
+    [stopped.rows.map(r => r.candidate_id)]);
   await recordEvent({ kind: 'strategy.unadopted', severity: 'notice', market: s.market, subject: 'strategy:' + strategyId,
-    title: '[채택 해제] ' + s.name, body: '새 매매 의도를 만들지 않습니다. 보유 중인 종목은 그대로입니다.' + (cancelled ? ' 처리 전 의도 ' + cancelled + '건 취소.' : ''),
-    data: { strategy: strategyId, cancelled } }, c);
-  return { removed: true, cancelled };
+    title: '[채택 해제] ' + s.name, body: '새 매매 의도를 만들지 않습니다. 보유 중인 종목은 그대로입니다.' + (cancelled ? ' 처리 전 의도 ' + cancelled + '건 취소.' : '') + (unsent ? ' 전송 전 후보 ' + unsent + '건 취소.' : ''),
+    data: { strategy: strategyId, cancelled: cancelled + unsent } }, c);
+  return { removed: true, cancelled: cancelled + unsent };
 }
 
 export type SignalForIntent = {
   id: string; strategyId: string; strategyName: string; version: number; market: Market; symbol: string; name: string; side: 'buy' | 'sell';
   barDay: string; tradingDate: string; referencePrice: number; reason: string; checks: Check[]; positionPct: number | null; expiresAt: string;
+  /** 정기 매수: the fixed number of shares, instead of a weight. */
+  quantity?: number | null;
 };
 /** Called for each new signal. Writes the intent when the strategy is adopted; returns its id or null. */
 export async function writeIntent(c: Client, sig: SignalForIntent) {
   const a = await readAllocation(c, sig.strategyId);
   if (!a) return null;
-  const weight = sig.side === 'buy' ? Math.round(a.budgetPct * (sig.positionPct ?? 100)) / 100 : null;
+  const fixed = sig.side === 'buy' && sig.quantity != null && sig.quantity > 0 ? sig.quantity : null;
+  const weight = sig.side === 'buy' && !fixed ? Math.round(a.budgetPct * (sig.positionPct ?? 100)) / 100 : null;
   const { rows: [row] } = await c.query<{ id: string }>(
-    `INSERT INTO strategy_intents(strategy_id,version,signal_id,mode,market,symbol,name,side,bar_day,trading_date,reference_price,weight_pct,reason,checks,expires_at)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT(signal_id) DO NOTHING RETURNING id::text`,
+    `INSERT INTO strategy_intents(strategy_id,version,signal_id,mode,market,symbol,name,side,bar_day,trading_date,reference_price,weight_pct,reason,checks,expires_at,quantity)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT(signal_id) DO NOTHING RETURNING id::text`,
     [sig.strategyId, sig.version, sig.id, a.mode, sig.market, sig.symbol, sig.name, sig.side, sig.barDay, sig.tradingDate, sig.referencePrice,
-      weight && weight > 0 ? weight : null, sig.reason, JSON.stringify(sig.checks), sig.expiresAt]);
+      weight && weight > 0 ? weight : null, sig.reason, JSON.stringify(sig.checks), sig.expiresAt, fixed]);
   if (!row) return null;
   await recordEvent({ kind: 'intent.created', severity: a.mode === 'auto' ? 'notice' : 'info', market: sig.market, subject: 'intent:' + row.id,
     title: '[매매 의도] ' + sig.name + ' ' + (sig.side === 'buy' ? '매수' : '매도') + ' · ' + sig.strategyName + ' (' + modeNames[a.mode] + ')',
-    body: sig.reason + (weight ? ' · 권장 비중 ' + weight + '%' : '') + ' · ' + sig.tradingDate + ' 장에 유효',
+    body: sig.reason + (fixed ? ' · ' + fixed + '주' : weight ? ' · 권장 비중 ' + weight + '%' : '') + ' · ' + sig.tradingDate + ' 장에 유효',
     data: { intent: row.id, signal: sig.id, strategy: sig.strategyId, mode: a.mode, side: sig.side, symbol: sig.symbol }, dedupe: 'intent:' + row.id }, c);
   return row.id;
 }
@@ -110,7 +144,7 @@ export async function expireIntents(c: Client, now = new Date()) {
 export async function listIntents(c: Client, q: { market?: Market | null; status?: string | null; strategyId?: string | null; limit?: number } = {}) {
   const { rows } = await c.query(
     `SELECT i.id::text,i.strategy_id::text AS "strategyId",s.name AS strategy,i.version,i.signal_id::text AS "signalId",i.mode,i.market,i.symbol,i.name,i.side,
-       i.bar_day::text AS "barDay",i.trading_date::text AS "tradingDate",i.reference_price::float8 AS "referencePrice",i.weight_pct::float8 AS "weightPct",
+       i.bar_day::text AS "barDay",i.trading_date::text AS "tradingDate",i.reference_price::float8 AS "referencePrice",i.weight_pct::float8 AS "weightPct",i.quantity,
        i.reason,i.checks,i.status,i.note,i.candidate_id AS "candidateId",i.routed_at AS "routedAt",i.expires_at AS "expiresAt",i.created_at AS "createdAt"
      FROM strategy_intents i JOIN strategies s ON s.id=i.strategy_id
      WHERE ($1::text IS NULL OR i.market=$1) AND ($2::text IS NULL OR i.status=$2) AND ($3::bigint IS NULL OR i.strategy_id=$3::bigint)

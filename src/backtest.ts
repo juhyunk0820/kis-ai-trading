@@ -20,7 +20,27 @@ export type Rules = {
   maxHoldDays?: number | null;
   /** Share of equity put into one entry, in percent. */
   positionPct?: number;
+  /**
+   * 정기 매수: buy a fixed number of shares (or a fixed amount) at the open of every scheduled session, adding to what is held.
+   * Entry conditions, when there are any, filter the scheduled days. Without exit rules the position is kept (accumulated).
+   */
+  schedule?: Schedule | null;
 };
+export type Schedule = { every: 'day' | 'week' | 'month'; shares?: number | null; amount?: number | null };
+export const scheduleNames: Record<Schedule['every'], string> = { day: '매 거래일', week: '매주 첫 거래일', month: '매월 첫 거래일' };
+/** "매 거래일 개장 때 1주" — the owner-facing sentence for a schedule. */
+export function scheduleText(s: Schedule, market: 'KR' | 'US') {
+  const size = s.shares != null ? s.shares + '주' : (s.amount ?? 0).toLocaleString('ko-KR') + (market === 'KR' ? '원어치' : ' USD어치');
+  return scheduleNames[s.every] + ' 개장 때 ' + size;
+}
+const mondayOf = (day: string) => { const t = Date.parse(day + 'T00:00:00Z'); return new Date(t - ((new Date(t).getUTCDay() + 6) % 7) * 86_400_000).toISOString().slice(0, 10); };
+/** Whether `day` is a scheduled session, given the session before it (null when unknown: the first one counts). */
+export function scheduledDay(every: Schedule['every'], previous: string | null, day: string) {
+  if (every === 'day' || !previous) return true;
+  return every === 'week' ? mondayOf(previous) !== mondayOf(day) : previous.slice(0, 7) !== day.slice(0, 7);
+}
+/** Shares one scheduled buy takes at `price`. */
+export const scheduleQuantity = (s: Schedule, price: number) => (s.shares != null ? s.shares : Math.floor((s.amount ?? 0) / price));
 export type Costs = { buyPct: number; sellPct: number; sellTaxPct: number; slippagePct: number };
 /** 2026 defaults: KR sell tax 0.20% (KOSPI 0.05% + 농특세 0.15%, KOSDAQ 0.20%), online commission about 0.015%. */
 export const defaultCosts: Record<'KR' | 'US', Costs> = {
@@ -48,17 +68,28 @@ export function validateRules(input: unknown): { rules: Rules | null; problems: 
     }
     if (['sma', 'ema', 'rsi', 'atr', 'volumeRatio', 'highest', 'lowest'].includes((o as { ind: string }).ind) && !('period' in o)) problems.push(where + ': 기간이 필요합니다.');
   };
-  const group = (g: Rules['entry'], name: string) => {
+  const group = (g: Rules['entry'], name: string, optional = false) => {
     const list = [...(g?.all ?? []), ...(g?.any ?? [])];
-    if (!list.length) problems.push(name + ' 조건이 없습니다.');
+    if (!list.length && !optional) problems.push(name + ' 조건이 없습니다.');
     list.forEach((c, i) => {
       if (!ops.includes(c?.op)) problems.push(name + ' ' + (i + 1) + ': 비교 방식이 올바르지 않습니다.');
       operand(c?.left, name + ' ' + (i + 1) + ' 왼쪽'); operand(c?.right, name + ' ' + (i + 1) + ' 오른쪽');
     });
   };
-  group(r.entry, '매수');
+  const sched = r.schedule ?? null;
+  if (sched != null) {
+    if (typeof sched !== 'object' || !['day', 'week', 'month'].includes(sched.every)) problems.push('정기 매수 주기는 매 거래일·매주·매월 중 하나여야 합니다.');
+    else {
+      const shares = sched.shares ?? null, amount = sched.amount ?? null;
+      if ((shares == null) === (amount == null)) problems.push('정기 매수는 주식 수와 금액 중 하나만 정하세요.');
+      if (shares != null && !(Number.isInteger(shares) && shares >= 1 && shares <= 100_000)) problems.push('정기 매수 수량은 1~100,000주 정수여야 합니다.');
+      if (amount != null && !(Number.isFinite(amount) && amount > 0 && amount <= 10_000_000_000)) problems.push('정기 매수 금액은 0보다 커야 합니다.');
+    }
+  }
+  // A schedule is itself the buy rule (conditions only filter it), and an accumulation plan may have no sell rule at all.
+  group(r.entry, '매수', sched != null);
   const hasExitLimit = [r.stopLossPct, r.takeProfitPct, r.maxHoldDays].some((v) => v != null);
-  if ([...(r.exit?.all ?? []), ...(r.exit?.any ?? [])].length || !hasExitLimit) group(r.exit, '매도');
+  if ([...(r.exit?.all ?? []), ...(r.exit?.any ?? [])].length || (!hasExitLimit && sched == null)) group(r.exit, '매도');
   for (const [key, max] of [['stopLossPct', 90], ['takeProfitPct', 1000], ['maxHoldDays', 2000], ['positionPct', 100]] as const) {
     const v = r[key];
     if (v != null && !(Number.isFinite(v) && v > 0 && v <= max)) problems.push(key + '는 0 초과 ' + max + ' 이하여야 합니다.');
@@ -194,6 +225,7 @@ function regimes(bars: Bar[]): Regime[] {
  */
 /** `start`: the first bar a new position may be bought on. Earlier bars only warm up the indicators (used to measure from a promotion day). */
 export function simulate(bars: Bar[], rules: Rules, costs: Costs = defaultCosts[rules.market], capital: number = initialCapital[rules.market], start = 0) {
+  if (rules.schedule) return simulateSchedule(bars, rules, rules.schedule, costs, start);
   const cache = new Map<string, Series>();
   const enter = evaluate(bars, rules.entry, cache);
   const hasExit = (rules.exit?.all?.length ?? 0) + (rules.exit?.any?.length ?? 0) > 0;
@@ -246,6 +278,67 @@ export function simulate(bars: Bar[], rules: Rules, costs: Costs = defaultCosts[
     const exitIndex = bars.findIndex((b) => b.day === t.exitDay);
     if (!leave[exitIndex - 1]) t.reason = 'time';
   }
+  return { trades, equity, capital, costs };
+}
+
+/**
+ * 정기 매수: on each scheduled session (decided on the previous bar's close, conditions included) buy at that session's open
+ * and add to the position. Each buy is its own lot, so trades and win rate read "how many purchases are in profit".
+ * Exit rules, stop and target (against the average cost) and the holding limit (from the first lot) sell everything at once;
+ * buying resumes on the next scheduled session. Starting money is what the whole plan would cost, so returns are on the money
+ * put in, and 단순 보유 is the same money bought all at once on the first day.
+ */
+function simulateSchedule(bars: Bar[], rules: Rules, plan: Schedule, costs: Costs, start: number) {
+  const cache = new Map<string, Series>();
+  const filtered = (rules.entry?.all?.length ?? 0) + (rules.entry?.any?.length ?? 0) > 0;
+  const enter = filtered ? evaluate(bars, rules.entry, cache) : null;
+  const hasExit = (rules.exit?.all?.length ?? 0) + (rules.exit?.any?.length ?? 0) > 0;
+  const leave = hasExit ? evaluate(bars, rules.exit, cache) : null;
+  const regime = regimes(bars);
+  const buyAt = (i: number) => fillPrice(rules.market, bars[i].open, 'buy', costs.slippagePct);
+  const due = bars.map((b, i) => i > 0 && i >= start && scheduledDay(plan.every, bars[i - 1].day, b.day) && (!enter || enter[i - 1]));
+  // The plan's own cost: every scheduled buy at its fill price (sales would only add cash back).
+  const capital = Math.max(1, Math.ceil(due.reduce((sum, d, i) => sum + (d ? scheduleQuantity(plan, buyAt(i)) * buyAt(i) * (1 + costs.buyPct / 100) : 0), 0)));
+  const limitHit = (i: number, side: 'buy' | 'sell') => rules.market === 'KR' && i > 0 &&
+    (side === 'buy' ? bars[i].open >= bars[i - 1].close * 1.295 : bars[i].open <= bars[i - 1].close * 0.705);
+  const trades: Trade[] = [], equity: EquityPoint[] = [];
+  let lots: { index: number; price: number; quantity: number; cost: number }[] = [];
+  let cash = capital, pending = false, peak = capital;
+  const held = () => lots.reduce((a, l) => a + l.quantity, 0);
+  const average = () => lots.reduce((a, l) => a + l.price * l.quantity, 0) / held();
+  const sellAll = (i: number, raw: number, reason: Trade['reason']) => {
+    const price = fillPrice(rules.market, raw, 'sell', reason === 'end' ? 0 : costs.slippagePct);
+    for (const l of lots) {
+      const proceeds = price * l.quantity * (1 - (costs.sellPct + costs.sellTaxPct) / 100);
+      cash += proceeds;
+      trades.push({ entryDay: bars[l.index].day, entryPrice: l.price, exitDay: bars[i].day, exitPrice: price, quantity: l.quantity,
+        returnPct: (proceeds / l.cost - 1) * 100, pnl: proceeds - l.cost, bars: i - l.index, reason, regime: regime[l.index] });
+    }
+    lots = []; pending = false;
+  };
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    let sold = false;
+    if (pending && lots.length && !limitHit(i, 'sell')) { sellAll(i, b.open, 'signal'); sold = true; }
+    if (!sold && !pending && due[i] && !limitHit(i, 'buy')) {
+      const price = buyAt(i), q = scheduleQuantity(plan, price), cost = q * price * (1 + costs.buyPct / 100);
+      if (q > 0 && cost <= cash + 1e-6) { cash -= cost; lots.push({ index: i, price, quantity: q, cost }); }
+    }
+    if (lots.length && !pending) {
+      const avg = average();
+      const stop = rules.stopLossPct != null ? avg * (1 - rules.stopLossPct / 100) : null;
+      const target = rules.takeProfitPct != null ? avg * (1 + rules.takeProfitPct / 100) : null;
+      if (stop != null && b.low <= stop) sellAll(i, Math.min(b.open, stop), 'stop');
+      else if (target != null && b.high >= target) sellAll(i, Math.max(b.open, target), 'target');
+    }
+    if (i < bars.length - 1 && lots.length && !pending &&
+      ((leave && leave[i]) || (rules.maxHoldDays != null && i - lots[0].index + 1 >= rules.maxHoldDays))) pending = true;
+    const value = cash + held() * b.close;
+    peak = Math.max(peak, value);
+    equity.push({ day: b.day, close: b.close, equity: value, hold: (capital * b.close) / bars[0].close, drawdownPct: (value / peak - 1) * 100 });
+  }
+  if (lots.length) sellAll(bars.length - 1, bars.at(-1)!.close, 'end');
+  if (equity.length) equity[equity.length - 1].equity = cash;
   return { trades, equity, capital, costs };
 }
 
@@ -360,7 +453,9 @@ export function backtest(bars: Bar[], rules: Rules, options: { costs?: Costs; te
   const run = simulate(bars, rules, options.costs ?? defaultCosts[rules.market]);
   return {
     from: bars[0]?.day ?? null, to: bars.at(-1)?.day ?? null, bars: bars.length,
-    assumptions: { capital: run.capital, costs: run.costs, fill: '봉 마감 확인 후 다음 봉 시가', positionPct: rules.positionPct ?? 100 },
+    assumptions: { capital: run.capital, costs: run.costs, positionPct: rules.positionPct ?? 100,
+      fill: rules.schedule ? '정기 매수일 개장 시가(전날 마감에 결정) · 시작 자금 = 계획 전체 매수 금액' : '봉 마감 확인 후 다음 봉 시가',
+      schedule: rules.schedule ? scheduleText(rules.schedule, rules.market) : null },
     metrics: metrics(run), grade: grade(run, options.testShare), monteCarlo: monteCarlo(run.trades), regimes: byRegime(run.trades),
     trades: run.trades, equity: run.equity,
   };

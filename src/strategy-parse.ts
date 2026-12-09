@@ -110,7 +110,12 @@ export async function parseStrategy(input: { prompt?: unknown; market?: unknown 
   const plan = plainSchedule(prompt);
   if (simulated || !key) {
     if (plan && validateRules({ version: 1, market, entry: {}, exit: {}, schedule: plan }).rules) return scheduleDraft(market, plan, 'template');
-    const t = templates.find((x) => x.prompt === prompt) ?? templates.find((x) => x.match.test(prompt));
+    const exact = templates.find((x) => x.prompt === prompt);
+    // A schedule with a filter, an exit or a limit is more than the plain template: never drop those words silently.
+    if (!exact && detectSchedule(prompt))
+      throw new LabError('조건(손절·필터·매도 등)이 붙은 정기 매수는 ' + (simulated ? '합성 계좌에서' : 'AI 키 없이') +
+        ' 변환하지 않습니다. "매일 1주 매수"처럼 정기 매수만 적어 만든 뒤 손절·조건 칸을 직접 채우세요.', 422);
+    const t = exact ?? templates.find((x) => x.match.test(prompt));
     if (!t) throw new LabError(simulated ? '합성 계좌에서는 예시 전략(골든크로스 · RSI 과매도 · 200일선 돌파 · 거래량 급증 돌파)과 "매일 1주 매수" 같은 정기 매수만 변환합니다.'
       : '먼저 해당 계좌 환경의 OpenAI 모델과 API 키를 등록하세요. 키 없이도 예시 전략은 변환할 수 있습니다.', 409);
     return { name: t.name, rules: t.rules(market), summary: t.prompt, questions: ['예시 규칙으로 만든 초안입니다. 설명과 다르면 칸을 직접 고치세요.'], model: 'template' };

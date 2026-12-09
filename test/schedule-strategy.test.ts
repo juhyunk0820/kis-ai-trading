@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { backtest, scheduledDay, scheduleText, validateRules, type Bar, type Rules } from '../src/backtest.ts';
-import { detectSchedule, plainSchedule } from '../src/strategy-parse.ts';
+import { detectSchedule, parseStrategy, plainSchedule } from '../src/strategy-parse.ts';
 import { firstScheduled } from '../src/schedule-strategy.ts';
 
 const days = (n: number) => {
@@ -97,4 +97,15 @@ test('정기 매수 전략: AX 카드 → 저장·채택·시그널 → 매일 �
     await pool.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
     await pool.end();
   }
+});
+
+test('parseStrategy without a model key never turns a conditional schedule into the plain template', async () => {
+  const plain = await parseStrategy({ prompt: '장이 열리면 매일 삼성전자 주식 1주 매수' }, null, true);
+  assert.deepEqual(plain.rules.schedule, { every: 'day', shares: 1 });
+  for (const prompt of ['매일 1주 정기 매수, 손절 5%', 'RSI 40 이하일 때만 매일 1주 적립']) {
+    await assert.rejects(parseStrategy({ prompt }, null, true), /조건\(손절·필터·매도 등\)이 붙은 정기 매수/, prompt);
+  }
+  const chip = await parseStrategy({ prompt: '매일 장이 열리면 1주씩 사서 계속 모은다.' }, null, true);
+  assert.deepEqual(chip.rules.schedule, { every: 'day', shares: 1 });
+  assert.match((await parseStrategy({ prompt: 'RSI 과매도' }, null, true)).name, /RSI/);
 });

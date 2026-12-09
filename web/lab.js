@@ -75,14 +75,17 @@ const labView = (() => {
       (r[key] ?? "") + '" placeholder="없음"> ' + unit + "</span></label>";
     let size = field("positionPct", "1회 투입 비중", "%");
     if (r.schedule) {
-      // The unit follows which key the plan has, so clearing the box and typing again keeps shares as shares.
-      const byShares = "shares" in r.schedule, key = byShares ? "shares" : "amount";
+      // The unit is the size with a value; with both empty, the key the plan names, so a cleared box keeps shares as shares.
+      const key = scheduleUnit(r.schedule), byShares = key === "shares";
       const opt = (v, label) => '<option value="' + v + '"' + (r.schedule.every === v ? " selected" : "") + ">" + label + "</option>";
       size = '<label class="lab-limit">정기 매수<span><select data-schedule="every">' + opt("day", "매 거래일") + opt("week", "매주") + opt("month", "매월") + "</select></span></label>" +
         '<label class="lab-limit">' + (byShares ? "1회 수량" : "1회 금액") + '<span><input type="number" min="0" step="' + (byShares ? "1" : "any") + '" data-schedule="' + key + '" value="' +
         (r.schedule[key] ?? "") + '"> ' + (byShares ? "주" : r.market === "KR" ? "원" : "USD") + "</span></label>";
     }
     return '<div class="lab-limits">' + field("stopLossPct", "손절", "%") + field("takeProfitPct", "익절", "%") + field("maxHoldDays", "최대 보유", "거래일") + size + "</div>";
+  }
+  function scheduleUnit(s) {
+    return s.shares != null ? "shares" : s.amount != null ? "amount" : "amount" in s && !("shares" in s) ? "amount" : "shares";
   }
   function confirmCard() {
     const d = st.draft; if (!d) return "";
@@ -383,7 +386,9 @@ const labView = (() => {
   root.addEventListener("input", (e) => {
     if (e.target.dataset.schedule && st.draft?.rules.schedule) {
       const k = e.target.dataset.schedule, v = e.target.value.trim();
-      st.draft.rules.schedule = { ...st.draft.rules.schedule, [k]: k === "every" ? v : v === "" ? null : Number(v) };
+      const plan = st.draft.rules.schedule;
+      // One size only: editing the amount drops a stale shares key (and the other way round).
+      st.draft.rules.schedule = k === "every" ? { ...plan, every: v } : { every: plan.every, [k]: v === "" ? null : Number(v) };
       syncJson();
       return;
     }

@@ -5,7 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { backtest, scheduledDay, scheduleText, validateRules, type Bar, type Rules } from '../src/backtest.ts';
-import { detectSchedule } from '../src/strategy-parse.ts';
+import { detectSchedule, plainSchedule } from '../src/strategy-parse.ts';
+import { firstScheduled } from '../src/schedule-strategy.ts';
 
 const days = (n: number) => {
   const out: string[] = [];
@@ -68,6 +69,18 @@ test('말로 쓴 정기 매수를 읽는다', () => {
   assert.deepEqual(detectSchedule('매달 첫 거래일 5주 적립'), { every: 'month', shares: 5 });
   assert.equal(detectSchedule('20일선이 60일선을 뚫으면 사고 손절 8%'), null);
   assert.equal(detectSchedule('매일 사과 1주'), null);
+  // Only a plain recurring buy is read without the model; anything with a filter or an exit is never shortened to one.
+  assert.deepEqual(plainSchedule('장이 열리면 매일 삼성전자 주식 1주 매수'), { every: 'day', shares: 1 });
+  assert.equal(plainSchedule('RSI 40 아래일 때만 매일 1주 매수, 손절 5%'), null);
+  assert.equal(plainSchedule('매일 1주 사고 10% 오르면 팔아'), null);
+});
+
+test('카드의 첫 매수일은 시그널과 같은 규칙: 매주는 다음 주 첫 거래일', () => {
+  // Wednesday 2026-12-09 10:00 KST, last stored bar Tuesday 12-08.
+  const now = new Date('2026-12-09T01:00:00Z');
+  assert.equal(firstScheduled('KR', 'day', '2026-12-08', now), '2026-12-09');
+  assert.equal(firstScheduled('KR', 'week', '2026-12-08', now), '2026-12-14');
+  assert.equal(firstScheduled('KR', 'month', '2026-11-24', new Date('2026-11-25T01:00:00Z')), '2026-12-01');
 });
 
 test('정기 매수 전략: AX 카드 → 저장·채택·시그널 → 매일 정해진 수량의 자율 후보, 보유 중에도 계속', { skip: !process.env.TEST_EXTERNAL_DATABASE_URL }, async () => {

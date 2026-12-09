@@ -80,10 +80,21 @@ try {
   await transaction((c) => updateStrategy(c, id, { status: 'paused' }));
   await transaction((c) => updateStrategy(c, id, { status: 'signal' }));
 
+  // A routed buy that was not sent yet: stopping cancels it and the send path no longer takes it.
+  day = await next(day, 2);
+  await db.query(`UPDATE strategy_allocations SET budget_pct=5`);
+  assert.deepEqual(await routeDay('KR', day), { routed: 1, proposed: 0, held: 0 });
+  const [waiting] = await listIntents(db);
+  const sendable = () => db.query(`SELECT c.id FROM candidates c LEFT JOIN order_proposals p ON p.candidate_id=c.id WHERE c.id=$1
+    AND (c.source IS DISTINCT FROM 'adopted' OR p.status='accepted' OR EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id))`, [waiting.candidateId]);
+  assert.equal((await sendable()).rowCount, 1);
+
   // Stopping: adoption off, signal off, nothing sold.
   const stop = axAction('strategy_stop');
   assert.match((await stop.draft({ strategyId: id }, ctx)).description, /이미 보유한 종목은 그대로/);
-  assert.match(await stop.execute({ strategyId: id }, { ...ctx, cardId: 'y' }), /멈췄습니다/);
+  assert.match(await stop.execute({ strategyId: id }, { ...ctx, cardId: 'y' }), /멈췄습니다.*1건을 취소/);
+  assert.equal((await sendable()).rowCount, 0, 'the unsent candidate is not sent any more');
+  assert.equal((await listIntents(db, { strategyId: id }))[0].status, 'cancelled');
   const after = await readStrategy(db, id);
   assert.deepEqual([after.status, after.allocation], ['paused', null]);
 
@@ -101,6 +112,20 @@ try {
   await transaction((c) => adoptStrategy(c, lab.id, { mode: 'auto', budgetPct: 5, maxPositions: 1 }));
   const [first] = await listIntents(db, { strategyId: lab.id });
   assert.deepEqual([first.side, first.quantity, first.status], ['buy', 2, 'new']);
+  // Unadopted before routing and adopted again: the same waiting purchase comes back.
+  const { unadoptStrategy } = await import('../../src/adoption.ts');
+  await transaction((c) => unadoptStrategy(c, lab.id));
+  assert.equal((await listIntents(db, { strategyId: lab.id }))[0].status, 'cancelled');
+  await transaction((c) => adoptStrategy(c, lab.id, { mode: 'auto', budgetPct: 5, maxPositions: 1 }));
+  const again = await listIntents(db, { strategyId: lab.id });
+  assert.deepEqual(again.map((x) => [x.id, x.status]), [[first.id, 'new']]);
+
+  // Switching on with new rules is judged by the rules being saved: dropping the schedule of an F-graded strategy needs the confirmation.
+  await db.query(`INSERT INTO backtest_runs(strategy_id,version,symbol,from_day,to_day,test_share,costs,grade,score,summary,result)
+    SELECT $1,1,symbol,from_day,to_day,test_share,costs,'F',0,summary,result FROM backtest_runs LIMIT 1`, [lab.id]);
+  await transaction((c) => updateStrategy(c, lab.id, { status: 'paused' }));
+  const plainRules = { version: 1, market: 'KR', entry: { all: [{ left: { ind: 'close' }, op: '>', right: { value: 1 } }] }, exit: {}, stopLossPct: 5 };
+  await assert.rejects(transaction((c) => updateStrategy(c, lab.id, { status: 'signal', rules: plainRules, expectedVersion: 1 })), /신뢰도가 F/);
 } finally {
   await db.end();
 }

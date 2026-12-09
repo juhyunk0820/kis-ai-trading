@@ -68,6 +68,9 @@ export function detectSchedule(prompt: string): Schedule | null {
   if (usd) return { every, amount: Number((usd[1] ?? usd[2]).replaceAll(',', '')) };
   return null;
 }
+/** Words that mean more than "buy N on a schedule" (a filter, an exit, a limit): those prompts are never shortened to a plain schedule. */
+const extraRule = /rsi|macd|볼린저|이동\s*평균|이평|\d+\s*일\s*선|선이|손절|익절|%|돌파|조건|때만|일\s*때|경우|이상|이하|넘으면|넘을|아래|위로|밑|하락|상승|오르|떨어|거래량|팔|매도|청산|보유\s*기간/i;
+export const plainSchedule = (prompt: string) => (extraRule.test(prompt) ? null : detectSchedule(prompt));
 const scheduleName = (s: Schedule) => (s.every === 'day' ? '매 거래일' : s.every === 'week' ? '매주' : '매월') + ' ' +
   (s.shares != null ? s.shares + '주' : (s.amount ?? 0).toLocaleString('ko-KR') + '어치') + ' 정기 매수';
 function scheduleDraft(market: 'KR' | 'US', plan: Schedule, model: string) {
@@ -104,7 +107,7 @@ export async function parseStrategy(input: { prompt?: unknown; market?: unknown 
   const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
   if (!prompt || prompt.length > 4000) throw new LabError('전략 설명은 1~4,000자여야 합니다.');
   const market = input.market === 'US' ? 'US' : 'KR';
-  const plan = detectSchedule(prompt);
+  const plan = plainSchedule(prompt);
   if (simulated || !key) {
     if (plan && validateRules({ version: 1, market, entry: {}, exit: {}, schedule: plan }).rules) return scheduleDraft(market, plan, 'template');
     const t = templates.find((x) => x.prompt === prompt) ?? templates.find((x) => x.match.test(prompt));

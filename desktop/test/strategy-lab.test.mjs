@@ -45,6 +45,7 @@ test("정기 매수 규칙 문장", async () => {
   assert.equal(scheduleLine(r.schedule, "KR"), "매 거래일 개장 때 1주");
   assert.deepEqual(buyLines(r), ["정기 매수 · 매 거래일 개장 때 1주"]);
   assert.deepEqual(sellLines(r), ["팔지 않고 계속 모읍니다"]);
-  assert.deepEqual(sellLines({ ...r, stopLossPct: 10 }), ["매도 조건 없음 · 아래 한도에 닿으면 평균단가 기준 전량 매도"]);
+  assert.deepEqual(sellLines({ ...r, stopLossPct: 10 }), ["손절·익절에 닿으면 평균단가 기준 전량 매도"]);
+  assert.deepEqual(sellLines({ ...r, maxHoldDays: 60 }), ["첫 매수 뒤 60거래일이 지나면 다음 개장 때 전량 매도"]);
   assert.deepEqual(buyLines({ ...r, schedule: null }), ["조건 없음"]);
 });

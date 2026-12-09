@@ -207,11 +207,12 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals, openR
         {r.schedule ? <View style={s.row}>
           {(["day", "week", "month"] as const).map((e) => <Button key={e} secondary={r.schedule!.every !== e} selected={r.schedule!.every === e}
             onPress={() => setDraft({ ...draft, rules: { ...r, schedule: { ...r.schedule!, every: e } } })}>{everyNames[e]}</Button>)}
-          <View style={s.limit}><Text style={s.muted}>{r.schedule.shares != null ? "1회 수량(주)" : "1회 금액(" + (r.market === "KR" ? "원" : "USD") + ")"}</Text>
+          <View style={s.limit}><Text style={s.muted}>{"shares" in r.schedule ? "1회 수량(주)" : "1회 금액(" + (r.market === "KR" ? "원" : "USD") + ")"}</Text>
             <TextInput accessibilityLabel="정기 매수 1회 수량" keyboardType="numeric" style={s.input}
-              value={String((r.schedule.shares != null ? r.schedule.shares : r.schedule.amount) ?? "")}
+              value={String(("shares" in r.schedule ? r.schedule.shares : r.schedule.amount) ?? "")}
               onChangeText={(v) => { const n = v.trim() === "" ? null : Number(v);
-                setDraft({ ...draft, rules: { ...r, schedule: r.schedule!.shares != null ? { ...r.schedule!, shares: n } : { ...r.schedule!, amount: n } } }); }} /></View>
+                // The unit follows which key the plan has, so clearing the box and typing again keeps shares as shares.
+                setDraft({ ...draft, rules: { ...r, schedule: "shares" in r.schedule! ? { ...r.schedule!, shares: n } : { ...r.schedule!, amount: n } } }); }} /></View>
         </View> : null}
         <View style={s.row}>{limits.filter(([key]) => !(r.schedule && key === "positionPct")).map(([key, label]) => (
           <View key={key} style={s.limit}><Text style={s.muted}>{label}</Text>

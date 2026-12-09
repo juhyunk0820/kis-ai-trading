@@ -70,11 +70,24 @@ export function detectSchedule(prompt: string): Schedule | null {
 }
 /** Words that mean more than "buy N on a schedule" (a filter, an exit, a limit): those prompts are never shortened to a plain schedule. */
 const extraRule = /rsi|macd|볼린저|이동\s*평균|이평|\d+\s*일\s*선|선이|손절|익절|%|돌파|조건|때만|일\s*때|경우|이상|이하|넘으면|넘을|아래|위로|밑|하락|상승|오르|떨어|거래량|팔|매도|청산|보유\s*기간/i;
-/** Any condition word left once the schedule's own timing phrase ("장이 열리면") is taken out: "…이면", "…때", "미만", "보다"… */
-const conditionWord = /면(?=[\s,.!]|$)|때|미만|초과|보다|까지|만큼|되면|if\b|when\b|below|above|under|over/i;
-const openingPhrase = /장이?\s*(?:열리면|시작하면|열릴\s*때|시작할\s*때)|개장\s*(?:때|시|하면)/g;
-export const plainSchedule = (prompt: string) =>
-  (extraRule.test(prompt) || conditionWord.test(prompt.replace(openingPhrase, ' ')) ? null : detectSchedule(prompt));
+/** The words a plain schedule is made of: timing, size and the buy verb. Anything else is a condition the shortcut would drop. */
+const scheduleParts = [
+  /장이?\s*(?:열리면|시작하면|열릴\s*때|시작할\s*때)|개장\s*(?:때|시|하면)/g,
+  /매\s*(?:일|주|월|달|거래일)(?:마다)?|날마다|하루\s*한\s*번|일주일마다|every\s*(?:day|week|month)|daily|weekly|monthly/gi,
+  /\d[\d,]*\s*주(?:씩)?(?!일|간|마다)|\d[\d,]*\s*shares?\b/gi,
+  /[\d,.]+\s*(?:만|천|억)?\s*원(?:어치|씩)?|\$\s*[\d,.]+|[\d,.]+\s*(?:달러|usd)(?:어치|씩)?/gi,
+  /\([A-Z0-9.]{1,12}\)/gi,
+];
+const fillerWord = /^(?:매수|구매|적립|사|모으|모아|모은|buy|정기|계속|꾸준히|주식|종목|전략|실행|해|하는|하기|줘|봐|만들|시작|and|of|shares?|each)/i;
+/** Only a plain "buy N on a schedule" (an optional stock name aside) becomes a schedule without the model. */
+export function plainSchedule(prompt: string) {
+  let rest = prompt;
+  for (const p of scheduleParts) rest = rest.replace(p, ' ');
+  // What may remain is the stock's name: one word, plus Latin-capital prefixes or tickers (SK 하이닉스, AAPL).
+  const left = rest.split(/[\s,.!·]+/u).filter((w) => w && !fillerWord.test(w) && !/^[A-Z][A-Z0-9.&-]*$/.test(w));
+  if (extraRule.test(prompt) || /\d/.test(rest) || left.length > 1) return null;
+  return detectSchedule(prompt);
+}
 const scheduleName = (s: Schedule) => (s.every === 'day' ? '매 거래일' : s.every === 'week' ? '매주' : '매월') + ' ' +
   (s.shares != null ? s.shares + '주' : (s.amount ?? 0).toLocaleString('ko-KR') + '어치') + ' 정기 매수';
 function scheduleDraft(market: 'KR' | 'US', plan: Schedule, model: string) {

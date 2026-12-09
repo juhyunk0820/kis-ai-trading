@@ -91,6 +91,9 @@ export async function adoptStrategy(c: Client, strategyId: string, input: { mode
 
 /** Stops new intents; ones the router has not picked up yet are cancelled. Positions already held stay. */
 export async function unadoptStrategy(c: Client, strategyId: string) {
+  // The send claim holds this row lock until its order row exists, so stop and send never interleave:
+  // either the order is in (and its intent stays), or the claim runs after and sees the cancellation.
+  await c.query('SELECT 1 FROM settings FOR UPDATE');
   const s = await readStrategy(c, strategyId);
   const { rowCount } = await c.query('DELETE FROM strategy_allocations WHERE strategy_id=$1', [strategyId]);
   if (!rowCount) return { removed: false, cancelled: 0 };

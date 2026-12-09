@@ -134,6 +134,24 @@ try {
   const again = await listIntents(db, { strategyId: lab.id });
   assert.deepEqual(again.map((x) => [x.id, x.status]), [[first.id, 'new']]);
 
+  // Stop racing a send: the send claim holds the settings lock until its order row exists, so the stop waits and leaves the sent intent alone.
+  assert.deepEqual(await routeDay('KR', first.tradingDate), { routed: 1, proposed: 0, held: 0 });
+  const [routed] = await listIntents(db, { strategyId: lab.id });
+  const sender = await db.connect();
+  let stopped;
+  try {
+    await sender.query('BEGIN');
+    await sender.query('SELECT 1 FROM settings FOR UPDATE');
+    stopped = transaction((c) => unadoptStrategy(c, lab.id));
+    const early = await Promise.race([stopped.then(() => 'done'), new Promise((r) => setTimeout(() => r('waiting'), 300))]);
+    assert.equal(early, 'waiting', 'stop waits for the send claim');
+    await sender.query(`INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,filled,filled_amount,status,trading_date)
+      VALUES('o-race',$1,'KR','005930','KOSPI','buy',2,51000,0,0,'sending',$2)`, [routed.candidateId, routed.tradingDate]);
+    await sender.query('COMMIT');
+  } finally { sender.release(); }
+  assert.equal((await stopped).cancelled, 0);
+  assert.equal((await listIntents(db, { strategyId: lab.id }))[0].status, 'routed', 'an intent whose order went out is not cancelled');
+
   // Switching on with new rules is judged by the rules being saved: dropping the schedule of an F-graded strategy needs the confirmation.
   await db.query(`INSERT INTO backtest_runs(strategy_id,version,symbol,from_day,to_day,test_share,costs,grade,score,summary,result)
     SELECT $1,1,symbol,from_day,to_day,test_share,costs,'F',0,summary,result FROM backtest_runs LIMIT 1`, [lab.id]);

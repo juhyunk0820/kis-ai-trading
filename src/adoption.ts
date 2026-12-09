@@ -96,8 +96,13 @@ export async function unadoptStrategy(c: Client, strategyId: string) {
   if (!rowCount) return { removed: false, cancelled: 0 };
   const cancelled = (await c.query(`UPDATE strategy_intents SET status='cancelled',note='채택 해제' WHERE strategy_id=$1 AND status='new'`, [strategyId])).rowCount ?? 0;
   // Candidates already routed but not sent stop too: the send path only takes an adopted strategy's candidate while it is adopted.
-  const unsent = (await c.query(`UPDATE strategy_intents i SET status='cancelled',note='채택 해제 · 전송 전 취소' WHERE i.strategy_id=$1 AND i.status='routed'
-    AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.candidate_id=i.candidate_id AND o.status<>'not_sent')`, [strategyId])).rowCount ?? 0;
+  // Proposals it left (알림·예산 초과) are dismissed as well, accepted or not: a stopped strategy sends nothing more.
+  const stopped = await c.query<{ candidate_id: string }>(`UPDATE strategy_intents i SET status='cancelled',note='채택 해제 · 전송 전 취소'
+    WHERE i.strategy_id=$1 AND i.status IN ('routed','proposed')
+    AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.candidate_id=i.candidate_id AND o.status<>'not_sent') RETURNING i.candidate_id`, [strategyId]);
+  const unsent = stopped.rowCount ?? 0;
+  if (unsent) await c.query(`UPDATE order_proposals SET status='dismissed' WHERE candidate_id=ANY($1::text[]) AND status<>'dismissed'`,
+    [stopped.rows.map(r => r.candidate_id)]);
   await recordEvent({ kind: 'strategy.unadopted', severity: 'notice', market: s.market, subject: 'strategy:' + strategyId,
     title: '[채택 해제] ' + s.name, body: '새 매매 의도를 만들지 않습니다. 보유 중인 종목은 그대로입니다.' + (cancelled ? ' 처리 전 의도 ' + cancelled + '건 취소.' : '') + (unsent ? ' 전송 전 후보 ' + unsent + '건 취소.' : ''),
     data: { strategy: strategyId, cancelled: cancelled + unsent } }, c);

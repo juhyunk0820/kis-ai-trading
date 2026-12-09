@@ -13,7 +13,7 @@ const leadingPrice = new RegExp('^(.+?)\\s+'+pricePart+'$','iu');
 const target = /^(?:(국내|한국|미국|해외)\s+)?([\p{L}0-9][\p{L}0-9 .&-]{0,69}?)(?:\s*\(\s*([A-Z0-9][A-Z0-9.-]{0,15})\s*\))?$/iu;
 const hypothetical = /(?:라면|으면|다면|되면|르면|나면|경우(?:에는|에)?|일\s*때|만약|예를\s*들어|지\s*말고|라고|이하일|이상일|오르면|내리면|하지\s*마)(?=[\s,]|$)/u;
 // Recurring buys are strategies (card_strategy_schedule_start), not one-time orders.
-const recurring = /(?:매\s*(?:일|주|월|달|거래일)|날마다|주마다|달마다|매일매일|장이?\s*(?:열리면|시작하면|열릴\s*때)|개장(?:하면|\s*때|\s*시)|정기\s*(?:매수|구매)|적립식|꾸준히|계속\s*모)/u;
+const recurring = /(?:(?<!\p{L})매(?:일|주|월|달|\s*거래일)|날마다|주마다|달마다|매일매일|장이?\s*(?:열리면|시작하면|열릴\s*때)|개장(?:하면|\s*때|\s*시)|정기\s*(?:매수|구매)|적립식|꾸준히|계속\s*모)/u;
 const regionMarket = (region:string):Market => ['국내','한국'].includes(region)?'KR':'US';
 const punctuation = /[.!。！]+$/u;
 const isDecimal = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;

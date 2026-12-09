@@ -84,17 +84,31 @@ try {
   day = await next(day, 2);
   await db.query(`UPDATE strategy_allocations SET budget_pct=5`);
   assert.deepEqual(await routeDay('KR', day), { routed: 1, proposed: 0, held: 0 });
-  const [waiting] = await listIntents(db);
-  const sendable = () => db.query(`SELECT c.id FROM candidates c LEFT JOIN order_proposals p ON p.candidate_id=c.id WHERE c.id=$1
-    AND (c.source IS DISTINCT FROM 'adopted' OR p.status='accepted' OR EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id))`, [waiting.candidateId]);
-  assert.equal((await sendable()).rowCount, 1);
+  const [waiting, budgetHeld] = await listIntents(db);
+  assert.equal(budgetHeld.status, 'proposed');
+  // The owner accepts the earlier over-budget proposal; stopping still keeps it from going out.
+  await db.query(`UPDATE order_proposals SET status='accepted' WHERE candidate_id=$1`, [budgetHeld.candidateId]);
+  const sendable = (id) => db.query(`SELECT c.id FROM candidates c LEFT JOIN order_proposals p ON p.candidate_id=c.id WHERE c.id=$1
+    AND (c.source IS DISTINCT FROM 'adopted' OR (NOT EXISTS(SELECT 1 FROM strategy_intents i WHERE i.candidate_id=c.id AND i.status='cancelled')
+    AND (p.status='accepted' OR EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id))))`, [id]);
+  assert.equal((await sendable(waiting.candidateId)).rowCount, 1);
+  assert.equal((await sendable(budgetHeld.candidateId)).rowCount, 1);
 
   // Stopping: adoption off, signal off, nothing sold.
   const stop = axAction('strategy_stop');
   assert.match((await stop.draft({ strategyId: id }, ctx)).description, /이미 보유한 종목은 그대로/);
-  assert.match(await stop.execute({ strategyId: id }, { ...ctx, cardId: 'y' }), /멈췄습니다.*1건을 취소/);
-  assert.equal((await sendable()).rowCount, 0, 'the unsent candidate is not sent any more');
-  assert.equal((await listIntents(db, { strategyId: id }))[0].status, 'cancelled');
+  assert.match(await stop.execute({ strategyId: id }, { ...ctx, cardId: 'y' }), /멈췄습니다.*2건을 취소/);
+  assert.equal((await sendable(waiting.candidateId)).rowCount, 0, 'the unsent candidate is not sent any more');
+  assert.equal((await sendable(budgetHeld.candidateId)).rowCount, 0, 'an accepted proposal of a stopped strategy is not sent either');
+  assert.deepEqual((await listIntents(db, { strategyId: id })).slice(0, 2).map((x) => x.status), ['cancelled', 'cancelled']);
+  assert.equal((await db.query(`SELECT status FROM order_proposals WHERE candidate_id=$1`, [budgetHeld.candidateId])).rows[0].status, 'dismissed');
+  // Adopting it again does not bring the cancelled candidates back.
+  await transaction((c) => updateStrategy(c, id, { status: 'signal' }));
+  await transaction((c) => adoptStrategy(c, id, { mode: 'auto', budgetPct: 5, maxPositions: 1 }));
+  assert.equal((await sendable(waiting.candidateId)).rowCount, 0, 're-adoption does not revive a cancelled candidate');
+  const { unadoptStrategy: undo } = await import('../../src/adoption.ts');
+  await transaction((c) => undo(c, id));
+  await transaction((c) => updateStrategy(c, id, { status: 'paused' }));
   const after = await readStrategy(db, id);
   assert.deepEqual([after.status, after.allocation], ['paused', null]);
 

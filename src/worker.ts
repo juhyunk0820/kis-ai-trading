@@ -23,6 +23,9 @@ import { collectGurus, mapCusips } from './gurus.ts';
 import { backfillTick, refreshIndices, reportProgress } from './history.ts';
 import { scanSignals } from './market-signals.ts';
 import { recommendTick } from './recommend.ts';
+import { storageTick } from './backup.ts';
+import { indexTick } from './knowledge.ts';
+import { ObjectStore, r2Config } from './object-store.ts';
 
 let current: KisClient | null = null;
 export function currentBroker() {
@@ -49,6 +52,7 @@ export async function startWorker(changed: () => void) {
   }
   let timer: NodeJS.Timeout | undefined, working: Promise<void> | undefined;
   let guruRun: Promise<void> | null = null;
+  let storageRun: Promise<void> | null = null, kbRun: Promise<void> | null = null, kbNext = 0;
   function lost() {
     leader = null;
     void feed?.stop();
@@ -76,6 +80,18 @@ export async function startWorker(changed: () => void) {
     if (mode === 'fixture') return;
     sbh.tick();
     const secrets = await credentials();
+    // 저장소 관리(디스크 여유, R2 백업·정리, 오래된 본문 옮기기) runs beside the trading work and needs no KIS key.
+    if (!storageRun) {
+      const r2 = r2Config(secrets.r2);
+      storageRun = storageTick(r2 ? new ObjectStore(r2) : null, now).catch(() => { console.error('저장소 관리 재시도 대기'); })
+        .finally(() => { storageRun = null; });
+    }
+    // 지식 저장소: new reports, news, disclosures, journal and AX turns every 30 minutes; embeddings need the OpenAI key.
+    if (!kbRun && Date.now() >= kbNext) {
+      kbNext = Date.now() + 30 * 60_000;
+      kbRun = indexTick(secrets.openai ?? null).then(() => {}).catch(() => { kbNext = Date.now() + 5 * 60_000; console.error('지식 저장소 색인 재시도 대기'); })
+        .finally(() => { kbRun = null; });
+    }
     if (!secrets.kis) {
       await setState('worker', { ok: true, message: 'KIS 자격 등록 대기' });
       return;
@@ -217,6 +233,8 @@ export async function startWorker(changed: () => void) {
     if (timer) clearTimeout(timer);
     await working;
     await guruRun;
+    await storageRun;
+    await kbRun;
     await sbh.settle();
     await feed?.stop();
     current = null;

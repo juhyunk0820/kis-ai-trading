@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 export type ModelKey = { apiKey: string; model: string };
 type Schema = Record<string, unknown>;
 export const objectSchema = (properties: Schema) => ({
@@ -23,20 +24,45 @@ export class ModelRequestError extends Error {
 /** One model request, as the role registry (src/ai-roles.ts) records it. */
 export type ModelCallRecord = {
   task: string; model: string; ms: number; ok: boolean; error?: string; inputTokens?: number; outputTokens?: number;
+  cachedTokens?: number; reasoningTokens?: number;
+  /** The request body as sent (no key) and the response, for the trace store. The recorder redacts before saving. */
+  request?: unknown; response?: unknown;
+  /** The prompt as a version: hash of instructions + output schema + tool names. Same text → same version. */
+  prompt?: PromptFingerprint;
 };
+export type PromptFingerprint = { hash: string; instructions: string; schema: unknown; tools: string[] };
+/** Version of what the app asks: instructions, output schema and the tools offered (not the per-call input). */
+export function promptFingerprint(body: Record<string, unknown>): PromptFingerprint {
+  const instructions = typeof body.instructions === 'string' ? body.instructions : '';
+  const schema = (body.text as { format?: { schema?: unknown } } | undefined)?.format?.schema ?? null;
+  const tools = Array.isArray(body.tools) ? (body.tools as { name?: string }[]).map((t) => String(t.name)).sort() : [];
+  const hash = createHash('sha256').update(JSON.stringify([instructions, schema, tools])).digest('hex').slice(0, 12);
+  return { hash, instructions, schema, tools };
+}
 /**
  * How tasks map to models. The role registry installs this in the server: each task (the schema name) belongs to a role,
  * and the owner may set a model per role. Without it (tests, scripts) the registered key's model is used and nothing is recorded.
  */
-export type ModelRouting = { model(task: string, fallback: string): Promise<string>; record(r: ModelCallRecord): Promise<void> };
+export type ModelRouting = {
+  model(task: string, fallback: string): Promise<string>;
+  record(r: ModelCallRecord): Promise<void>;
+  /** Runs one call inside a trace: the caller's trace if there is one, else a new trace named after the task. */
+  trace?<T>(task: string, run: () => Promise<T>): Promise<T>;
+};
 let routing: ModelRouting | null = null;
 export function setModelRouting(r: ModelRouting | null) { routing = r; }
 
-async function respond(key: ModelKey, task: string, body: Record<string, unknown>, fetcher: typeof fetch) {
+function respond(key: ModelKey, task: string, body: Record<string, unknown>, fetcher: typeof fetch) {
+  const run = () => respondOnce(key, task, body, fetcher);
+  return routing?.trace ? routing.trace(task, run) : run();
+}
+async function respondOnce(key: ModelKey, task: string, body: Record<string, unknown>, fetcher: typeof fetch) {
   const model = routing ? await routing.model(task, key.model).catch(() => key.model) : key.model;
   const started = Date.now();
+  let response: unknown = null;
+  const prompt = promptFingerprint(body);
   const record = (r: Omit<ModelCallRecord, 'task' | 'model' | 'ms'>) =>
-    routing?.record({ task, model, ms: Date.now() - started, ...r }).catch(() => {});
+    routing?.record({ task, model, ms: Date.now() - started, prompt, ...r }).catch(() => {});
   try {
     const result = await fetcher('https://api.openai.com/v1/responses', {
       method: 'POST',
@@ -47,14 +73,18 @@ async function respond(key: ModelKey, task: string, body: Record<string, unknown
     });
     if (!result.ok) {
       const error = await result.json().catch(() => null);
+      response = error;
       throw new ModelRequestError(result.status, error?.error?.code);
     }
     const r = await result.json();
+    response = r;
     if (r.status !== 'completed' || !Array.isArray(r.output)) throw Error('완료된 모델 결과가 없습니다.');
-    await record({ ok: true, inputTokens: r.usage?.input_tokens, outputTokens: r.usage?.output_tokens });
+    await record({ ok: true, inputTokens: r.usage?.input_tokens, outputTokens: r.usage?.output_tokens,
+      cachedTokens: r.usage?.input_tokens_details?.cached_tokens, reasoningTokens: r.usage?.output_tokens_details?.reasoning_tokens,
+      request: { model, ...body }, response: r });
     return r.output as { type: string; [k: string]: unknown }[];
   } catch (e) {
-    await record({ ok: false, error: e instanceof Error ? e.message.slice(0, 200) : '오류' });
+    await record({ ok: false, error: e instanceof Error ? e.message.slice(0, 200) : '오류', request: { model, ...body }, response });
     throw e;
   }
 }
@@ -127,4 +157,38 @@ export async function askModelWithTools(
       items.push({ type: 'function_call_output', call_id: c.call_id, output: result });
     }
   }
+}
+
+export const embeddingModel = 'text-embedding-3-small';
+export const embeddingDims = 1536;
+/** Embeddings for the knowledge store (src/knowledge.ts). Same key and recorder as answers; bodies are not stored. */
+export function embedTexts(key: ModelKey, task: string, texts: string[], fetcher: typeof fetch = fetch): Promise<number[][]> {
+  const run = async () => {
+    const started = Date.now();
+    const record = (r: Omit<ModelCallRecord, 'task' | 'model' | 'ms'>) =>
+      routing?.record({ task, model: embeddingModel, ms: Date.now() - started, ...r }).catch(() => {});
+    try {
+      const result = await fetcher('https://api.openai.com/v1/embeddings', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(60_000),
+        headers: { Authorization: 'Bearer ' + key.apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: embeddingModel, input: texts, dimensions: embeddingDims }),
+      });
+      if (!result.ok) {
+        const error = await result.json().catch(() => null);
+        throw new ModelRequestError(result.status, error?.error?.code);
+      }
+      const r = await result.json();
+      const data = Array.isArray(r.data) ? [...r.data].sort((a, b) => a.index - b.index) : [];
+      if (data.length !== texts.length || data.some((d) => !Array.isArray(d.embedding) || d.embedding.length !== embeddingDims))
+        throw Error('임베딩 결과 형식이 올바르지 않습니다.');
+      await record({ ok: true, inputTokens: r.usage?.prompt_tokens ?? r.usage?.total_tokens, outputTokens: 0 });
+      return data.map((d) => d.embedding as number[]);
+    } catch (e) {
+      await record({ ok: false, error: e instanceof Error ? e.message.slice(0, 200) : '오류' });
+      throw e;
+    }
+  };
+  return routing?.trace ? routing.trace(task, run) : run();
 }

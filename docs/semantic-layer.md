@@ -1,0 +1,104 @@
+# 앱 데이터 이해 계층
+
+화면, 앱 안의 AI(AX 총괄·보고서), 외부 AI(MCP)가 **같은 방법으로** 앱 데이터를 읽게 하는 층입니다. 코드는 `src/semantic/`에 있습니다.
+설계 배경과 다른 안과의 비교는 [설계 기록](design-notes/2026-12-11-semantic-layer-mcp.md)에 있습니다.
+
+## 왜 만들었나
+
+앱의 기록은 70개 넘는 표에 나뉘어 있습니다. "이 주문은 왜 나갔어?"에 답하려면 시그널 → 전략 → 매매 의도 → 후보 → 제안 → 주문 → 매매 일지 → 시그널 결과를 차례로 이어야 합니다.
+전에는 AI가 이 연결을 몰라서 도구를 여러 번 부르며 id를 맞춰 봐야 했고, 화면은 화면대로 따로 쿼리를 짰습니다. 외부 AI는 표 구조를 알 길이 없었습니다.
+
+이 층은 연결을 **한 곳에 적고**, 자주 묻는 교차 질문을 **한 번의 조회**로 만듭니다. MCP를 모든 흐름의 관문으로 바꾸지는 않았습니다.
+앱 안의 AI는 지금처럼 함수를 직접 부르고, MCP는 같은 층을 바깥에 내보내는 얇은 출입구로 남습니다.
+
+```mermaid
+flowchart LR
+  subgraph 쓰는 곳
+    W[웹·Windows 화면]
+    AX[AX 총괄·보고서 AI]
+    EXT[외부 AI · MCP]
+  end
+  subgraph 이해 계층 src/semantic
+    C[개체 목록<br/>entities.ts]
+    V[합성 조회<br/>views.ts]
+    SH[결과 정리<br/>shape.ts]
+    PB[플레이북<br/>playbooks.ts]
+  end
+  W -->|/api/semantic/*| V
+  AX -->|도구 직접 호출| V
+  AX --> SH
+  EXT -->|/mcp tools·resources·prompts| V
+  EXT --> C
+  EXT --> PB
+  V --> DB[(PostgreSQL)]
+  C -. 스키마 일치 테스트 .-> DB
+```
+
+## 구성
+
+| 파일 | 하는 일 |
+|---|---|
+| `refs.ts` | ref(참조) 형식 `종류:id`. 종목만 `stock:시장:코드`(예: `stock:KR:005930`). 알림의 `subject`, 지식 저장소의 문서 id와 같은 형식입니다. |
+| `entities.ts` | 개체 13종(종목, 시그널, 전략, 매매 의도, 주문 후보, 제안, 주문, 매매 일지, 보고서, 뉴스, 공시, AX 대화, 알림)의 표·키·시각의 뜻·단위·연결·읽는 도구. |
+| `views.ts` | 합성 조회 6개(아래). 모두 읽기 전용이고, 결과 줄마다 ref가 붙습니다. |
+| `shape.ts` | 기존 조회 도구 9개(주문, 후보, 제안, 보고서, 알림, 매매 의도, 내 전략, 포트폴리오 등)의 결과 줄에 `ref`와 `links`를 **더합니다**. 값은 바꾸지 않습니다. |
+| `playbooks.ts` | 교차 질문 6가지의 풀이 순서. MCP 프롬프트와 AX 추천 질문으로 나가고, MCP 서버 안내문도 여기서 개체 목록으로 만듭니다. |
+| `tools.ts` | 합성 조회를 AX 도구 등록부에 올립니다. 등록부를 쓰는 AX와 MCP가 함께 받습니다. |
+
+### 합성 조회
+
+| 도구 | 답하는 질문 | 잇는 표 |
+|---|---|---|
+| `order_lineage` | 이 주문은 어떤 경위로 나갔나(또는 왜 안 나갔나) | signals, signal_decisions, strategies, strategy_intents, candidates, order_proposals, live_approvals, orders, journal, app_events, signal_outcomes |
+| `symbol_360` | 이 종목에 대해 앱이 가진 것 전부 | instruments, quotes, valuations, watchlist, daily_prices, signals, strategy_intents, candidates, orders, disclosures, app_events |
+| `strategy_360` | 이 전략은 어떻게 하고 있나 | strategies, strategy_versions, backtest_runs, strategy_allocations, strategy_scorecards, strategy_reviews, signals, strategy_intents, orders, signal_outcomes |
+| `decision_replay` | 그때 알던 자료로 보면 판단이 타당했나 | 판단 시각 이전의 daily_prices, disclosures, research(AI 허용분), reports, app_events, 성적표 ↔ 이후 일봉·시그널 결과·주문 |
+| `entity_get` | ref 한 건과 그 앞뒤 연결 | 개체 목록의 연결을 그대로 따라감 |
+| `schema_describe` | 어떤 개체가 있고 어떻게 이어지나 | 개체 목록 |
+
+`order_lineage`는 주문·후보·제안·의도·시그널 어느 ref로 시작해도 같은 경위를 돌려줍니다. 시그널 없이 만들어진 후보는 "장전 AI 판단" 또는 "AX 대화 지시"로 보입니다.
+`decision_replay`는 판단 시각 **이전** 기록만 `knownThen`에 넣고, 그 뒤에 생긴 것은 `learnedLater`로 따로 둡니다. 지식 저장소의 `known_at` 규칙과 같은 생각입니다(미래 정보가 섞이지 않게).
+
+### 플레이북
+
+| 이름(MCP 프롬프트) | 하는 일 |
+|---|---|
+| `order_trace` 주문 경위 추적 | 최근 주문 또는 주어진 ref의 경위를 시간 순서로 설명 |
+| `symbol_check` 종목 점검 | 한 종목의 보유·관심·시그널·의도·주문·공시·알림 점검, 자동매매 제외 공시 먼저 경고 |
+| `strategy_review` 전략 성과 리뷰 | 백테스트 등급과 실제 시그널 결과를 나란히 비교 |
+| `decision_replay` 과거 판단 재현 | 그때 알던 것과 나중에 안 것을 나눠 평가 |
+| `daily_ops` 하루 운영 점검 | 운용 상태 → 경고 알림·대기 제안 → 주문 |
+| `anomaly_explain` 이상 징후 설명 | 경고 알림 하나의 원인을 대상 기록을 따라가며 설명 |
+
+## 쓰는 곳
+
+- **AX 총괄 AI.** 도구 목록에 합성 조회 6개가 더해지고(조회 도구 32개), 규칙에 "여러 표에 걸친 질문은 합성 도구를 먼저 쓰고, 결과의 ref를 이어 넘겨라"가 들어갑니다. 기존 도구 결과에도 ref가 붙습니다. AX 패널과 AX 화면 입력칸 위에 추천 질문 6개가 보입니다(누르면 입력칸에 들어가고, 보내기는 오너가 누릅니다).
+- **외부 AI(MCP).** 도구에 더해 자료(resources)와 프롬프트(prompts)를 받습니다. 자세한 것은 [MCP 문서](mcp.md).
+- **화면(웹·Windows 같은 내용, 오너 전용).**
+  - 주문·후보 상세 아래에 **경위**(시간 순서 줄기)와 **그때 자료로 보기**(판단 재현) 전환.
+  - AX 답변 속 ref 글자(예: `order:O-017`)는 버튼이 되어 그 기록을 엽니다. 웹은 상세 창으로, Windows는 그 답변 아래에 펼칩니다.
+  - AX 알림의 **왜?** 버튼: 대상이 주문·후보·의도·시그널·전략·종목이면 경위나 한눈에 보기를 엽니다.
+  - 설정 › AI 운영 › **데이터 지도**: 개체 카드와 연결, 합성 조회와 플레이북 목록, ref로 기록 열기.
+- **화면용 API**(오너 로그인): `GET /api/semantic/catalog`, `/playbooks`, `/lineage?ref=`, `/entity?ref=`, `/replay?ref=`, `/symbol?market=&symbol=`, `/strategy?id=`. 잘못된 ref는 400과 문장으로 답합니다.
+
+## 지키는 규칙
+
+- **읽기만.** 이 층은 아무것도 바꾸지 않습니다. 주문·설정 변경은 지금처럼 오너가 누르는 카드로만 일어납니다.
+- **오너 전용.** 합성 조회는 기록 전체를 잇기 때문에 오너 세션과 MCP 연결 토큰에서만 열립니다. 데모 세션은 `schema_describe`(구조 설명)만 씁니다.
+- **스키마와 함께 움직인다.** `test/semantic.test.ts`가 `src/*.sql`을 읽어 개체 목록의 표·열·연결 열이 실제로 있는지, 적어 둔 도구가 등록돼 있는지, 플레이북 순서에 나온 도구가 있는지, 등록부에 이름·설명이 겹치는 도구가 없는지 확인합니다. 표를 바꾸면 이 테스트가 먼저 알려 줍니다.
+- **안내문은 한 곳에서.** MCP 서버 안내문은 개체 목록으로 만들므로 코드와 따로 놀지 않습니다.
+
+## 평가
+
+`eval/semantic-questions.json`에 여러 표에 걸친 질문 30개(주문 경위 7, 종목 5, 전략 5, 판단 재현 4, 운영 4, 이상 징후 3, 구조 2)와 질문마다 기대하는 도구가 있습니다.
+`ops/eval-semantic.mjs`가 AX 총괄 AI와 같은 도구·규칙(카드 없이)으로 질문을 던지고 기대 도구를 불렀는지, 도구 호출 수, 모델 왕복, 토큰, 걸린 시간을 잽니다.
+`--baseline`을 붙이면 합성 도구·ref·규칙을 뺀 이전 구조로 같은 질문을 돌려 비교할 수 있습니다. 실행법은 [홈 서버 운영](../ops/README.md)에 있습니다.
+
+아직 실제 모델로 돌린 결과는 없습니다(OpenAI 키가 있는 홈 서버에서 돌려야 합니다). 설계에서 말한 "AX가 미리 넣는 참고 자료 줄이기"는 이 평가 결과를 본 뒤에 할 일로 남겨 두었습니다.
+
+## 새 개체를 더할 때
+
+1. `refs.ts`의 `refKinds`에 종류를 더합니다.
+2. `entities.ts`에 표·키·시각·열·연결·읽는 도구를 적습니다. 연결의 `via`는 `표.열`이고, 그 열은 두 개체 중 한쪽 표에 있어야 합니다.
+3. 필요하면 `shape.ts`에 그 개체를 돌려주는 도구의 규칙을 더합니다.
+4. `node --test test/semantic.test.ts`로 스키마 일치를 확인합니다.

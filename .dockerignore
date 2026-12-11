@@ -18,3 +18,7 @@
 !ops/
 ops/**
 !ops/gateway.mjs
+!ops/restore-backup.mjs
+!ops/eval-semantic.mjs
+!eval/
+!eval/**

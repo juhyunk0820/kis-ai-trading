@@ -1,8 +1,10 @@
 # 앱 전용 MCP 서버
 
-우리 앱의 `/mcp`는 **밖에 있는 AI 도구(Claude Code, Claude Desktop, Codex 등)가 우리 앱의 데이터를 직접 조회하게 해 주는 출입구**다. AX 총괄 AI가 쓰는 조회 도구 26개를 같은 모습으로 밖에 열어 준다. 주문이나 설정을 바꾸는 기능은 열지 않는다.
+우리 앱의 `/mcp`는 **밖에 있는 AI 도구(Claude Code, Claude Desktop, Codex 등)가 우리 앱의 데이터를 직접 조회하게 해 주는 출입구**다. AX 총괄 AI가 쓰는 조회 도구 32개를 같은 모습으로 밖에 열어 주고, 앱 데이터 지도(자료)와 교차 질문 풀이 순서(프롬프트)도 함께 준다. 주문이나 설정을 바꾸는 기능은 열지 않는다.
 
-코드: `src/mcp.ts`(프로토콜과 인증), `src/mcp-schema.sql`(연결 토큰 표), `src/ax-registry.ts`(도구 등록부), `src/server.ts`의 `/mcp`와 `/api/mcp/clients`. 테스트: `test/mcp.test.ts`. 기준 커밋: develop `e0dbb9e` (2026-12-11).
+도구·자료·프롬프트는 모두 [앱 데이터 이해 계층](semantic-layer.md)(`src/semantic/`)에서 나온다. 외부 AI가 "이 주문은 왜 나갔어?"처럼 여러 표에 걸친 질문을 한 번의 조회로 풀고, 결과의 ref(`order:O-017` 같은 `종류:id`)를 이어 넘겨 다음 조회로 가게 하려는 것이다.
+
+코드: `src/mcp.ts`(프로토콜과 인증), `src/mcp-schema.sql`(연결 토큰 표), `src/ax-registry.ts`(도구 등록부), `src/server.ts`의 `/mcp`와 `/api/mcp/clients`, 자료·프롬프트·안내문은 `src/semantic/`. 테스트: `test/mcp.test.ts`, `test/semantic.test.ts`. 기준: 2026-12-11 앱 데이터 이해 계층 반영.
 
 ## 1. 무엇을 위한 것인가
 
@@ -26,9 +28,11 @@ flowchart LR
     A4[보고서<br/>report-plans]
     A5[AI 운영<br/>tracing · ai-roles · knowledge · backup]
   end
-  A1 & A2 & A3 & A4 & A5 -- registerTools / registerActions --> R[(AX 등록부<br/>ax-registry.ts<br/>조회 도구 26 · 작업 카드 14)]
+  A1 & A2 & A3 & A4 & A5 -- registerTools / registerActions --> R[(AX 등록부<br/>ax-registry.ts<br/>조회 도구 32 · 작업 카드 14)]
   R -- 조회 도구 + 작업 카드 --> AX[AX 총괄 AI<br/>ax-supervisor.ts<br/>OpenAI 함수 호출]
   R -- 조회 도구만 --> M[MCP 서버<br/>/mcp · mcp.ts]
+  SEM[앱 데이터 이해 계층<br/>src/semantic<br/>개체 목록 · 합성 조회 · 플레이북] -- 합성 조회 6 · ref 붙이기 --> R
+  SEM -- 자료 · 프롬프트 · 안내문 --> M
   AX --> U1[앱 화면의 AX 패널<br/>오너가 카드 버튼으로 실행]
   M --> U2[외부 AI 클라이언트<br/>Claude Code · Claude Desktop · Codex]
   R -. 같은 서비스 함수 .-> S[(PostgreSQL<br/>주문 · 시세 · 시그널 · 보고서 · AI 기록)]
@@ -69,14 +73,18 @@ sequenceDiagram
 
 | 메서드 | 동작 |
 |---|---|
-| `initialize` | 클라이언트가 보낸 프로토콜 버전이 지원 목록(2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26)에 있으면 그대로, 없으면 최신으로 답한다. 서버 이름과 사용 안내문을 준다. 하루 한 번 앱 알림 "외부 AI 연결: <이름>"을 남긴다. |
-| `tools/list` | 조회 도구 26개의 이름, 설명, 입력 스키마 |
+| `initialize` | 클라이언트가 보낸 프로토콜 버전이 지원 목록(2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26)에 있으면 그대로, 없으면 최신으로 답한다. 서버 이름과 사용 안내문(개체 목록에서 만든 앱 데이터 지도와 합성 도구 안내)을 준다. 하루 한 번 앱 알림 "외부 AI 연결: <이름>"을 남긴다. |
+| `tools/list` | 조회 도구 32개의 이름, 설명, 입력 스키마 |
 | `tools/call` | 도구 실행. 도구가 `{error}`만 돌려주면 `isError: true` |
-| `ping`, `resources/list`, `prompts/list` | 빈 응답 (자료·프롬프트는 내보내지 않음) |
+| `resources/list` | 앱 데이터 지도 `kis://schema/entities`와 개체 종류별 `kis://schema/entities/<종류>` 13개 |
+| `resources/templates/list` | `kis://entity/{ref}` (기록 한 건과 앞뒤 연결) |
+| `resources/read` | 위 자료를 JSON으로. 없는 자료는 -32002, 잘못된 ref는 -32602. 읽기도 트레이스 `mcp`로 남는다. |
+| `prompts/list`, `prompts/get` | 플레이북 6개(주문 경위 추적, 종목 점검, 전략 성과 리뷰, 과거 판단 재현, 하루 운영 점검, 이상 징후 설명). 필수 입력이 빠지면 -32602 |
+| `ping` | 빈 응답 |
 | 알림(id 없는 메시지) | 202, 본문 없음 |
 | 그 밖 | JSON-RPC 오류 -32601 |
 
-전송은 Streamable HTTP 중 가장 단순한 형태다. POST 한 번에 JSON-RPC 한 건, 응답은 `application/json`이고 SSE 스트림과 세션이 없다. 공식 SDK 없이 150줄 정도로 직접 구현했다. 도구 호출만 하는 서버라서 SDK가 주는 세션·스트림 기능이 필요 없고, 의존성을 늘리지 않기 위해서다.
+전송은 Streamable HTTP 중 가장 단순한 형태다. POST 한 번에 JSON-RPC 한 건, 응답은 `application/json`이고 SSE 스트림과 세션이 없다. 공식 SDK 없이 200줄 정도로 직접 구현했다. 조회만 하는 서버라서 SDK가 주는 세션·스트림 기능이 필요 없고, 의존성을 늘리지 않기 위해서다.
 
 ## 4. 연결을 만들고 끊는 흐름
 
@@ -93,10 +101,11 @@ flowchart TD
 - 연결은 최대 10개, 토큰은 다시 볼 수 없다. 잃어버리면 끊고 새로 만든다.
 - 연결마다 이름이 있어서 기록에서 어떤 도구가 무엇을 조회했는지 구분된다.
 
-## 5. 내보내는 조회 도구 26개
+## 5. 내보내는 조회 도구 32개
 
 | 영역 | 도구 |
 |---|---|
+| 교차 조회(합성) | `order_lineage` 주문 경위, `symbol_360` 종목 한눈에, `strategy_360` 전략 한눈에, `decision_replay` 그때 자료로 판단 재현, `entity_get` ref 한 건과 연결, `schema_describe` 앱 데이터 지도 |
 | 계좌·주문 | `portfolio_latest` 계좌 평가, `orders_recent` 최근 주문, `candidates_recent` AI 후보, `proposals_pending` 대기 중인 제안, `controls_get` 일시중지·위임 한도 |
 | 시그널·전략 | `market_signals` 오늘 신호, `signal_scorecard` 신호 성적표, `recommended_strategies` 추천 전략, `strategies_mine` 내 전략, `strategy_intents` 전략 실행 의도, `watchlist_status` 관심종목 |
 | 시장 자료 | `market_temperature` 시장 온도계, `sector_ranking` 업종 흐름, `calendar_events` 이벤트 캘린더, `data_coverage` 자료 보유 범위 |
@@ -106,7 +115,9 @@ flowchart TD
 
 내보내지 않는 작업 카드 14종: 주문(`order_place`), 운용 제어(`controls_change`), 위임 한도(`mandate_set`), 제안 수락·무시, 전략 채택·정기 매수 시작·중지, 관심종목 변경, 보고서 일정·발행, 담당 AI 모델, AI 단가 등록.
 
-도구 목록은 등록부에서 만들어지므로, 모듈이 새 조회 도구를 등록하면 MCP에도 자동으로 나타난다.
+도구 목록은 등록부에서 만들어지므로, 모듈이 새 조회 도구를 등록하면 MCP에도 자동으로 나타난다. 주문·후보·제안·보고서·알림·의도·전략·보유 종목을 돌려주는 도구 9개의 결과 줄에는 `ref`와 `links`가 붙는다(값은 그대로).
+
+외부 AI에게 처음 시킬 말로는 "kis://schema/entities 자료를 먼저 읽어" 또는 프롬프트 `order_trace`가 좋다.
 
 ## 6. 안전 장치
 
@@ -124,5 +135,5 @@ flowchart TD
 - 설계(docs/design-notes/2026-12-11-llmops.md)에는 "조회 + 카드 초안" 권한이 있었다. 구현은 **조회만** 열었다. 외부 AI가 카드 초안을 만들고 앱에서 오너가 실행하는 방식은 필요해지면 `scope`를 넓혀 추가한다.
 - 설계는 공식 TypeScript SDK를 쓰려 했지만, 도구 호출만 하는 서버라 직접 구현으로 바꿨다.
 - claude.ai 웹 커넥터, ChatGPT, OpenAI 호스티드 MCP는 공개 HTTPS 주소와 OAuth가 필요해서 지금은 연결되지 않는다. 공개하려면 Tailscale Funnel이나 Cloudflare Tunnel과 OAuth 인증을 따로 설계해야 한다.
-- 자료(resources)와 프롬프트(prompts)는 비워 두었다. 보고서 본문을 자료로 내보내는 것은 후보다.
-- 테이블 관계를 외부·앱 안 AI가 함께 이해하게 하는 다음 설계(엔티티 카탈로그, ref, 복합 조회, 플레이북을 resources·prompts로 노출)는 [앱 데이터 이해 계층과 MCP 확장 설계](design-notes/2026-12-11-semantic-layer-mcp.md)에 있다. 아직 구현 전이다.
+- 보고서 본문을 자료로 따로 내보내지는 않는다. `kis://entity/report:<id>`가 앞부분(600자)을, 도구 `report_read`가 본문을 준다.
+- 테이블 관계를 외부·앱 안 AI가 함께 이해하게 하는 다음 설계(엔티티 카탈로그, ref, 복합 조회, 플레이북을 resources·prompts로 노출)는 [앱 데이터 이해 계층과 MCP 확장 설계](design-notes/2026-12-11-semantic-layer-mcp.md)에 있고, 2026-12-11 구현했다([앱 데이터 이해 계층](semantic-layer.md)). 앱 안의 AI는 MCP를 거치지 않고 같은 층을 직접 부른다.

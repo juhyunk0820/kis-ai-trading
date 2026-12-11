@@ -101,13 +101,18 @@ export function checkInput(schema: InputSchema, raw: unknown): Record<string, un
   return out;
 }
 
+/** Adds refs and links to a tool's result (set by the data understanding layer, src/semantic/shape.ts). Must not drop or change values. */
+type ResultShaper = (tool: string, result: unknown) => unknown;
+let shaper: ResultShaper = (_t, r) => r;
+export function setResultShaper(fn: ResultShaper) { shaper = fn; }
+
 /** Runs a read tool for the supervisor AI. Errors come back as {error} so the model can say what failed. */
 export async function runTool(name: string, raw: unknown, ctx: AxContext): Promise<unknown> {
   const tool = tools.get(name);
   if (!tool || (tool.ownerOnly && !ctx.owner)) return { error: '사용할 수 없는 도구입니다: ' + name };
   const input = checkInput(tool.input, raw);
   if (typeof input === 'string') return { error: input };
-  return await tool.run(input, ctx);
+  return shaper(name, await tool.run(input, ctx));
 }
 
 /** The tool list in the shape model APIs take (name, description, JSON Schema parameters). */

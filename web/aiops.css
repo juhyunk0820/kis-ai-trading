@@ -1,0 +1,82 @@
+/* 설정 › AI 운영. 웹 CSP(style-src 'self')라 막대 높이도 스크립트가 element.style로 정한다. */
+#aiops { display: grid; gap: 16px; }
+#aiops[hidden] { display: none; }
+.ops-tabs { flex-wrap: wrap; gap: 6px; }
+.ops-tabs button[aria-selected="true"] { border-color: var(--mint); color: #9af1d9; background: #21473d; }
+.ops-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.ops-kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 4px; min-width: 0; }
+.ops-kpi span { color: var(--muted); font-size: 13px; }
+.ops-kpi b { font-size: 26px; overflow-wrap: anywhere; }
+.ops-kpi small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.ops-kpi[data-level="low"] b { color: var(--gold); }
+.ops-kpi[data-level="critical"] b { color: var(--up); }
+.ops-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.ops-split { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.ops-side { max-height: 78vh; overflow: auto; }
+.ops-main { min-width: 0; }
+.ops-scroll { overflow-x: auto; }
+.ops-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ops-table th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ops-table td { padding: 8px; border-bottom: 1px solid #22364f; vertical-align: top; }
+.ops-sub { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.ops-bad { color: var(--up); }
+.ops-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.ops-bars { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; height: 180px; align-items: end; }
+.ops-bars li { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px; min-width: 0; }
+.ops-bar { display: block; width: 70%; background: #3b6d9c; border-radius: 4px 4px 0 0; min-height: 2px; }
+.ops-bars li:last-child .ops-bar { background: var(--mint); }
+.ops-bar-val { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.ops-bar-day { font-size: 12px; color: var(--muted); }
+.ops-events { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ops-events li { border-left: 3px solid #4f6d8f; padding: 4px 10px; display: grid; gap: 2px; }
+.ops-events li[data-sev="warning"] { border-left-color: var(--gold); }
+.ops-events li[data-sev="critical"] { border-left-color: var(--up); }
+.ops-events small, .ops-events span { color: var(--muted); font-size: 12px; }
+.ops-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.ops-traces, .ops-versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ops-traces button, .ops-versions button { width: 100%; text-align: left; display: grid; gap: 3px; padding: 9px 11px; border-radius: 8px; background: transparent; }
+.ops-traces button[aria-pressed="true"], .ops-versions button[aria-pressed="true"] { border-color: var(--mint); background: #1b3449; }
+.ops-traces small, .ops-versions small { color: var(--muted); font-size: 12px; }
+.ops-pill { justify-self: start; font-size: 11px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); }
+.ops-pill[data-ok="true"] { color: #9af1d9; border-color: #2f7f6b; }
+.ops-pill[data-ok="false"] { color: #ffb3b9; border-color: #8f3a44; }
+.ops-facts { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+.ops-steps, .ops-hits { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ops-steps li, .ops-hits li { border: 1px solid var(--line); border-left: 3px solid var(--mint); border-radius: 8px; padding: 8px 12px; display: grid; gap: 3px; min-width: 0; }
+.ops-steps li[data-ok="false"] { border-left-color: var(--up); }
+.ops-hits li { border-left-color: #5c9bff; }
+.ops-hits p { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.ops-step-head { display: flex; justify-content: space-between; gap: 8px; }
+.ops-step-head span { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ops-steps small, .ops-hits small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#aiops pre { max-height: 360px; overflow: auto; background: #0b1626; border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#aiops details summary { cursor: pointer; color: var(--mint); font-size: 13px; margin-top: 4px; }
+#aiops h3 { font-size: 15px; margin: 14px 0 6px; }
+#aiops h4 { font-size: 13px; margin: 8px 0 4px; color: var(--muted); }
+.ops-diff { list-style: none; margin: 0; padding: 8px 10px; background: #0b1626; border: 1px solid var(--line); border-radius: 8px; font-family: ui-monospace, monospace; font-size: 12px; display: grid; gap: 2px; }
+.ops-diff .add { color: #9af1d9; }
+.ops-diff .del { color: #ffb3b9; text-decoration: line-through; }
+.ops-tools code { display: inline-block; margin: 2px; padding: 1px 6px; border-radius: 6px; background: #0b1626; border: 1px solid var(--line); font-size: 12px; }
+.ops-next { margin: 0; }
+.ops-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; margin-top: 10px; }
+.ops-form label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.ops-form input:not([type="checkbox"]) { width: 100%; box-sizing: border-box; }
+.ops-kinds { grid-column: 1 / -1; border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 12px; }
+.ops-form label.ops-check { display: inline-flex; grid-template-columns: none; }
+.ops-form > button { justify-self: start; }
+.ops-hits { margin-top: 14px; }
+.ops-kinds legend { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+#opsMcpForm { grid-template-columns: minmax(0, 1fr) auto; }
+.ops-token { border: 1px solid var(--gold); border-radius: 10px; padding: 12px; margin-bottom: 12px; display: grid; gap: 6px; }
+.ops-token code { overflow-wrap: anywhere; font-size: 13px; }
+.ops-token button { justify-self: start; }
+.ops-rules { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; }
+@media (max-width: 1100px) {
+  .ops-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ops-grid, .ops-split { grid-template-columns: minmax(0, 1fr); }
+  .ops-side { max-height: 40vh; }
+}
+@media (max-width: 640px) {
+  .ops-kpis { grid-template-columns: minmax(0, 1fr); }
+  .ops-form, #opsMcpForm { grid-template-columns: minmax(0, 1fr); }
+}

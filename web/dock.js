@@ -49,6 +49,7 @@ const axDock = (() => {
     if (!roles) { box.innerHTML = rolesError ? '<p class="dock-error" role="status">' + esc(rolesError) + "</p>" : note("담당 AI를 불러오는 중입니다…"); return; }
     box.innerHTML = (rolesError ? '<p class="dock-error" role="status">' + esc(rolesError) + "</p>" : "") +
       (roles.ready ? "" : note("OpenAI 키를 등록하면 담당 AI가 일을 시작합니다.")) +
+      '<p class="dock-ops-link"><button type="button" data-page="aiops">AI 운영 화면 열기</button> 호출 기록·버전·지식 저장소·외부 연결·백업을 자세히 봅니다.</p>' +
       '<ol class="dock-roles">' + roles.roles.map((r) => {
         const last = r.last;
         const lastText = last ? clock(last.at) + " · " + (last.ok ? "성공" : "실패") + " · " + (last.ms / 1000).toFixed(1) + "초" + (last.ok ? "" : " · " + (last.error || "")) : "아직 호출 없음";

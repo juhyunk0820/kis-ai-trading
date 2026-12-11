@@ -29,6 +29,7 @@ import { Watchlist } from "./Watchlist";
 import { CalendarView } from "./CalendarView";
 import { GurusView } from "./GurusView";
 import { DisclosuresView } from "./DisclosuresView";
+import { AiOps } from "./AiOps";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
 import { AxDock } from "./AxDock";
@@ -82,24 +83,24 @@ const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
 const menus = [
   "운용 데스크", "시그널", "포트폴리오", "보유 자산", "시장·후보", "관심종목", "이벤트 캘린더", "공시 보드", "구루 포트폴리오",
-  "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌",
+  "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌", "AI 운영",
 ] as const;
 type Page = (typeof menus)[number];
 // Page ids the server understands in the AX panel's screen context (same names as the web pages).
 const pageKey: Partial<Record<Page, string>> = {
   "운용 데스크": "home", "시그널": "signals", "추천 전략": "recommended", "전략 만들기": "lab", "전략 보관함": "library", "전략 설정": "strategy",
   "시장·후보": "markets", "포트폴리오": "portfolio", "보유 자산": "assets", "거래 일지": "journal", "AX·보고서": "ax", "운영·계좌": "account",
-  "구루 포트폴리오": "gurus", "공시 보드": "disclosures", "관심종목": "watchlist", "이벤트 캘린더": "calendar",
+  "구루 포트폴리오": "gurus", "공시 보드": "disclosures", "관심종목": "watchlist", "이벤트 캘린더": "calendar", "AI 운영": "aiops",
 };
 // Renewal IA: pages are grouped under the six top-level menus.
-const ownerPages = new Set<Page>(["시그널", "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "관심종목"]);
+const ownerPages = new Set<Page>(["시그널", "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "관심종목", "AI 운영"]);
 const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
   ["홈", ["운용 데스크"]],
   ["시그널", ["시그널"]],
   ["전략", ["추천 전략", "전략 만들기", "전략 보관함", "전략 설정"]],
   ["시장", ["시장·후보", "관심종목", "이벤트 캘린더", "공시 보드", "구루 포트폴리오"]],
   ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AX·보고서"]],
-  ["설정", ["운영·계좌"]],
+  ["설정", ["운영·계좌", "AI 운영"]],
 ];
 const groupOfPage = (page: Page) => menuGroups.find(([, items]) => items.includes(page))?.[0];
 function Row({
@@ -708,6 +709,7 @@ function Dashboard({
               )}
               {page === "구루 포트폴리오" && <GurusView session={session} onExpired={logout} />}
               {page === "공시 보드" && <DisclosuresView session={session} onExpired={logout} />}
+              {data.canManageStrategy === true && page === "AI 운영" && <AiOps session={session} onExpired={logout} />}
               {data.canManageStrategy === true && page === "관심종목" && (
                 <Watchlist session={session} onExpired={logout} onChart={() => change("시장·후보")} />
               )}

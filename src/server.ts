@@ -4,6 +4,7 @@ import { storageStatus } from './backup.ts';
 import { listPrices, listTraces, PriceError, promptVersions, readPromptVersion, readTrace, setPrice, usageByDay } from './tracing.ts';
 import { ObjectStore, r2Config } from './object-store.ts';
 import { createClient, listClients, mcpHttp, McpClientError, revokeClient } from './mcp.ts';
+import { kbKinds, knowledgeStatus, searchKnowledge, type KbKind } from './knowledge.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
 import { listRecommended, runRecommendations } from './recommend.ts';
@@ -122,7 +123,7 @@ export class InputError extends Error {
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
-  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js']);
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/aiops.js', '/aiops.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js']);
 // Web files are read once: their bytes, gzip copy and ETag stay in memory until the server restarts with a new image.
 const assetCache = new Map<string, Promise<{ data: Buffer; gzip: Buffer; etag: string }>>();
 function webAsset(name: string) {
@@ -335,6 +336,21 @@ const server = http.createServer(async (req, res) => {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'저장소 상태는 오너 로그인이 필요합니다.'});
       if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
       return reply(res, 200, await storageStatus(r2Config((await credentials()).r2) !== null));
+    }
+    if (path === '/api/knowledge') {
+      // 지식 저장소: GET 종류별 색인 상태, POST {query, asOf?, kinds?, symbol?} 검색 시험(AI가 쓰는 검색과 같음).
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'지식 저장소는 오너 로그인이 필요합니다.'});
+      if (method === 'GET') return reply(res, 200, await knowledgeStatus());
+      if (method !== 'POST') return reply(res, 405, {error:'조회 또는 검색만 됩니다.'});
+      const input = await body(req, 4096);
+      const query = typeof input?.query === 'string' ? input.query.trim().slice(0, 300) : '';
+      if (!query) return reply(res, 400, {error:'찾을 내용을 입력하세요.'});
+      const asOf = typeof input?.asOf === 'string' && input.asOf ? new Date(input.asOf) : null;
+      if (asOf && Number.isNaN(asOf.getTime())) return reply(res, 400, {error:'기준 시각을 읽을 수 없습니다.'});
+      const kinds = Array.isArray(input?.kinds) ? input.kinds.filter((k: unknown): k is KbKind => typeof k === 'string' && Object.hasOwn(kbKinds, k)) : [];
+      const symbol = typeof input?.symbol === 'string' && /^[A-Z0-9.]{1,12}$/.test(input.symbol) ? input.symbol : null;
+      const key = mode === 'fixture' ? null : (await credentials()).openai ?? null;
+      return reply(res, 200, { hits: await searchKnowledge({ query, asOf, kinds, symbol, limit: 8 }, key) });
     }
     if (path === '/api/ai-roles') {
       // 담당 AI: 역할별 모델·상태·오늘 호출. POST {role, model|null}로 역할의 모델을 바꾼다(null이면 기본 모델).

@@ -9,7 +9,7 @@ const aiOpsView = (() => {
   const kbKinds = [["report", "보고서"], ["news", "뉴스"], ["disclosure", "공시"], ["journal", "매매 일지"], ["chat", "지난 AX 대화"]];
   const fresh = () => ({ tab: "overview", roles: null, usage: null, traces: null, events: null, prompts: null, kb: null, hits: null, mcp: null, created: null, storage: null,
     trace: null, traceId: "", failedOnly: false, task: "", version: null, versionId: "", prev: null, busy: "", error: "", query: { text: "", asOf: "", kinds: [] } });
-  let st = fresh(), visit = 0;
+  let st = fresh(), visit = 0, session = 0;
   const num = (n) => Number(n || 0).toLocaleString("ko-KR");
   const usd = (n) => (n == null ? "단가 미등록" : "$" + (n < 0.01 ? Number(n).toFixed(4) : Number(n).toFixed(2)));
   const sec = (ms) => (ms == null ? "—" : (ms / 1000).toFixed(1) + "초");
@@ -66,6 +66,7 @@ const aiOpsView = (() => {
     const list = (st.prompts ?? []).filter((v) => v.task === st.task);
     const at = list.findIndex((v) => v.id === id);
     const prevId = at >= 0 ? list[at + 1]?.id : null;
+    st.prevMissing = at < 0;
     try {
       const [v, p] = await Promise.all([request("/api/ai/prompts/" + encodeURIComponent(id)), prevId ? request("/api/ai/prompts/" + encodeURIComponent(prevId)) : null]);
       if (st.versionId === id) { st.version = v; st.prev = p; }
@@ -92,7 +93,7 @@ const aiOpsView = (() => {
     let html = '<div class="ops-kpis">' +
       kpi("오늘 호출", num(calls) + "회", "어제 " + num(yCalls) + "회") +
       kpi("오늘 실패", num(errors) + "회", calls ? "실패율 " + ((errors / calls) * 100).toFixed(1) + "%" : "호출 없음") +
-      kpi("최근 1시간 작업", num(recent.length) + "건", recentFail ? "그중 실패 " + recentFail + "건" : "실패 없음") +
+      kpi("최근 1시간 작업", num(recent.length) + (recent.length >= st.traces.length ? "건 이상" : "건"), (recentFail ? "그중 실패 " + recentFail + "건" : "실패 없음") + (recent.length >= st.traces.length ? " · 최근 " + st.traces.length + "건만 셈" : "")) +
       kpi("오늘 비용", cost == null ? (calls ? "단가 미등록" : "$0") : usd(cost), unpriced ? "단가 없는 호출 " + num(unpriced) + "회" : "모델 단가 기준 추정") + "</div>";
     // 담당 AI 표
     html += '<section class="panel"><div class="panel-head"><h2>담당 AI</h2>' + (st.roles.simulated ? '<span class="meta">합성 계좌 · 실제 AI 호출 없음</span>' : "") + "</div>" +
@@ -109,7 +110,7 @@ const aiOpsView = (() => {
     const days = [];
     for (let i = 6; i >= 0; i--) days.push(seoulDay(new Date(Date.now() - i * 86400000)));
     const byDay = days.map((d) => { const list = rows.filter((r) => r.day === d); return { d, calls: sum(list, "calls"), cost: list.some((r) => r.costUsd != null) ? sum(list, "costUsd") : null }; });
-    const anyCost = byDay.some((x) => x.cost);
+    const anyCost = byDay.some((x) => x.cost != null);
     const metric = anyCost ? "cost" : "calls";
     const max = Math.max(...byDay.map((x) => x[metric] || 0), metric === "cost" ? 0.0001 : 1);
     html += '<div class="ops-grid"><section class="panel"><div class="panel-head"><h2>최근 7일 ' + (anyCost ? "비용" : "호출") + "</h2>" +
@@ -173,11 +174,19 @@ const aiOpsView = (() => {
   }
 
   // ── 버전 ─────────────────────────────────────────────
+  // Ordered line diff (longest common subsequence), so moved or repeated lines show up too.
   function lineDiff(a, b) {
-    const before = (a ?? "").split("\n"), after = (b ?? "").split("\n");
-    const had = new Set(before), has = new Set(after);
-    return before.filter((l) => !has.has(l) && l.trim()).map((l) => '<li class="del">- ' + esc(l) + "</li>").join("") +
-      after.filter((l) => !had.has(l) && l.trim()).map((l) => '<li class="add">+ ' + esc(l) + "</li>").join("");
+    const x = (a ?? "").split("\n"), y = (b ?? "").split("\n");
+    const n = x.length, m = y.length, L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const out = [];
+    let i = 0, j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && x[i] === y[j]) { i++; j++; }
+      else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) out.push('<li class="add">+ ' + esc(y[j++]) + "</li>");
+      else out.push('<li class="del">- ' + esc(x[i++]) + "</li>");
+    }
+    return out.join("");
   }
   function versions() {
     const all = st.prompts;
@@ -185,10 +194,12 @@ const aiOpsView = (() => {
     if (!all.length) return '<section class="panel">' + note("아직 기록된 프롬프트 버전이 없습니다. AI가 처음 호출될 때 지시문·출력 형식·도구 구성으로 버전이 자동으로 생깁니다.") + "</section>";
     const tasks = [...new Set(all.map((v) => v.task))];
     const list = all.filter((v) => v.task === st.task);
+    // The version used most recently (prompts can go back to an older version), not the newest one created.
+    const latest = list.reduce((a, v) => (!a || Date.parse(v.lastSeen) > Date.parse(a.lastSeen) ? v : a), null)?.id;
     let html = '<div class="controls" role="group" aria-label="작업">' + tasks.map((t) => '<button type="button" class="chip" data-task="' + esc(t) + '" aria-pressed="' + (t === st.task) + '">' + esc(taskName[t] || t) + "</button>").join("") + "</div>";
     html += '<div class="ops-split"><section class="panel ops-side"><div class="panel-head"><h2>' + esc(taskName[st.task] || st.task) + " 버전</h2></div><ol class=\"ops-versions\">" + list.map((v, i) =>
       '<li><button type="button" data-open-version="' + esc(v.id) + '" aria-pressed="' + (v.id === st.versionId) + '"><b>' + esc(short(v.id)) + "</b>" +
-      (i === 0 ? '<span class="ops-pill" data-ok="true">현재</span>' : '<span class="ops-pill">이전</span>') +
+      (v.id === latest ? '<span class="ops-pill" data-ok="true">최근 사용</span>' : "") +
       "<small>" + esc(clock(v.firstSeen)) + " 부터 · 호출 " + num(v.calls) + (v.errors ? " · 실패 " + num(v.errors) : "") + "</small>" +
       "<small>평균 " + sec(v.avgMs) + " · 입력 " + num(v.avgInputTokens) + " / 출력 " + num(v.avgOutputTokens) + " · " + esc(usd(v.costUsd)) + "</small></button></li>").join("") + "</ol></section>";
     const v = st.version;
@@ -199,12 +210,13 @@ const aiOpsView = (() => {
       const tools = Array.isArray(v.tools) ? v.tools : [];
       html += '<div class="panel-head"><h2>' + esc(taskName[v.task] || v.task) + " · " + esc(short(v.id)) + '</h2><span class="meta">' + esc(clock(v.firstSeen)) + " ~ " + esc(clock(v.lastSeen)) + "</span></div>";
       if (st.prev) {
-        const d = lineDiff(st.prev.instructions, v.instructions);
+        const same = st.prev.instructions === v.instructions;
+        const d = same ? "" : lineDiff(st.prev.instructions, v.instructions);
         const schemaChanged = JSON.stringify(st.prev.schema) !== JSON.stringify(v.schema);
         const toolsChanged = JSON.stringify(st.prev.tools) !== JSON.stringify(v.tools);
-        html += "<h3>" + esc(short(st.prev.id)) + " → " + esc(short(v.id)) + " 변경</h3>" + '<p class="meta">지시문 ' + (d ? "변경" : "같음") + " · 출력 형식 " + (schemaChanged ? "변경" : "같음") + " · 도구 " + (toolsChanged ? "변경" : "같음") + "</p>" +
+        html += "<h3>" + esc(short(st.prev.id)) + " → " + esc(short(v.id)) + " 변경</h3>" + '<p class="meta">지시문 ' + (same ? "같음" : "변경") + " · 출력 형식 " + (schemaChanged ? "변경" : "같음") + " · 도구 " + (toolsChanged ? "변경" : "같음") + "</p>" +
           (d ? '<ul class="ops-diff">' + d + "</ul>" : "");
-      } else html += note("이 작업의 첫 버전입니다.");
+      } else html += note(st.prevMissing ? "직전 버전이 목록(최근 50개) 밖이라 비교하지 못했습니다." : "이 작업의 첫 버전입니다.");
       html += (tools.length ? "<h3>쓸 수 있는 도구 " + tools.length + "개</h3><p class=\"ops-tools\">" + tools.map((x) => "<code>" + esc(x) + "</code>").join(" ") + "</p>" : "") +
         "<details><summary>지시문 전문 (" + num((v.instructions ?? "").length) + "자)</summary><pre>" + esc(v.instructions ?? "") + "</pre></details>" +
         (v.schema ? "<details><summary>출력 형식</summary><pre>" + esc(pretty(v.schema)) + "</pre></details>" : "");
@@ -312,19 +324,22 @@ const aiOpsView = (() => {
       st.query = { text: f.elements.query.value, asOf: f.elements.asOf.value, kinds };
       // datetime-local is Seoul wall time: send it with the +09:00 offset.
       const asOf = st.query.asOf ? st.query.asOf + ":00+09:00" : null;
+      const mine = session;
       st.busy = "kb"; draw();
-      try { st.hits = (await request("/api/knowledge", { query: st.query.text, asOf, kinds })).hits; st.error = ""; } catch (err) { st.error = err.message; }
+      try { const r = await request("/api/knowledge", { query: st.query.text, asOf, kinds }); if (mine !== session) return; st.hits = r.hits; st.error = ""; }
+      catch (err) { if (mine !== session) return; st.error = err.message; }
       st.busy = ""; draw();
     }
   });
   async function changeMcp(input) {
+    const mine = session;
     st.busy = "mcp"; draw();
-    try { const r = await request("/api/mcp/clients", input); if (r.clients) st.mcp = r.clients; if (r.created) st.created = r.created; st.error = ""; }
-    catch (e) { st.error = e.message; }
+    try { const r = await request("/api/mcp/clients", input); if (mine !== session) return; if (r.clients) st.mcp = r.clients; if (r.created) st.created = r.created; st.error = ""; }
+    catch (e) { if (mine !== session) return; st.error = e.message; }
     st.busy = ""; draw();
   }
   return {
     open() { draw(); void load(st.tab); },
-    reset() { visit++; st = fresh(); root.innerHTML = ""; },
+    reset() { visit++; session++; st = fresh(); root.innerHTML = ""; },
   };
 })();

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
-import { kbKinds, lineDiff, num, sec, seoulInput, sevenDays, shortVersion, size, taskName, todayTotals, traceName, usd, type UsageRow } from "./aiops-text";
+import { kbKinds, latestUsed, lineDiff, num, sec, seoulInput, sevenDays, shortVersion, size, taskName, todayTotals, traceName, usd, type UsageRow } from "./aiops-text";
 
 type Tab = "overview" | "traces" | "versions" | "knowledge" | "mcp" | "storage";
 const tabs: ReadonlyArray<readonly [Tab, string]> = [["overview", "개요"], ["traces", "트레이스"], ["versions", "버전"], ["knowledge", "지식 저장소"], ["mcp", "외부 AI 연결"], ["storage", "저장소·백업"]];
@@ -43,7 +43,7 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
   const [bodies, setBodies] = useState<Set<string>>(new Set());
   const [versions, setVersions] = useState<Version[] | null>(null);
   const [task, setTask] = useState("");
-  const [version, setVersion] = useState<{ v: VersionBody; prev: VersionBody | null } | "loading" | null>(null);
+  const [version, setVersion] = useState<{ v: VersionBody; prev: VersionBody | null; prevMissing: boolean } | "loading" | null>(null);
   const [showFull, setShowFull] = useState(false);
   const [kb, setKb] = useState<Kb | null>(null);
   const [query, setQuery] = useState("");
@@ -56,42 +56,53 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
   const [storage, setStorage] = useState<Storage | null>(null);
   const [busy, setBusy] = useState(false);
   const expired = useRef(onExpired); expired.current = onExpired;
+  // Request generations: a slower, older response never replaces what the owner picked since.
+  const traceGen = useRef(0), versionGen = useRef(0), loadGen = useRef(0);
   const get = useCallback(<T,>(path: string, body?: unknown) => request<T>(session.base, path, session.token, body), [session.base, session.token]);
   const fail = (e: unknown) => { if (e instanceof HttpError && e.status === 401) expired.current(); setError(e instanceof Error ? e.message : "불러오지 못했습니다."); };
 
   const openTrace = useCallback(async (id: string) => {
+    const mine = ++traceGen.current;
     setTraceId(id); setTrace("loading"); setBodies(new Set());
-    try { setTrace(await get<Trace>("/api/ai/traces/" + encodeURIComponent(id))); } catch (e) { setTrace(null); fail(e); }
+    try { const t = await get<Trace>("/api/ai/traces/" + encodeURIComponent(id)); if (mine === traceGen.current) setTrace(t); }
+    catch (e) { if (mine === traceGen.current) { setTrace(null); fail(e); } }
   }, [get]);
   const openVersion = useCallback(async (id: string, list: Version[]) => {
+    const mine = ++versionGen.current;
     setVersion("loading"); setShowFull(false);
     const same = list.filter((v) => v.task === id.split("@")[0]);
-    const prevId = same[same.findIndex((v) => v.id === id) + 1]?.id;
+    const at = same.findIndex((v) => v.id === id);
+    const prevId = at >= 0 ? same[at + 1]?.id : undefined;
     try {
       const [v, prev] = await Promise.all([get<VersionBody>("/api/ai/prompts/" + encodeURIComponent(id)), prevId ? get<VersionBody>("/api/ai/prompts/" + encodeURIComponent(prevId)) : Promise.resolve(null)]);
-      setVersion({ v, prev });
-    } catch (e) { setVersion(null); fail(e); }
+      if (mine === versionGen.current) setVersion({ v, prev, prevMissing: at < 0 });
+    } catch (e) { if (mine === versionGen.current) { setVersion(null); fail(e); } }
   }, [get]);
 
   const load = useCallback(async () => {
+    const mine = ++loadGen.current;
+    const stale = () => mine !== loadGen.current;
     try {
       if (tab === "overview") {
         const [r, u, t, ev] = await Promise.all([get<Roles>("/api/ai-roles"), get<{ days: UsageRow[] }>("/api/ai/usage?days=7"), get<TraceRow[]>("/api/ai/traces?limit=50"),
           get<{ events: AppEvent[] }>("/api/events?limit=40&kind=storage&kind=mcp&kind=ai")]);
+        if (stale()) return;
         setRoles(r); setUsage(u.days); setTraces(t); setEvents(ev.events);
       } else if (tab === "traces") {
         const t = await get<TraceRow[]>("/api/ai/traces?limit=60" + (failedOnly ? "&failed=1" : ""));
+        if (stale()) return;
         setTraces(t);
         if (t.length && !traceId) void openTrace(t[0].id);
       } else if (tab === "versions") {
         const v = await get<Version[]>("/api/ai/prompts");
+        if (stale()) return;
         setVersions(v);
         if (!task && v.length) setTask(v[0].task);
-      } else if (tab === "knowledge") setKb(await get<Kb>("/api/knowledge"));
-      else if (tab === "mcp") setClients((await get<{ clients: Client[] }>("/api/mcp/clients")).clients);
-      else setStorage(await get<Storage>("/api/storage"));
+      } else if (tab === "knowledge") { const k = await get<Kb>("/api/knowledge"); if (stale()) return; setKb(k); }
+      else if (tab === "mcp") { const c = (await get<{ clients: Client[] }>("/api/mcp/clients")).clients; if (stale()) return; setClients(c); }
+      else { const st = await get<Storage>("/api/storage"); if (stale()) return; setStorage(st); }
       setError("");
-    } catch (e) { fail(e); }
+    } catch (e) { if (!stale()) fail(e); }
   }, [tab, failedOnly, get]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void load(); }, [load]);
 
@@ -128,7 +139,7 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
       <View style={s.kpis}>
         {kpi("오늘 호출", num(t.calls) + "회", "어제 " + num(t.yesterdayCalls) + "회")}
         {kpi("오늘 실패", num(t.errors) + "회", t.calls ? "실패율 " + ((t.errors / t.calls) * 100).toFixed(1) + "%" : "호출 없음", t.errors ? theme.up : undefined)}
-        {kpi("최근 1시간 작업", num(recent.length) + "건", recentFail ? "그중 실패 " + recentFail + "건" : "실패 없음")}
+        {kpi("최근 1시간 작업", num(recent.length) + (recent.length >= traces.length ? "건 이상" : "건"), (recentFail ? "그중 실패 " + recentFail + "건" : "실패 없음") + (recent.length >= traces.length ? " · 최근 " + traces.length + "건만 셈" : ""))}
         {kpi("오늘 비용", t.cost == null ? (t.calls ? "단가 미등록" : "$0") : usd(t.cost), t.unpriced ? "단가 없는 호출 " + num(t.unpriced) + "회" : "모델 단가 기준 추정")}
       </View>
       <Box title="담당 AI">
@@ -181,7 +192,7 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
           <View style={s.stepHead}><Text style={s.bold}>{"모델 호출 · " + (taskName[call.task] || call.task)}</Text><Text style={s.small}>{sec(call.ms)}</Text></View>
           <Text style={s.small}>{call.model + (call.promptVersion ? " · 버전 " + shortVersion(call.promptVersion) : "") + " · 입력 " + num(call.inputTokens) + (call.cachedTokens ? " (캐시 " + num(call.cachedTokens) + ")" : "") + " · 출력 " + num(call.outputTokens) + " · " + usd(call.costUsd)}</Text>
           {call.ok ? null : <Text style={[s.small, s.bad]}>{call.error || "실패"}</Text>}
-          {call.promptVersion ? <View style={s.row}><Button secondary onPress={() => { setTab("versions"); setTask(call.task); void get<Version[]>("/api/ai/prompts").then((v) => { setVersions(v); void openVersion(call.promptVersion!, v); }); }}>이 버전 보기</Button>
+          {call.promptVersion ? <View style={s.row}><Button secondary onPress={() => { setTab("versions"); setTask(call.task); void get<Version[]>("/api/ai/prompts").then((v) => { setVersions(v); void openVersion(call.promptVersion!, v); }).catch(fail); }}>이 버전 보기</Button>
             {call.request || call.response ? <Button secondary selected={bodies.has(call.id)} onPress={() => setBodies((b) => { const n = new Set(b); if (n.has(call.id)) n.delete(call.id); else n.add(call.id); return n; })}>입력·출력 보기</Button> : null}</View>
             : call.request || call.response ? <View style={s.row}><Button secondary selected={bodies.has(call.id)} onPress={() => setBodies((b) => { const n = new Set(b); if (n.has(call.id)) n.delete(call.id); else n.add(call.id); return n; })}>입력·출력 보기</Button></View> : null}
           {bodies.has(call.id) ? <>{call.request ? <><Text style={s.small}>입력</Text><Text selectable style={s.pre}>{pretty(call.request).slice(0, 8000)}</Text></> : null}
@@ -213,12 +224,13 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
     const tasks = [...new Set(versions.map((v) => v.task))];
     const list = versions.filter((v) => v.task === task);
     const cur = version !== "loading" ? version : null;
-    const diff = cur?.prev ? lineDiff(cur.prev.instructions, cur.v.instructions) : [];
+    const diff = cur?.prev && cur.prev.instructions !== cur.v.instructions ? lineDiff(cur.prev.instructions, cur.v.instructions) : [];
+    const latest = latestUsed(list);
     return <>
       <View style={s.row}>{tasks.map((t) => <Button key={t} secondary={t !== task} selected={t === task} onPress={() => { setTask(t); setVersion(null); }}>{taskName[t] || t}</Button>)}</View>
       <View style={s.split}>
-        <View style={s.side}><Box title={(taskName[task] || task) + " 버전"}>{list.map((v, i) => <View key={v.id} style={[s.item, cur?.v.id === v.id ? s.itemOn : null]}>
-          <Text style={s.bold} onPress={() => void openVersion(v.id, versions)} accessibilityRole="button">{shortVersion(v.id) + (i === 0 ? "  현재" : "  이전")}</Text>
+        <View style={s.side}><Box title={(taskName[task] || task) + " 버전"}>{list.map((v) => <View key={v.id} style={[s.item, cur?.v.id === v.id ? s.itemOn : null]}>
+          <Text style={s.bold} onPress={() => void openVersion(v.id, versions)} accessibilityRole="button">{shortVersion(v.id) + (v.id === latest ? "  최근 사용" : "")}</Text>
           <Text style={s.small}>{when(v.firstSeen) + " 부터 · 호출 " + num(v.calls) + (v.errors ? " · 실패 " + num(v.errors) : "")}</Text>
           <Text style={s.small}>{"평균 " + sec(v.avgMs) + " · 입력 " + num(v.avgInputTokens) + " / 출력 " + num(v.avgOutputTokens) + " · " + usd(v.costUsd)}</Text></View>)}</Box></View>
         <View style={s.main}><Box title="버전 내용">
@@ -227,9 +239,9 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
             <Text style={s.small}>{when(cur.v.firstSeen) + " ~ " + when(cur.v.lastSeen)}</Text>
             {cur.prev ? <>
               <Text style={s.sub}>{shortVersion(cur.prev.id) + " → " + shortVersion(cur.v.id) + " 변경"}</Text>
-              <Text style={s.small}>{"지시문 " + (diff.length ? "변경" : "같음") + " · 출력 형식 " + (JSON.stringify(cur.prev.schema) !== JSON.stringify(cur.v.schema) ? "변경" : "같음") + " · 도구 " + (JSON.stringify(cur.prev.tools) !== JSON.stringify(cur.v.tools) ? "변경" : "같음")}</Text>
+              <Text style={s.small}>{"지시문 " + (cur.prev.instructions === cur.v.instructions ? "같음" : "변경") + " · 출력 형식 " + (JSON.stringify(cur.prev.schema) !== JSON.stringify(cur.v.schema) ? "변경" : "같음") + " · 도구 " + (JSON.stringify(cur.prev.tools) !== JSON.stringify(cur.v.tools) ? "변경" : "같음")}</Text>
               {diff.length ? <View style={s.preBox}>{diff.map((d, i) => <Text key={i} style={[s.mono, { color: d.kind === "add" ? "#9af1d9" : "#ffb3b9" }]}>{(d.kind === "add" ? "+ " : "- ") + d.text}</Text>)}</View> : null}
-            </> : <Text style={s.small}>이 작업의 첫 버전입니다.</Text>}
+            </> : <Text style={s.small}>{cur.prevMissing ? "직전 버전이 목록(최근 50개) 밖이라 비교하지 못했습니다." : "이 작업의 첫 버전입니다."}</Text>}
             {cur.v.tools.length ? <><Text style={s.sub}>{"쓸 수 있는 도구 " + cur.v.tools.length + "개"}</Text><Text style={s.mono}>{cur.v.tools.join("  ")}</Text></> : null}
             <View style={s.row}><Button secondary selected={showFull} onPress={() => setShowFull(!showFull)}>{"지시문 전문 (" + num(cur.v.instructions.length) + "자)"}</Button></View>
             {showFull ? <Text selectable style={s.pre}>{cur.v.instructions}</Text> : null}

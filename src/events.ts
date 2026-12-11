@@ -47,6 +47,10 @@ export const eventKinds = {
   'review.proposed': '주간 리뷰 수정안',
   'data.backfill.progress': '과거 일봉 채우기 진행률 (시그널·전략 작업)',
   'data.backfill.done': '과거 일봉 채우기 완료 (시그널·전략 작업)',
+  'storage.backup_done': '외부 저장소(R2) DB 백업 완료',
+  'storage.backup_failed': '외부 저장소(R2) DB 백업 실패',
+  'storage.low': '앱 데이터 디스크 여유 부족 (15% 미만 주의, 5% 미만 위험)',
+  'storage.archived': '오래된 기록 본문을 외부 저장소로 옮김',
 } as const;
 
 export type AppEvent = {

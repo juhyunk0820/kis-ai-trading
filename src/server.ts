@@ -1,5 +1,7 @@
 import { listEvents } from './events.ts';
 import { roleStatus, setRoleModel, RoleError } from './ai-roles.ts';
+import { storageStatus } from './backup.ts';
+import { r2Config } from './object-store.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
 import { listRecommended, runRecommendations } from './recommend.ts';
@@ -267,6 +269,12 @@ const server = http.createServer(async (req, res) => {
         return reply(res, 200, await listRecommended(market));
       }
       return reply(res, 405, {error:'지원하지 않는 요청입니다.'});
+    }
+    if (path === '/api/storage') {
+      // 저장소 관리: 디스크 여유, DB 크기, R2 등록 여부, 최근 백업. 자격 값은 돌려주지 않는다.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'저장소 상태는 오너 로그인이 필요합니다.'});
+      if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
+      return reply(res, 200, await storageStatus(r2Config((await credentials()).r2) !== null));
     }
     if (path === '/api/ai-roles') {
       // 담당 AI: 역할별 모델·상태·오늘 호출. POST {role, model|null}로 역할의 모델을 바꾼다(null이면 기본 모델).

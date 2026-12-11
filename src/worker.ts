@@ -23,6 +23,8 @@ import { collectGurus, mapCusips } from './gurus.ts';
 import { backfillTick, refreshIndices, reportProgress } from './history.ts';
 import { scanSignals } from './market-signals.ts';
 import { recommendTick } from './recommend.ts';
+import { storageTick } from './backup.ts';
+import { ObjectStore, r2Config } from './object-store.ts';
 
 let current: KisClient | null = null;
 export function currentBroker() {
@@ -49,6 +51,7 @@ export async function startWorker(changed: () => void) {
   }
   let timer: NodeJS.Timeout | undefined, working: Promise<void> | undefined;
   let guruRun: Promise<void> | null = null;
+  let storageRun: Promise<void> | null = null;
   function lost() {
     leader = null;
     void feed?.stop();
@@ -76,6 +79,12 @@ export async function startWorker(changed: () => void) {
     if (mode === 'fixture') return;
     sbh.tick();
     const secrets = await credentials();
+    // 저장소 관리(디스크 여유, R2 백업·정리, 오래된 본문 옮기기) runs beside the trading work and needs no KIS key.
+    if (!storageRun) {
+      const r2 = r2Config(secrets.r2);
+      storageRun = storageTick(r2 ? new ObjectStore(r2) : null, now).catch(() => { console.error('저장소 관리 재시도 대기'); })
+        .finally(() => { storageRun = null; });
+    }
     if (!secrets.kis) {
       await setState('worker', { ok: true, message: 'KIS 자격 등록 대기' });
       return;
@@ -217,6 +226,7 @@ export async function startWorker(changed: () => void) {
     if (timer) clearTimeout(timer);
     await working;
     await guruRun;
+    await storageRun;
     await sbh.settle();
     await feed?.stop();
     current = null;

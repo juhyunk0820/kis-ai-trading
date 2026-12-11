@@ -1,7 +1,8 @@
 import { listEvents } from './events.ts';
 import { roleStatus, setRoleModel, RoleError } from './ai-roles.ts';
 import { storageStatus } from './backup.ts';
-import { r2Config } from './object-store.ts';
+import { listPrices, listTraces, PriceError, readTrace, setPrice, usageByDay } from './tracing.ts';
+import { ObjectStore, r2Config } from './object-store.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
 import { listRecommended, runRecommendations } from './recommend.ts';
@@ -269,6 +270,31 @@ const server = http.createServer(async (req, res) => {
         return reply(res, 200, await listRecommended(market));
       }
       return reply(res, 405, {error:'지원하지 않는 요청입니다.'});
+    }
+    if (path === '/api/ai/traces' || path?.startsWith('/api/ai/traces/') || path === '/api/ai/usage' || path === '/api/ai/prices') {
+      // AI 호출 기록: 트레이스 목록·한 건(본문 포함), 날짜별 사용량, 모델 단가. 본문이 있으니 오너만.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'AI 기록은 오너 로그인이 필요합니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      if (path === '/api/ai/prices') {
+        if (method === 'POST') {
+          const input = await body(req, 4096);
+          try { await setPrice(input?.model, input?.inputPerM ?? null, input?.cachedPerM ?? input?.inputPerM ?? null, input?.outputPerM ?? null); } catch (e) {
+            if (e instanceof PriceError) return reply(res, 400, {error:e.message});
+            throw e;
+          }
+        } else if (method !== 'GET') return reply(res, 405, {error:'조회 또는 변경만 됩니다.'});
+        return reply(res, 200, await listPrices());
+      }
+      if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
+      if (path === '/api/ai/usage') return reply(res, 200, { days: await usageByDay(Number(q.get('days') ?? 14) || 14), prices: await listPrices() });
+      if (path === '/api/ai/traces') {
+        const name = q.get('name') ?? '', role = q.get('role') ?? '';
+        return reply(res, 200, await listTraces({ limit: Number(q.get('limit') ?? 30) || 30, before: q.get('before'),
+          name: /^[a-z._]{1,40}$/.test(name) ? name : null, failed: q.get('failed') === '1', role: /^[a-z_]{1,30}$/.test(role) ? role : null }));
+      }
+      const r2 = r2Config((await credentials()).r2);
+      const trace = await readTrace(decodeURIComponent(path!.slice('/api/ai/traces/'.length)), r2 ? new ObjectStore(r2) : null);
+      return trace ? reply(res, 200, trace) : reply(res, 404, {error:'기록이 없습니다.'});
     }
     if (path === '/api/storage') {
       // 저장소 관리: 디스크 여유, DB 크기, R2 등록 여부, 최근 백업. 자격 값은 돌려주지 않는다.

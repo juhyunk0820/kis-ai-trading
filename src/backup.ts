@@ -156,13 +156,15 @@ async function every(name: string, ms: number, work: () => Promise<unknown>) {
   try { await work(); } catch { next.set(name, Date.now() + Math.min(ms, 10 * 60_000)); }
 }
 /** Hooks that later steps add (e.g. moving old AI call bodies to the store). Each runs at most hourly. */
-const archivers: { name: string; run: (store: Store, now: Date) => Promise<unknown> }[] = [];
-export function registerArchiver(name: string, run: (store: Store, now: Date) => Promise<unknown>) {
+const archivers: { name: string; run: (store: Store | null, now: Date) => Promise<unknown> }[] = [];
+/** run gets null when R2 is not registered: it may then only trim locally. */
+export function registerArchiver(name: string, run: (store: Store | null, now: Date) => Promise<unknown>) {
   if (!archivers.some((a) => a.name === name)) archivers.push({ name, run });
 }
-/** One worker turn of storage care: disk check every 10 minutes; with R2 registered, the daily backup, pruning and archivers. */
+/** One worker turn of storage care: disk check every 10 minutes, hourly archivers; with R2 registered, the daily backup and pruning. */
 export async function storageTick(store: Store | null, now = new Date()) {
   await every('disk', 10 * 60_000, () => checkDisk(now));
+  for (const a of archivers) await every('archive-' + a.name, 3600_000, () => a.run(store, now));
   if (!store) return;
   if (await backupDue(now)) {
     try {
@@ -170,7 +172,6 @@ export async function storageTick(store: Store | null, now = new Date()) {
       await pruneBackups(store, now);
     } catch { /* recorded in storage_runs and app_events */ }
   }
-  for (const a of archivers) await every('archive-' + a.name, 3600_000, () => a.run(store, now));
 }
 
 const storageTool: AxTool<Record<string, never>> = {

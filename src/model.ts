@@ -23,18 +23,31 @@ export class ModelRequestError extends Error {
 /** One model request, as the role registry (src/ai-roles.ts) records it. */
 export type ModelCallRecord = {
   task: string; model: string; ms: number; ok: boolean; error?: string; inputTokens?: number; outputTokens?: number;
+  cachedTokens?: number; reasoningTokens?: number;
+  /** The request body as sent (no key) and the response, for the trace store. The recorder redacts before saving. */
+  request?: unknown; response?: unknown;
 };
 /**
  * How tasks map to models. The role registry installs this in the server: each task (the schema name) belongs to a role,
  * and the owner may set a model per role. Without it (tests, scripts) the registered key's model is used and nothing is recorded.
  */
-export type ModelRouting = { model(task: string, fallback: string): Promise<string>; record(r: ModelCallRecord): Promise<void> };
+export type ModelRouting = {
+  model(task: string, fallback: string): Promise<string>;
+  record(r: ModelCallRecord): Promise<void>;
+  /** Runs one call inside a trace: the caller's trace if there is one, else a new trace named after the task. */
+  trace?<T>(task: string, run: () => Promise<T>): Promise<T>;
+};
 let routing: ModelRouting | null = null;
 export function setModelRouting(r: ModelRouting | null) { routing = r; }
 
-async function respond(key: ModelKey, task: string, body: Record<string, unknown>, fetcher: typeof fetch) {
+function respond(key: ModelKey, task: string, body: Record<string, unknown>, fetcher: typeof fetch) {
+  const run = () => respondOnce(key, task, body, fetcher);
+  return routing?.trace ? routing.trace(task, run) : run();
+}
+async function respondOnce(key: ModelKey, task: string, body: Record<string, unknown>, fetcher: typeof fetch) {
   const model = routing ? await routing.model(task, key.model).catch(() => key.model) : key.model;
   const started = Date.now();
+  let response: unknown = null;
   const record = (r: Omit<ModelCallRecord, 'task' | 'model' | 'ms'>) =>
     routing?.record({ task, model, ms: Date.now() - started, ...r }).catch(() => {});
   try {
@@ -47,14 +60,18 @@ async function respond(key: ModelKey, task: string, body: Record<string, unknown
     });
     if (!result.ok) {
       const error = await result.json().catch(() => null);
+      response = error;
       throw new ModelRequestError(result.status, error?.error?.code);
     }
     const r = await result.json();
+    response = r;
     if (r.status !== 'completed' || !Array.isArray(r.output)) throw Error('완료된 모델 결과가 없습니다.');
-    await record({ ok: true, inputTokens: r.usage?.input_tokens, outputTokens: r.usage?.output_tokens });
+    await record({ ok: true, inputTokens: r.usage?.input_tokens, outputTokens: r.usage?.output_tokens,
+      cachedTokens: r.usage?.input_tokens_details?.cached_tokens, reasoningTokens: r.usage?.output_tokens_details?.reasoning_tokens,
+      request: { model, ...body }, response: r });
     return r.output as { type: string; [k: string]: unknown }[];
   } catch (e) {
-    await record({ ok: false, error: e instanceof Error ? e.message.slice(0, 200) : '오류' });
+    await record({ ok: false, error: e instanceof Error ? e.message.slice(0, 200) : '오류', request: { model, ...body }, response });
     throw e;
   }
 }

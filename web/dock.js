@@ -2,7 +2,8 @@
 // 오른쪽 아래 AX 패널: 어느 화면에서든 총괄 AI와 대화하고(AX 페이지와 같은 대화), 앱의 알림(이벤트 기록)을 본다.
 const axDock = (() => {
   let started = false, owner = false, open = false, tab = "chat", events = [], error = "", loading = false, pollTimer;
-  let roles = null, rolesError = "", rolesBusy = "";
+  let roles = null, rolesError = "", rolesBusy = "", traces = [], storage = null;
+  const traceDetail = new Map();
   let seen = Number(localStorage.getItem("axAlertsSeen") || 0), current = "home";
   const severityName = { info: "알림", notice: "확인", warning: "주의", critical: "긴급" };
   const counted = (e) => e.severity !== "info" && Number(e.id) > seen;
@@ -62,11 +63,45 @@ const axDock = (() => {
             esc(roles.defaultModel || "기본 모델") + '" value="' + esc(r.modelOverride || "") + '"></label><button type="submit"' + (rolesBusy ? " disabled" : "") + '>모델 저장</button>' +
             (r.modelOverride ? '<button type="button" data-role-default="' + esc(r.id) + '"' + (rolesBusy ? " disabled" : "") + ">기본으로</button>" : "") + "</form>" : "") +
           "</li>";
-      }).join("") + "</ol>";
+      }).join("") + "</ol>" + drawStorage() + drawTraces();
+  }
+  // AI 기록(트레이스): 한 건 = AX 대화 한 차례, 장전 판단 한 번, 보고서 한 편. 펼치면 모델 호출과 도구 단계를 본다.
+  const traceName = { "ax.chat": "AX 대화", "preopen.plan": "장전 판단", report: "보고서", weekly_review: "주간 리뷰", strategy_rules: "전략 변환", backtest_commentary: "백테스트 해설", mcp: "외부 AI 연결" };
+  const usd = (n) => n == null ? "단가 미등록" : "$" + (n < 0.01 ? n.toFixed(4) : n.toFixed(2));
+  function drawTraces() {
+    if (!traces.length) return '<h3 class="dock-sub">최근 AI 기록</h3>' + note("아직 기록된 AI 호출이 없습니다.");
+    return '<h3 class="dock-sub">최근 AI 기록</h3><ol class="dock-traces">' + traces.map((t) => {
+      const d = traceDetail.get(t.id);
+      return '<li class="dock-trace" data-ok="' + String(t.ok !== false && !t.errors) + '"><details data-trace="' + esc(t.id) + '"' + (d ? " open" : "") + "><summary><b>" +
+        esc(traceName[t.name] || t.name) + "</b><small>" + esc(clock(t.startedAt)) + " · " + (t.ok === false || t.errors ? "실패" : "성공") + " · " + (t.ms / 1000).toFixed(1) + "초 · 호출 " +
+        num(t.calls) + (t.steps ? " · 도구 " + num(t.steps) : "") + " · 토큰 " + num(t.inputTokens + t.outputTokens) + " · " + esc(usd(t.costUsd)) + "</small></summary>" +
+        (d === "loading" ? note("불러오는 중…") : d ? '<ul class="dock-trace-steps">' + d.calls.map((c) =>
+          "<li>" + esc(c.task) + " · " + esc(c.model) + " · " + (c.ms / 1000).toFixed(1) + "초 · 입력 " + num(c.inputTokens) + (c.cachedTokens ? "(캐시 " + num(c.cachedTokens) + ")" : "") +
+          " · 출력 " + num(c.outputTokens) + (c.ok ? "" : " · " + esc(c.error || "실패")) + "</li>").join("") +
+          d.spans.map((x) => "<li>도구 · " + esc(x.name) + " · " + (x.ms / 1000).toFixed(1) + "초" + (x.ok ? "" : " · " + esc(x.error || "실패")) + "</li>").join("") + "</ul>" : "") +
+        "</details></li>";
+    }).join("") + "</ol>";
+  }
+  function drawStorage() {
+    if (!storage) return "";
+    const gb = (n) => (Number(n || 0) / 1073741824).toFixed(1) + "GB";
+    const b = storage.lastBackup, disk = storage.disk;
+    return '<p class="dock-storage" data-level="' + esc(disk?.level || "ok") + '">' +
+      (disk ? "디스크 여유 " + esc(disk.freePct) + "% (" + gb(disk.freeBytes) + ") · DB " + gb(disk.dbBytes) : "디스크 확인 대기") + " · " +
+      (storage.registered ? (b ? "R2 백업 " + esc(b.label) : "R2 백업 대기") : "R2 미등록 · 백업 없음") + "</p>";
+  }
+  async function openTrace(id) {
+    if (traceDetail.has(id)) return;
+    traceDetail.set(id, "loading"); drawRoles();
+    try { traceDetail.set(id, await request("/api/ai/traces/" + encodeURIComponent(id))); } catch (e) { traceDetail.delete(id); rolesError = e.message; }
+    drawRoles();
   }
   async function loadRoles() {
     if (!owner || !session) return;
-    try { roles = await request("/api/ai-roles"); rolesError = ""; } catch (e) { rolesError = e.message; }
+    try {
+      [roles, traces, storage] = await Promise.all([request("/api/ai-roles"), request("/api/ai/traces?limit=10"), request("/api/storage")]);
+      rolesError = ""; traceDetail.clear();
+    } catch (e) { rolesError = e.message; }
     if (open && tab === "roles") drawRoles();
   }
   async function saveRole(role, model) {
@@ -129,6 +164,11 @@ const axDock = (() => {
       const b = e.target.closest("button[data-role-default]");
       if (b) void saveRole(b.dataset.roleDefault, null);
     };
+    byId("axDockRoles").addEventListener("toggle", (e) => {
+      const d = e.target.closest?.("details[data-trace]");
+      if (d?.open) void openTrace(d.dataset.trace);
+      else if (d) traceDetail.delete(d.dataset.trace);
+    }, true);
     byId("axDockAlerts").onclick = (e) => {
       const b = e.target.closest("button");
       if (b?.dataset.dockReport) void archiveView.detail("reports", b.dataset.dockReport);
@@ -148,7 +188,7 @@ const axDock = (() => {
   function reset() {
     clearInterval(pollTimer);
     started = false; owner = false; open = false; tab = "chat"; events = []; error = ""; current = "home";
-    roles = null; rolesError = ""; rolesBusy = "";
+    roles = null; rolesError = ""; rolesBusy = ""; traces = []; storage = null; traceDetail.clear();
     byId("axDockChat").replaceChildren();
     byId("axDock").hidden = true;
     byId("axFab").hidden = true;

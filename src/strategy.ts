@@ -15,6 +15,7 @@ import {
 import { buildStrategyPredicate, strategyInstructions, type RuleField } from './strategy-rules.ts';
 import type { Market } from './kis/types.ts';
 import { askModel, objectSchema, textField, type ModelKey } from './model.ts';
+import { withTrace } from './tracing.ts';
 import { riskFlags, type RiskFlag } from './dart.ts';
 import { decisionOutcomes, summarizeFeedback } from './feedback.ts';
 import { aiGate, gateInstruction, gatePicks } from './ai-gate.ts';
@@ -340,7 +341,11 @@ export async function testStrategyDecision(
   };
 }
 
+/** 장전 판단 한 번 = AI 트레이스 하나 (src/tracing.ts). */
 export async function planSession(key: ModelKey, market: Market, day: string, fetcher: typeof fetch = fetch) {
+  return withTrace('preopen.plan', () => planSessionOnce(key, market, day, fetcher), { subject: 'plan:' + market + ':' + day });
+}
+async function planSessionOnce(key: ModelKey, market: Market, day: string, fetcher: typeof fetch) {
   const marker = 'plan-' + market + '-' + day;
   if ((await db.query('SELECT 1 FROM worker_state WHERE key=$1', [marker])).rowCount) return;
   // Hold this session lock across the remote call. Parallel workers do not pay for the same decision twice.

@@ -5,6 +5,7 @@
 import { db } from './db.ts';
 import { credentials, mode } from './config.ts';
 import { setModelRouting } from './model.ts';
+import { recordCall, withTrace } from './tracing.ts';
 import { registerActions, registerTools, AxActionError, type AxAction, type AxTool } from './ax-registry.ts';
 import { reportFormats } from './report-policy.ts';
 
@@ -40,10 +41,8 @@ async function overrides() {
 
 setModelRouting({
   model: async (task, fallback) => (await overrides()).get(roleOf(task)) ?? fallback,
-  record: async (r) => {
-    await db.query('INSERT INTO ai_calls(role,task,model,ms,ok,error,input_tokens,output_tokens) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
-      [roleOf(r.task), r.task, r.model, r.ms, r.ok, r.error ?? null, r.inputTokens ?? null, r.outputTokens ?? null]);
-  },
+  record: async (r) => { await recordCall(roleOf(r.task), r); },
+  trace: (task, run) => withTrace(task, run),
 });
 
 export class RoleError extends Error {}

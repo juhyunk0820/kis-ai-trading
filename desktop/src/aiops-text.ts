@@ -36,19 +36,31 @@ export function sevenDays(rows: UsageRow[], now: Date = new Date()) {
     const list = rows.filter((r) => r.day === d);
     return { day: d, calls: list.reduce((a, r) => a + r.calls, 0), cost: list.some((r) => r.costUsd != null) ? list.reduce((a, r) => a + (r.costUsd ?? 0), 0) : null };
   });
-  const byCost = bars.some((b) => b.cost);
+  const byCost = bars.some((b) => b.cost != null);
   const value = (b: (typeof bars)[number]) => (byCost ? b.cost ?? 0 : b.calls);
   const max = Math.max(...bars.map(value), byCost ? 0.0001 : 1);
   const today = days[6];
   return { byCost, bars: bars.map((b) => ({ ...b, label: b.day === today ? "오늘" : b.day.slice(5).replace("-", "/"), text: byCost ? (b.cost == null ? "—" : usd(b.cost)) : num(b.calls),
     pct: Math.round((value(b) / max) * 100) })) };
 }
-/** Lines removed from `before` and added in `after` (order kept, blank lines skipped). */
+/** Ordered line diff (longest common subsequence): removed and added lines in document order, moved or repeated lines included. */
 export function lineDiff(before: string | null | undefined, after: string | null | undefined) {
-  const a = (before ?? "").split("\n"), b = (after ?? "").split("\n");
-  const had = new Set(a), has = new Set(b);
-  return [...a.filter((l) => !has.has(l) && l.trim()).map((text) => ({ kind: "del" as const, text })),
-    ...b.filter((l) => !had.has(l) && l.trim()).map((text) => ({ kind: "add" as const, text }))];
+  const x = (before ?? "").split("\n"), y = (after ?? "").split("\n");
+  const n = x.length, m = y.length;
+  const L = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out: { kind: "add" | "del"; text: string }[] = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { i++; j++; }
+    else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) out.push({ kind: "add", text: y[j++] });
+    else out.push({ kind: "del", text: x[i++] });
+  }
+  return out;
+}
+/** The version used most recently: prompts can go back to an older version, so this is not always the newest one created. */
+export function latestUsed<T extends { id: string; lastSeen: string }>(list: T[]) {
+  return list.reduce<T | null>((a, v) => (!a || Date.parse(v.lastSeen) > Date.parse(a.lastSeen) ? v : a), null)?.id ?? null;
 }
 /** "2026-12-11 08:30" (Seoul wall time) → ISO with +09:00, or null when empty; undefined when unreadable. */
 export function seoulInput(text: string): string | null | undefined {

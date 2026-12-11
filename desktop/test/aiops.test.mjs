@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {lineDiff, seoulInput, sevenDays, shortVersion, size, todayTotals, usd} from "../src/aiops-text.ts";
+import {latestUsed, lineDiff, seoulInput, sevenDays, shortVersion, size, todayTotals, usd} from "../src/aiops-text.ts";
 
 const now = new Date("2026-12-11T09:00:00Z"); // 18:00 KST
 const row = (day, calls, costUsd, errors = 0) => ({day, role: "supervisor", calls, errors, inputTokens: 0, outputTokens: 0, costUsd, unpriced: 0});
@@ -19,13 +19,18 @@ test("7일 막대는 오늘로 끝나고, 단가가 있으면 비용으로 그�
   assert.equal(w.bars[6].pct, 100);
   assert.equal(w.bars[4].pct, 50);
   assert.equal(w.bars[0].label, "12/05");
+  assert.equal(sevenDays([row("2026-12-11", 2, 0)], now).byCost, true);
   const c = sevenDays([row("2026-12-11", 2, null)], now);
   assert.equal(c.byCost, false);
   assert.equal(c.bars[6].text, "2");
 });
 
 test("버전 차이·표시", () => {
-  assert.deepEqual(lineDiff("a\nb\n\nc", "a\nc\nd"), [{kind: "del", text: "b"}, {kind: "add", text: "d"}]);
+  assert.deepEqual(lineDiff("a\nb\nc", "a\nc\nd"), [{kind: "del", text: "b"}, {kind: "add", text: "d"}]);
+  // Reordered and repeated lines are changes too.
+  assert.ok(lineDiff("rule A\nrule B", "rule B\nrule A").length > 0);
+  assert.deepEqual(lineDiff("x\nx", "x"), [{kind: "del", text: "x"}]);
+  assert.equal(latestUsed([{id: "b", lastSeen: "2026-12-10T00:00:00Z"}, {id: "a", lastSeen: "2026-12-11T00:00:00Z"}]), "a");
   assert.equal(shortVersion("session_candidates@b7c8d9e0f1a2"), "b7c8d9e");
   assert.equal(usd(null), "단가 미등록");
   assert.equal(usd(0.0012), "$0.0012");

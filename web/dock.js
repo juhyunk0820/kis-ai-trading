@@ -212,7 +212,7 @@ const axDock = (() => {
   function page(to) {
     current = to;
     if (!started) return;
-    if (to === "ax" && open) { open = false; show(); }
+    if ((to === "ax" || to === "aiops") && open) { open = false; show(); }
     byId("axFab").hidden = to === "ax";
     if (open) show();
   }

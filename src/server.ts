@@ -338,7 +338,7 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, await storageStatus(r2Config((await credentials()).r2) !== null));
     }
     if (path === '/api/knowledge') {
-      // 지식 저장소: GET 종류별 색인 상태, POST {query, asOf?, kinds?, symbol?} 검색 시험(AI가 쓰는 검색과 같음).
+      // 지식 저장소: GET 종류별 색인 상태, POST {query, asOf?, kinds?, symbol?} 검색 시험(AI의 knowledge_search와 같은 검색, 같은 기본 6개).
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'지식 저장소는 오너 로그인이 필요합니다.'});
       if (method === 'GET') return reply(res, 200, await knowledgeStatus());
       if (method !== 'POST') return reply(res, 405, {error:'조회 또는 검색만 됩니다.'});
@@ -350,7 +350,7 @@ const server = http.createServer(async (req, res) => {
       const kinds = Array.isArray(input?.kinds) ? input.kinds.filter((k: unknown): k is KbKind => typeof k === 'string' && Object.hasOwn(kbKinds, k)) : [];
       const symbol = typeof input?.symbol === 'string' && /^[A-Z0-9.]{1,12}$/.test(input.symbol) ? input.symbol : null;
       const key = mode === 'fixture' ? null : (await credentials()).openai ?? null;
-      return reply(res, 200, { hits: await searchKnowledge({ query, asOf, kinds, symbol, limit: 8 }, key) });
+      return reply(res, 200, { hits: await searchKnowledge({ query, asOf, kinds, symbol, limit: 6 }, key) });
     }
     if (path === '/api/ai-roles') {
       // 담당 AI: 역할별 모델·상태·오늘 호출. POST {role, model|null}로 역할의 모델을 바꾼다(null이면 기본 모델).

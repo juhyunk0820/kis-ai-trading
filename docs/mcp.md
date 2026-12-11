@@ -78,7 +78,7 @@ sequenceDiagram
 | `tools/call` | 도구 실행. 도구가 `{error}`만 돌려주면 `isError: true` |
 | `resources/list` | 앱 데이터 지도 `kis://schema/entities`와 개체 종류별 `kis://schema/entities/<종류>` 13개 |
 | `resources/templates/list` | `kis://entity/{ref}` (기록 한 건과 앞뒤 연결) |
-| `resources/read` | 위 자료를 JSON으로. 없는 자료는 -32002, 잘못된 ref는 -32602. 읽기도 트레이스 `mcp`로 남는다. |
+| `resources/read` | 위 자료를 JSON으로. 없는 자료(ref는 맞지만 기록이 없거나 AI에게 보여 줄 수 없는 자료 포함)는 -32002, 잘못된 ref나 잘못된 % 인코딩은 -32602. 읽기도 트레이스 `mcp`로 남는다. 도구 `entity_get`은 같은 경우 오류 대신 `{found:false}`를 돌려준다. |
 | `prompts/list`, `prompts/get` | 플레이북 6개(주문 경위 추적, 종목 점검, 전략 성과 리뷰, 과거 판단 재현, 하루 운영 점검, 이상 징후 설명). 필수 입력이 빠지면 -32602 |
 | `ping` | 빈 응답 |
 | 알림(id 없는 메시지) | 202, 본문 없음 |
@@ -115,7 +115,7 @@ flowchart TD
 
 내보내지 않는 작업 카드 14종: 주문(`order_place`), 운용 제어(`controls_change`), 위임 한도(`mandate_set`), 제안 수락·무시, 전략 채택·정기 매수 시작·중지, 관심종목 변경, 보고서 일정·발행, 담당 AI 모델, AI 단가 등록.
 
-도구 목록은 등록부에서 만들어지므로, 모듈이 새 조회 도구를 등록하면 MCP에도 자동으로 나타난다. 주문·후보·제안·보고서·알림·의도·전략·보유 종목을 돌려주는 도구 9개의 결과 줄에는 `ref`와 `links`가 붙는다(값은 그대로).
+도구 목록은 등록부에서 만들어지므로, 모듈이 새 조회 도구를 등록하면 MCP에도 자동으로 나타난다. 주문·후보·제안·보고서·알림·의도·전략·보유 종목을 돌려주는 도구 9개의 결과 줄에는 `ref`가 붙고, 이어진 기록이 있으면 `links`도 붙는다(이어진 기록이 없는 줄에는 `links`가 없다. 원래 값은 그대로).
 
 외부 AI에게 처음 시킬 말로는 "kis://schema/entities 자료를 먼저 읽어" 또는 프롬프트 `order_trace`가 좋다.
 
@@ -135,5 +135,5 @@ flowchart TD
 - 설계(docs/design-notes/2026-12-11-llmops.md)에는 "조회 + 카드 초안" 권한이 있었다. 구현은 **조회만** 열었다. 외부 AI가 카드 초안을 만들고 앱에서 오너가 실행하는 방식은 필요해지면 `scope`를 넓혀 추가한다.
 - 설계는 공식 TypeScript SDK를 쓰려 했지만, 도구 호출만 하는 서버라 직접 구현으로 바꿨다.
 - claude.ai 웹 커넥터, ChatGPT, OpenAI 호스티드 MCP는 공개 HTTPS 주소와 OAuth가 필요해서 지금은 연결되지 않는다. 공개하려면 Tailscale Funnel이나 Cloudflare Tunnel과 OAuth 인증을 따로 설계해야 한다.
-- 보고서 본문을 자료로 따로 내보내지는 않는다. `kis://entity/report:<id>`가 앞부분(600자)을, 도구 `report_read`가 본문을 준다.
+- 보고서 본문을 자료로 따로 내보내지는 않는다. `kis://entity/report:<id>`가 앞부분(600자)을, 도구 `report_read`가 본문을 최대 6,000자까지 준다. 더 긴 보고서는 잘린 채로 온다.
 - 테이블 관계를 외부·앱 안 AI가 함께 이해하게 하는 다음 설계(엔티티 카탈로그, ref, 복합 조회, 플레이북을 resources·prompts로 노출)는 [앱 데이터 이해 계층과 MCP 확장 설계](design-notes/2026-12-11-semantic-layer-mcp.md)에 있고, 2026-12-11 구현했다([앱 데이터 이해 계층](semantic-layer.md)). 앱 안의 AI는 MCP를 거치지 않고 같은 층을 직접 부른다.

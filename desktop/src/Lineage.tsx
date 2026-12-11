@@ -33,15 +33,18 @@ const Line = ({ left, right }: { left: string; right: string }) => <View style={
 /** Shows one ref. Starts at `start`; refs inside open in place, with a back button. `inline` hides the title row (inside an order box). */
 export function LineageBox({ session, start, onExpired, inline = false }: { session: Session; start: string; onExpired?: () => void; inline?: boolean }) {
   const [stack, setStack] = useState<{ ref: string; mode: "path" | "replay" }[]>([{ ref: start, mode: "path" }]);
-  const [data, setData] = useState<unknown>(null), [error, setError] = useState("");
+  // 응답은 요청한 ref·모드와 함께 둔다. 모드를 바꾼 직후 이전 모드의 응답이 다른 화면으로 그려지지 않게 한다.
+  const [loaded, setLoaded] = useState<{ key: string; data: unknown } | null>(null), [error, setError] = useState("");
   const gen = useRef(0);
   useEffect(() => { setStack([{ ref: start, mode: "path" }]); }, [start]);
   const top = stack[stack.length - 1];
+  const want = session.base + " " + top.mode + " " + top.ref;
+  const data = loaded && loaded.key === want ? loaded.data : null;
   useEffect(() => {
     const mine = ++gen.current;
-    setData(null); setError("");
+    setError("");
     request<unknown>(session.base, refPath(top.ref, top.mode), session.token)
-      .then((d) => { if (mine === gen.current) setData(d); })
+      .then((d) => { if (mine === gen.current) setLoaded({ key: want, data: d }); })
       .catch((e) => { if (mine !== gen.current) return; if (e instanceof HttpError && e.status === 401) onExpired?.(); setError(e instanceof Error ? e.message : "불러오지 못했습니다."); });
   }, [session.base, session.token, top.ref, top.mode]);
   const open = (ref: string) => setStack((x) => [...x, { ref, mode: "path" }]);

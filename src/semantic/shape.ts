@@ -1,7 +1,7 @@
 // 앱 데이터 이해 계층: 결과 정리(shaper). 기존 조회 도구의 결과 줄마다 ref와 연결(links)을 붙인다.
 // 값은 바꾸지 않고 더하기만 한다. 그래서 AI가 "이 주문의 후보는?"을 다시 찾지 않고 ref로 바로 이어 조회할 수 있다.
 import { setResultShaper } from '../ax-registry.ts';
-import { ref } from './refs.ts';
+import { parseRef, ref } from './refs.ts';
 
 type Row = Record<string, any>;
 const isRow = (x: unknown): x is Row => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -15,7 +15,7 @@ const rules: Record<string, { rows: (result: any) => unknown; tag: (r: Row) => {
   proposals_pending: { rows: (x) => x, tag: (r) => ({ ref: ref('proposal', r.candidateId), links: [ref('candidate', r.candidateId), stock(r)] }) },
   reports_recent: { rows: (x) => x, tag: (r) => ({ ref: ref('report', r.id), links: [] }) },
   report_read: { rows: (x) => (isRow(x) && x.id ? [x] : []), tag: (r) => ({ ref: ref('report', r.id), links: [] }) },
-  events_recent: { rows: (x) => x, tag: (r) => ({ ref: ref('event', r.id), links: [r.subject] }) },
+  events_recent: { rows: (x) => x, tag: (r) => ({ ref: ref('event', r.id), links: [parseRef(r.subject) ? r.subject : null] }) },
   strategy_intents: { rows: (x) => x?.intents, tag: (r) => ({ ref: ref('intent', r.id),
     links: [r.signalId && ref('signal', r.signalId), r.strategyId && ref('strategy', r.strategyId), r.candidateId && ref('candidate', r.candidateId), stock(r)] }) },
   strategies_mine: { rows: (x) => x, tag: (r) => ({ ref: ref('strategy', r.id), links: [] }) },

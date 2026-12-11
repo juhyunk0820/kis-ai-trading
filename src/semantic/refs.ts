@@ -8,6 +8,8 @@ export type Ref = { kind: RefKind; id: string; market?: 'KR' | 'US' };
 
 const numeric = new Set<RefKind>(['signal', 'strategy', 'intent', 'journal', 'chat', 'event']);
 const idPattern = /^[A-Za-z0-9._:-]{1,80}$/;
+/** Stock codes as the universe stores them: 005930, AAPL, BRK-B, BF.B. */
+export const symbolPattern = /^[A-Z0-9][A-Z0-9.-]{0,11}$/;
 
 /** Reads `kind:id` (or `stock:KR:005930`). Returns null for anything else, so callers can answer with a sentence. */
 export function parseRef(raw: unknown): Ref | null {
@@ -19,8 +21,8 @@ export function parseRef(raw: unknown): Ref | null {
   const id = text.slice(at + 1);
   if (!(refKinds as readonly string[]).includes(kind) || !idPattern.test(id)) return null;
   if (kind === 'stock') {
-    const m = /^(KR|US):([A-Z0-9.]{1,12})$/.exec(id);
-    return m ? { kind, id: m[2], market: m[1] as 'KR' | 'US' } : null;
+    const m = /^(KR|US):(.+)$/.exec(id);
+    return m && symbolPattern.test(m[2]) ? { kind, id: m[2], market: m[1] as 'KR' | 'US' } : null;
   }
   if (numeric.has(kind) && !/^\d{1,18}$/.test(id)) return null;
   return { kind, id };

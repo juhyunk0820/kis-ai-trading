@@ -48,7 +48,7 @@
   {
    "id": "Q06",
    "group": "order",
-   "question": "이 주문의 근거가 된 시그널은 며칠 종가 기준이었어?",
+   "question": "가장 최근 주문의 근거가 된 시그널은 며칠 종가 기준이었어?",
    "expectTools": [
     "order_lineage"
    ]
@@ -142,7 +142,7 @@
   {
    "id": "Q17",
    "group": "strategy",
-   "question": "이 전략 예산은 얼마나 쓰고 있어?",
+   "question": "채택한 전략 중 가장 최근 것의 예산은 얼마나 쓰고 있어?",
    "expectTools": [
     "strategy_intents",
     "strategy_360"
@@ -179,7 +179,7 @@
   {
    "id": "Q21",
    "group": "replay",
-   "question": "그 매수 판단 때 이미 알려진 공시가 있었어?",
+   "question": "가장 최근 매수 주문을 판단할 때 이미 알려진 공시가 있었어?",
    "expectTools": [
     "decision_replay"
    ]

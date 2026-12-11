@@ -57,7 +57,7 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
   const [newName, setNewName] = useState("");
   const [created, setCreated] = useState<{ name: string; token: string } | null>(null);
   const [storage, setStorage] = useState<Storage | null>(null);
-  const [catalog, setCatalog] = useState<Catalog | null>(null), [focus, setFocus] = useState(""), [refText, setRefText] = useState(""), [openRef, setOpenRef] = useState("");
+  const [catalog, setCatalog] = useState<Catalog | null>(null), [focus, setFocus] = useState(""), [refText, setRefText] = useState(""), [openRef, setOpenRef] = useState(""), [openSeq, setOpenSeq] = useState(0);
   const [busy, setBusy] = useState(false);
   const expired = useRef(onExpired); expired.current = onExpired;
   // Request generations: a slower, older response never replaces what the owner picked since.
@@ -328,9 +328,9 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
         <Text style={s.small}>ref 형식: 종류:id · 예 order:O-017, candidate:D-024, stock:KR:005930, strategy:3</Text>
         <View style={s.row}>
           <TextInput accessibilityLabel="ref" value={refText} onChangeText={setRefText} maxLength={100} placeholder="order:O-017" placeholderTextColor={theme.muted} style={[s.input, s.flex]} />
-          <Button disabled={!refText.trim()} onPress={() => setOpenRef(refText.trim())}>열기</Button>
+          <Button disabled={!refText.trim()} onPress={() => { setOpenRef(refText.trim()); setOpenSeq((n) => n + 1); }}>열기</Button>
         </View>
-        {!!openRef && <LineageBox session={session} start={openRef} onExpired={() => expired.current()} />}
+        {!!openRef && <LineageBox key={openSeq} session={session} start={openRef} onExpired={() => expired.current()} />}
       </Box>
       <Box title={"개체와 연결 · " + c.entities.length + "종"}>
         <View style={s.kpis}>{c.entities.map((e) => <View key={e.kind} style={[s.item, s.card, focus === e.kind && s.itemOn]}>

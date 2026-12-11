@@ -82,7 +82,8 @@ test('ref: 읽기·쓰기, 잘못된 형식은 null', async () => {
   assert.deepEqual(parseRef('stock:KR:005930'), { kind: 'stock', id: '005930', market: 'KR' });
   assert.deepEqual(parseRef('order:O-017'), { kind: 'order', id: 'O-017' });
   assert.equal(formatRef(parseRef('candidate:INT-5')!), 'candidate:INT-5');
-  for (const bad of ['', 'order', 'nope:1', 'signal:abc', 'stock:005930', 'order:a b', 123, null]) assert.equal(parseRef(bad), null, String(bad));
+  assert.deepEqual(parseRef('stock:US:BRK-B'), { kind: 'stock', id: 'BRK-B', market: 'US' }, 'US share classes the universe stores');
+  for (const bad of ['', 'order', 'nope:1', 'stock:US:-X', 'signal:abc', 'stock:005930', 'order:a b', 123, null]) assert.equal(parseRef(bad), null, String(bad));
 });
 
 test('결과 정리: 기존 도구 결과에 ref와 연결을 더하고 값은 바꾸지 않는다', async () => {
@@ -92,6 +93,8 @@ test('결과 정리: 기존 도구 결과에 ref와 연결을 더하고 값은 �
   const intents = { intents: [{ id: 4, signalId: '9', strategyId: '2', candidateId: null, market: 'US', symbol: 'AAPL' }], allocations: {} };
   assert.deepEqual((shapeResult('strategy_intents', intents) as typeof intents).intents[0],
     { id: 4, signalId: '9', strategyId: '2', candidateId: null, market: 'US', symbol: 'AAPL', ref: 'intent:4', links: ['signal:9', 'strategy:2', 'stock:US:AAPL'] });
+  assert.deepEqual(shapeResult('events_recent', [{ id: 3, subject: 'data:KR' }, { id: 4, subject: 'order:O-1' }]),
+    [{ id: 3, subject: 'data:KR', ref: 'event:3' }, { id: 4, subject: 'order:O-1', ref: 'event:4', links: ['order:O-1'] }], 'only valid refs become links');
   assert.deepEqual(shapeResult('orders_recent', { error: 'x' }), { error: 'x' });
   assert.deepEqual(shapeResult('controls_get', { a: 1 }), { a: 1 });
 });
@@ -125,8 +128,16 @@ test('합성 조회: 시그널부터 체결·결과까지 경위, 종목·전략
       VALUES('O-9',$1,'KR','005930','KRX','buy',3,50400,3,151200,'filled','2026-12-08','2026-12-08T00:01Z')`, [cid]);
     await db.query(`INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES('k1','O-9','2026-12-08T00:02Z','체결','3주 체결')`);
     await db.query(`INSERT INTO signal_outcomes(signal_id,horizon,day,return_pct) VALUES($1,1,'2026-12-08',1.2)`, [g.id]);
-    await db.query(`INSERT INTO disclosures(receipt_no,market,symbol,corp_name,report_name,filer,received_date,severity)
-      VALUES('2026120400001','KR','005930','삼성전자','주요사항보고서','삼성전자','2026-12-04','caution'),('2026121000001','KR','005930','삼성전자','나중 공시','삼성전자','2026-12-10',null)`);
+    await db.query(`INSERT INTO disclosures(receipt_no,market,symbol,corp_name,report_name,filer,received_date,severity,fetched_at)
+      VALUES('2026120400001','KR','005930','삼성전자','주요사항보고서','삼성전자','2026-12-04','caution','2026-12-04T10:00Z'),
+        ('2026121000001','KR','005930','삼성전자','나중 공시','삼성전자','2026-12-10',null,'2026-12-10T10:00Z'),
+        ('2026120700009','KR','005930','삼성전자','판단 뒤에 받은 공시','삼성전자','2026-12-07','caution','2026-12-08T05:00Z')`);
+    // A block filing today: the summary flag follows the order gate's risk rule, not the five-row list.
+    await db.query(`INSERT INTO disclosures(receipt_no,market,symbol,corp_name,report_name,filer,received_date,severity,category)
+      VALUES('2099010100001','KR','005930','삼성전자','횡령 혐의 발생','삼성전자',(now() AT TIME ZONE 'Asia/Seoul')::date,'block','embezzlement')`);
+    await db.query(`INSERT INTO research(id,market,title,summary,source_url,as_of,model_allowed) VALUES('N-1','WORLD','허용 뉴스','요약','https://example.com/1','2026-12-07T00:00Z',true),
+      ('N-2','KR','허용 안 된 자료','비공개','https://example.com/2','2026-12-07T00:00Z',false)`);
+    await db.query(`UPDATE research SET received_at=as_of`);
     // A pre-open AI candidate with no signal, stopped as a proposal.
     await db.query(`INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,source,ai_gate,created_at)
       VALUES('D-1','KR','005930','삼성전자','KRX','2026-12-09','buy',5,50900,'장전 판단','[]','preopen','pass','2026-12-08T23:40Z')`);
@@ -150,7 +161,8 @@ test('합성 조회: 시그널부터 체결·결과까지 경위, 종목·전략
     const sym = await sem.symbol360('KR', '005930') as any;
     assert.equal(sym.name, '삼성전자');
     assert.match(sym.summary, /보유 없음 · 최근 30일 시그널|보유 없음/);
-    assert.match(sym.summary, /주의 공시/);
+    assert.match(sym.summary, /자동매매 제외: 횡령·배임/);
+    assert.equal(sym.autoBuyBlocked[0].label, '횡령·배임');
     assert.equal(sym.candidates[0].ref, 'candidate:D-1', 'only candidates without an order');
     assert.equal(sym.orders[0].ref, 'order:O-9');
 
@@ -162,7 +174,27 @@ test('합성 조회: 시그널부터 체결·결과까지 경위, 종목·전략
     const rp = await sem.decisionReplay('order:O-9') as any;
     assert.equal(rp.decision.ref, 'candidate:' + cid);
     assert.ok(rp.knownThen.closes.every((c: any) => c.day < '2026-12-08'), 'only closes before the decision day');
-    assert.deepEqual(rp.knownThen.disclosures.map((d: any) => d.title), ['주요사항보고서'], 'a later disclosure is not known then');
+    assert.deepEqual(rp.knownThen.disclosures.map((d: any) => d.title), ['주요사항보고서'], 'a later disclosure, or one fetched after the decision, is not known then');
+    assert.deepEqual(rp.knownThen.news.map((n: any) => n.ref), ['news:N-1'], 'WORLD news counts; model_allowed=false does not');
+    const rs = await sem.decisionReplay('signal:' + g.id) as any;
+    assert.equal(rs.knownThen.closes[0].day, '2026-12-05', 'a signal knew its own closing bar');
+    assert.equal(rs.learnedLater.closes[0].day, '2026-12-06');
+    assert.equal((await sem.entityGet('news:N-2') as any).found, false, 'model_allowed=false is never handed to AI');
+    assert.equal((await sem.entityGet('news:N-1') as any).found, undefined);
+
+    // Approval survives live_approvals being cleared: it is read from the order.
+    await db.query(`UPDATE orders SET owner_approved_at='2026-12-08T00:00Z' WHERE id='O-9'`);
+    assert.ok((await sem.orderLineage('order:O-9') as any).steps.some((x: any) => x.step === '실전 승인'));
+    // An owner-adopted signal whose intent the router then held: the intent still finds the SIG- candidate, and held is not a handoff.
+    const { rows: [g2] } = await db.query(`INSERT INTO signals(strategy_id,version,market,symbol,name,side,bar_day,reference_price,quantity,limit_price,trading_date,reason,expires_at,created_at)
+      VALUES($1,1,'KR','005930','삼성전자','buy','2026-12-09',50800,0,50800,'2026-12-10','재돌파','2026-12-11','2026-12-09T08:00Z') RETURNING id::text`, [s.id]);
+    const { rows: [it2] } = await db.query(`INSERT INTO strategy_intents(strategy_id,version,signal_id,mode,market,symbol,name,side,bar_day,trading_date,reference_price,weight_pct,reason,expires_at,status,note,routed_at,created_at)
+      VALUES($1,1,$2,'auto','KR','005930','삼성전자','buy','2026-12-09','2026-12-10',50800,10,'재돌파','2026-12-11','held','이미 채택됨','2026-12-09T23:00Z','2026-12-09T08:01Z') RETURNING id::text`, [s.id, g2.id]);
+    await db.query(`INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,origin,signal_id,created_at)
+      VALUES($1,'KR','005930','삼성전자','KRX','2026-12-10','buy',1,50800,'오너 채택','[]','signal',$2,'2026-12-09T09:00Z')`, ['SIG-' + g2.id, g2.id]);
+    const held = (await sem.orderLineage('intent:' + it2.id) as any).steps.map((x: any) => x.step);
+    assert.ok(held.includes('주문 경로에서 보류') && !held.includes('주문 경로로 넘김'), held.join());
+    assert.ok(held.includes('시그널 채택 후보'), 'candidate found through the signal');
     assert.ok(rp.learnedLater.closes.every((c: any) => c.day >= '2026-12-08'));
     assert.equal(rp.learnedLater.order.ref, 'order:O-9');
 
@@ -195,6 +227,8 @@ test('합성 조회: 시그널부터 체결·결과까지 경위, 종목·전략
     const one = JSON.parse((await call('resources/read', { uri: 'kis://entity/' + encodeURIComponent('order:O-9') })).result.contents[0].text);
     assert.equal(one.ref, 'order:O-9');
     assert.equal((await call('resources/read', { uri: 'kis://nope' })).error.code, -32002);
+    assert.equal((await call('resources/read', { uri: 'kis://entity/order:missing' })).error.code, -32002, 'a missing record');
+    assert.equal((await call('resources/read', { uri: 'kis://entity/order%ZZ' })).error.code, -32602, 'bad percent encoding');
     const prompts = (await call('prompts/list')).result.prompts;
     assert.equal(prompts.length, 6);
     assert.equal((await call('prompts/get', { name: 'symbol_check' })).error.code, -32602, 'required argument');

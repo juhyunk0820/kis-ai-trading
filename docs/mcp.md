@@ -125,3 +125,4 @@ flowchart TD
 - 설계는 공식 TypeScript SDK를 쓰려 했지만, 도구 호출만 하는 서버라 직접 구현으로 바꿨다.
 - claude.ai 웹 커넥터, ChatGPT, OpenAI 호스티드 MCP는 공개 HTTPS 주소와 OAuth가 필요해서 지금은 연결되지 않는다. 공개하려면 Tailscale Funnel이나 Cloudflare Tunnel과 OAuth 인증을 따로 설계해야 한다.
 - 자료(resources)와 프롬프트(prompts)는 비워 두었다. 보고서 본문을 자료로 내보내는 것은 후보다.
+- 테이블 관계를 외부·앱 안 AI가 함께 이해하게 하는 다음 설계(엔티티 카탈로그, ref, 복합 조회, 플레이북을 resources·prompts로 노출)는 [앱 데이터 이해 계층과 MCP 확장 설계](design-notes/2026-12-11-semantic-layer-mcp.md)에 있다. 아직 구현 전이다.

@@ -25,6 +25,7 @@
 | 12-08 | [AX 총괄 AI와 주문 체계 재설계](design-notes/2026-12-08-ax-supervisor-orders.md) ([PDF](design-notes/2026-12-08-ax-supervisor-orders.pdf)) | 자율·지시·제안 주문 분류, 위임 한도, 총괄 AI와 담당 AI, 연결 구조 | 1~6단계 전부 구현 (#38~#40, #44, #47, #48). [주문 분류](order-classes.md), [AX 연결 기반](ax-connection.md) |
 | 12-08 | [남은 작업과 개선 방향](design-notes/2026-12-08-roadmap-perf.md) | 배포 시간, 성능, AX 방향 비교, 권장 순서 | 화면 갱신 최적화(#67), 홈 정리(#68), 업종 흐름(#69). 남은 것: 아래 "다음 후보" |
 | 12-11 | [AX에 LLMOps 적용 설계](design-notes/2026-12-11-llmops.md) ([PDF](design-notes/2026-12-11-llmops.pdf)) | AI 호출 기록, 프롬프트 버전, 평가, 그림자 운영과 승격, RAG 지식 저장소, 앱 전용 MCP, 저장소·R2 백업 | 1~3단계와 RAG·MCP·R2 백업 구현 (#76, #78, #79, #81). [AI 운영 문서](llmops.md). 남은 것: 4~7단계 |
+| 12-11 | [앱 데이터 이해 계층과 MCP 확장 설계](design-notes/2026-12-11-semantic-layer-mcp.md) ([PDF](design-notes/2026-12-11-semantic-layer-mcp.pdf)) | 테이블 관계를 AI가 이해하게 하는 공통 계층(엔티티 카탈로그, ref, 복합 조회, 플레이북), MCP는 그 문 하나, 중복 정리, 화면 반영 | 설계만 (구현 전) |
 
 ## 화면 시안
 

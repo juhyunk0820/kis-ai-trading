@@ -17,6 +17,7 @@ const titles = {
   journal: "거래 일지",
   ax: "AX·보고서",
   account: "운영·계좌",
+  aiops: "AI 운영",
 };
 const modes = {
   fixture: "검증용 합성 계좌",
@@ -232,6 +233,7 @@ function signOut() {
   watchlistView.reset();
   gurusView.reset();
   disclosuresView.reset();
+  aiOpsView.reset();
   calendarView.reset();
   marketView.reset();
   archiveView.reset();
@@ -368,7 +370,7 @@ async function refresh() {
   }
 }
 // Renewal IA: pages are grouped under the six top-level menus.
-const ownerPages = new Set(["signals", "recommended", "strategy", "lab", "library", "watchlist"]);
+const ownerPages = new Set(["signals", "recommended", "strategy", "lab", "library", "watchlist", "aiops"]);
 // Pages that draw their own section instead of the shared data/actions area.
 const ownSection = new Set([...ownerPages, "gurus", "disclosures", "calendar"]);
 const menuGroups = [
@@ -377,7 +379,7 @@ const menuGroups = [
   ["전략", ["recommended", "lab", "library", "strategy"]],
   ["시장", ["markets", "watchlist", "calendar", "disclosures", "gurus"]],
   ["내 투자", ["portfolio", "assets", "journal", "ax"]],
-  ["설정", ["account"]],
+  ["설정", ["account", "aiops"]],
 ];
 // Sidebar groups fold away so the menu fits without scrolling. Hovering a group header opens it for a moment;
 // clicking it pins it open (kept across visits) or folds it again. The group of the current page opens on its own
@@ -480,6 +482,7 @@ function navigate(to) {
   byId("gurus").hidden = page !== "gurus";
   byId("disclosures").hidden = page !== "disclosures";
   byId("calendar").hidden = page !== "calendar";
+  byId("aiops").hidden = page !== "aiops";
   byId("data").hidden = ownSection.has(page);
   byId("actions").hidden = ownSection.has(page);
   if (page === "strategy") strategyEditor.open();
@@ -490,6 +493,7 @@ function navigate(to) {
   if (page === "gurus") gurusView.open();
   if (page === "disclosures") disclosuresView.open();
   if (page === "calendar") calendarView.open();
+  if (page === "aiops") aiOpsView.open();
   drawData();
   drawActions();
 }

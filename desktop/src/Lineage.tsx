@@ -38,7 +38,7 @@ export function LineageBox({ session, start, onExpired, inline = false }: { sess
   const gen = useRef(0);
   useEffect(() => { setStack([{ ref: start, mode: "path" }]); }, [start]);
   const top = stack[stack.length - 1];
-  const want = session.base + " " + top.mode + " " + top.ref;
+  const want = session.base + " " + session.token + " " + top.mode + " " + top.ref;
   const data = loaded && loaded.key === want ? loaded.data : null;
   useEffect(() => {
     const mine = ++gen.current;

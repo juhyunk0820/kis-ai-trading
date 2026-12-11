@@ -5,6 +5,8 @@ import {planeDisabled,planeEnabled} from "./icons";
 import {request,type Answer,type Session,HttpError} from "./connection";
 import {Button} from "./controls";
 import {ArchiveMarkdown} from "./ArchiveView";
+import {LineageBox} from "./Lineage";
+import {refsIn} from "./lineage-text";
 
 // 보내기 종이비행기는 PNG로 굽는다(scripts/icons.mjs): Windows가 SVG data URL의 투명한 곳에 남은 화면을 비춘다.
 const enabledPlane=planeEnabled,disabledPlane=planeDisabled;
@@ -43,6 +45,12 @@ export function ChatView({session,owner,onOpenReport,compact=false,context}:{ses
   const navigation=useRef(0),listVersion=useRef(0),drafts=useRef(new Map<string,string>()),tickets=useRef(new Map<string,{q:string;id:string}>());
   const transcript=useRef<ScrollView>(null),atBottom=useRef(true),forceBottom=useRef(true);
   const {width}=useWindowDimensions();
+  // 답변 속 ref(order:O-017 등)를 누르면 그 답변 아래에 경위·기록을 펼친다(웹은 같은 버튼이 상세 창을 연다).
+  const [opened,setOpened]=useState<{turn:string;ref:string}|null>(null);
+  // 추천 질문(플레이북): 누르면 입력칸에 넣고, 보내기는 오너가 누른다.
+  const [chips,setChips]=useState<{name:string;title:string;chip:string}[]>([]);
+  useEffect(()=>{if(!owner)return;request<{playbooks:{name:string;title:string;chip:string}[]}>(session.base,"/api/semantic/playbooks",session.token)
+    .then(r=>{if(mounted.current)setChips(r.playbooks);}).catch(()=>{});},[owner,session.base,session.token]);
   const read=useCallback(async(id:string,version:number,before?:string,passive=false)=>{
     if(!owner)return;
     const valid=()=>mounted.current && navigation.current===version && currentRef.current===id;
@@ -161,6 +169,9 @@ export function ChatView({session,owner,onOpenReport,compact=false,context}:{ses
               <ArchiveMarkdown blocks={t.blocks} fallback={t.answer}/>}
             {t.status==="failed" && <Text style={s.error}>답변 실패</Text>}
             {t.sources?.map(source=><Text key={source.id} selectable style={s.meta}>근거 · {source.label} · {source.id}</Text>)}
+            {owner && refsIn(t.answer).length>0 && <View style={s.refs}>{refsIn(t.answer).slice(0,8).map(r=>
+              <Button key={r} secondary selected={opened?.turn===t.id && opened.ref===r} onPress={()=>setOpened(o=>o?.turn===t.id && o.ref===r?null:{turn:t.id,ref:r})}>{r}</Button>)}</View>}
+            {opened?.turn===t.id && <View style={s.opened}><LineageBox session={session} start={opened.ref}/></View>}
             {t.action && <ActionCard action={t.action} owner={owner} busy={busy} selected={selected[t.action.id]??[]}
               password={passwords[t.action.id]??""} onPassword={value=>{const id=t.action!.id;setPasswords(old=>({...old,[id]:value}));}}
               onToggle={item=>{
@@ -175,6 +186,8 @@ export function ChatView({session,owner,onOpenReport,compact=false,context}:{ses
         </View>)}
       </ScrollView>
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+      {owner && chips.length>0 && <View style={s.refs} accessibilityLabel="추천 질문">{chips.map(c=>
+        <Button key={c.name} secondary disabled={busy} onPress={()=>edit(c.chip)}>{c.title}</Button>)}</View>}
       <View style={s.composer}>
         <TextInput accessibilityLabel="AX 메시지" editable={!busy} value={question} onChangeText={edit}
           style={s.input} placeholder="계좌에 대해 물어보세요" placeholderTextColor={theme.muted} multiline maxLength={3000}/>
@@ -221,6 +234,8 @@ function ActionCard({action,owner,busy,selected,password,onPassword,onToggle,onA
 }
 
 const s=StyleSheet.create({
+  refs:{flexDirection:"row",flexWrap:"wrap",gap:6,marginTop:4},
+  opened:{marginTop:6,padding:8,borderWidth:1,borderColor:theme.border,borderRadius:8,backgroundColor:theme.panel},
   layout:{flexDirection:"row",gap:12},stacked:{flexDirection:"column"},full:{width:"100%"},
   compactLayout:{flex:1,flexDirection:"column"},compactRoom:{borderWidth:0,padding:0,backgroundColor:"transparent"},
   compactHeading:{fontSize:14,color:theme.muted,flex:1},compactTranscript:{flex:1,maxHeight:undefined},

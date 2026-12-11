@@ -11,6 +11,9 @@ import './ai-roles.ts';
 import './report-plans.ts';
 import './adoption.ts';
 import './schedule-strategy.ts';
+import './knowledge.ts';
+import './tracing.ts';
+import './backup.ts';
 
 export const cardPrefix = 'card_';
 const maxOutput = 12_000;

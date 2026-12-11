@@ -145,3 +145,37 @@ export async function askModelWithTools(
     }
   }
 }
+
+export const embeddingModel = 'text-embedding-3-small';
+export const embeddingDims = 1536;
+/** Embeddings for the knowledge store (src/knowledge.ts). Same key and recorder as answers; bodies are not stored. */
+export function embedTexts(key: ModelKey, task: string, texts: string[], fetcher: typeof fetch = fetch): Promise<number[][]> {
+  const run = async () => {
+    const started = Date.now();
+    const record = (r: Omit<ModelCallRecord, 'task' | 'model' | 'ms'>) =>
+      routing?.record({ task, model: embeddingModel, ms: Date.now() - started, ...r }).catch(() => {});
+    try {
+      const result = await fetcher('https://api.openai.com/v1/embeddings', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(60_000),
+        headers: { Authorization: 'Bearer ' + key.apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: embeddingModel, input: texts, dimensions: embeddingDims }),
+      });
+      if (!result.ok) {
+        const error = await result.json().catch(() => null);
+        throw new ModelRequestError(result.status, error?.error?.code);
+      }
+      const r = await result.json();
+      const data = Array.isArray(r.data) ? [...r.data].sort((a, b) => a.index - b.index) : [];
+      if (data.length !== texts.length || data.some((d) => !Array.isArray(d.embedding) || d.embedding.length !== embeddingDims))
+        throw Error('임베딩 결과 형식이 올바르지 않습니다.');
+      await record({ ok: true, inputTokens: r.usage?.prompt_tokens ?? r.usage?.total_tokens, outputTokens: 0 });
+      return data.map((d) => d.embedding as number[]);
+    } catch (e) {
+      await record({ ok: false, error: e instanceof Error ? e.message.slice(0, 200) : '오류' });
+      throw e;
+    }
+  };
+  return routing?.trace ? routing.trace(task, run) : run();
+}

@@ -128,6 +128,12 @@ docker compose start app gateway
 
 (`docker compose` 명령은 `./ops/Stack.ps1`이 쓰는 것과 같은 프로젝트 이름·환경 변수로 실행한다.)
 
+### 지식 저장소(RAG)와 DB 이미지
+
+- DB 컨테이너는 `pgvector/pgvector:0.8.7-pg17-bookworm`이다. 공식 `postgres:17-bookworm`에 pgvector만 더한 이미지라 데이터 형식과 정렬 규칙이 같아서 기존 `postgres-data` 볼륨을 그대로 쓴다. 이미지가 바뀌면 `docker compose up`이 DB 컨테이너만 새로 만든다(데이터 유지).
+- 서버가 30분마다 보고서, 모델 사용이 허용된 뉴스, 공시, 매매 일지, 지난 AX 대화를 조각으로 나눠 색인한다. OpenAI 키가 있으면 조각마다 `text-embedding-3-small` 임베딩을 붙인다(한 번에 최대 512조각).
+- pgvector가 없는 DB(예: 이전 이미지)에서도 앱은 그대로 돌고, 검색은 키워드(글자 두 개 묶음)만 쓴다. AX에 "지식 저장소 상태"를 물으면 의미 검색 가능 여부가 보인다.
+
 ### 외부 AI 연결 (앱 전용 MCP 서버)
 
 - 앱 서버의 `/mcp`가 MCP(Streamable HTTP, JSON 응답, 세션 없음) 서버다. AX 총괄 AI가 쓰는 조회 도구를 그대로 내보내고, 주문·설정을 바꾸는 카드는 내보내지 않는다.

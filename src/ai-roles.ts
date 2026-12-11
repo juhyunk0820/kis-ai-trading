@@ -15,7 +15,10 @@ export const roles = [
   { id: 'report', label: '보고서 AI', does: '정기·즉시 보고서와 평가서의 해석을 씁니다.', when: '보고서 일정마다, 또는 오너가 발행할 때' },
   { id: 'weekly_review', label: '주간 리뷰 AI', does: '전략 성적을 보고 수정안을 제안합니다. 오너가 승인해야 새 버전이 됩니다.', when: '한 주의 마지막 거래일 뒤' },
   { id: 'strategy_lab', label: '전략 연구 AI', does: '문장을 전략 규칙으로 바꾸고 백테스트 결과를 해설합니다.', when: '오너가 전략을 만들거나 해설을 요청할 때' },
+  { id: 'knowledge', label: '지식 저장소', does: '보고서·뉴스·공시·일지·지난 대화를 조각으로 나눠 임베딩하고, 질문과 비슷한 조각을 찾습니다. 모델은 text-embedding-3-small로 고정입니다.', when: '30분마다 새 글 색인, AI가 knowledge_search를 쓸 때' },
 ] as const;
+/** Roles whose model cannot be changed (the knowledge store's vectors depend on one embedding model). */
+export const fixedRoles = new Set(['knowledge']);
 export type RoleId = (typeof roles)[number]['id'] | 'other';
 const taskRoles: Record<string, RoleId> = {
   ax_answer: 'supervisor',
@@ -27,6 +30,8 @@ const taskRoles: Record<string, RoleId> = {
   weekly_review: 'weekly_review',
   strategy_rules: 'strategy_lab',
   backtest_commentary: 'strategy_lab',
+  kb_embed: 'knowledge',
+  kb_query: 'knowledge',
 };
 export const roleOf = (task: string): RoleId => taskRoles[task] ?? 'other';
 export const modelPattern = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -49,6 +54,7 @@ export class RoleError extends Error {}
 /** Sets (or, with null, clears) a role's model. */
 export async function setRoleModel(role: unknown, model: unknown) {
   if (!roles.some((r) => r.id === role)) throw new RoleError('없는 담당 AI입니다.');
+  if (fixedRoles.has(role as string)) throw new RoleError('지식 저장소는 임베딩 모델이 고정이라 바꿀 수 없습니다.');
   if (model !== null && (typeof model !== 'string' || !modelPattern.test(model))) throw new RoleError('모델 이름은 영문·숫자·.-_: 64자 이내입니다.');
   await db.query(`INSERT INTO ai_roles(role,model,updated_at) VALUES($1,$2,now())
     ON CONFLICT(role) DO UPDATE SET model=EXCLUDED.model,updated_at=now()`, [role, model]);
@@ -78,7 +84,8 @@ export async function roleStatus() {
     ready: mode === 'fixture' || !!defaultModel,
     roles: list.map((r) => ({
       ...r,
-      model: models.get(r.id) ?? defaultModel,
+      model: fixedRoles.has(r.id) ? 'text-embedding-3-small' : models.get(r.id) ?? defaultModel,
+      fixed: fixedRoles.has(r.id),
       modelOverride: models.get(r.id) ?? null,
       state: state[r.id as RoleId] ?? null,
       last: last.find((x) => x.role === r.id) ?? null,
@@ -100,7 +107,7 @@ const roleModelSet: AxAction<{ role: string; model?: string; use_default?: boole
   input: {
     type: 'object',
     properties: {
-      role: { type: 'string', enum: roles.map((r) => r.id), description: roles.map((r) => r.id + '=' + r.label).join(', ') },
+      role: { type: 'string', enum: roles.filter((r) => !fixedRoles.has(r.id)).map((r) => r.id), description: roles.map((r) => r.id + '=' + r.label).join(', ') },
       model: { type: 'string', maxLength: 64, pattern: modelPattern.source, description: '모델 이름. 예: gpt-5.2' },
       use_default: { type: 'boolean', description: 'true면 등록된 키의 기본 모델로 되돌림' },
     },

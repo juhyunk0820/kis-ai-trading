@@ -52,10 +52,10 @@ const axDock = (() => {
       '<ol class="dock-roles">' + roles.roles.map((r) => {
         const last = r.last;
         const lastText = last ? clock(last.at) + " · " + (last.ok ? "성공" : "실패") + " · " + (last.ms / 1000).toFixed(1) + "초" + (last.ok ? "" : " · " + (last.error || "")) : "아직 호출 없음";
-        const editable = r.id !== "other";
+        const editable = r.id !== "other" && !r.fixed;
         return '<li class="dock-role" data-ok="' + (last ? String(last.ok) : "none") + '"><div class="dock-role-head"><b>' + esc(r.label) + "</b>" +
           (r.state ? "<span>" + esc(r.state) + "</span>" : "") + "</div><p>" + esc(r.does) + "</p>" +
-          "<small>언제 · " + esc(r.when) + "</small><small>모델 · " + esc(r.model || (roles.simulated ? "합성 계좌 · AI 호출 없음" : "키 등록 대기")) + (r.modelOverride ? "" : " (기본)") + "</small>" +
+          "<small>언제 · " + esc(r.when) + "</small><small>모델 · " + esc(r.model || (roles.simulated ? "합성 계좌 · AI 호출 없음" : "키 등록 대기")) + (r.modelOverride || r.fixed ? "" : " (기본)") + "</small>" +
           "<small>마지막 · " + esc(lastText) + "</small>" +
           "<small>오늘 · 호출 " + num(r.today.calls) + "회" + (r.today.errors ? " · 실패 " + num(r.today.errors) + "회" : "") +
           " · 토큰 " + num(r.today.inputTokens + r.today.outputTokens) + "</small>" +

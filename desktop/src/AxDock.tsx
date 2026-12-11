@@ -18,7 +18,7 @@ const stamp = (v: string) => new Date(v).toLocaleString("ko-KR", { timeZone: "As
 const icon = axBot;
 
 export type AiRole = {
-  id: string; label: string; does: string; when: string; model: string | null; modelOverride: string | null; state: string | null;
+  id: string; label: string; does: string; when: string; model: string | null; modelOverride: string | null; state: string | null; fixed?: boolean;
   last: { at: string; ok: boolean; ms: number; error: string | null } | null;
   today: { calls: number; errors: number; inputTokens: number; outputTokens: number };
 };
@@ -51,10 +51,10 @@ function RolesTab({ session, owner }: { session: Session; owner: boolean }) {
         <View style={s.roleHead}><Text style={s.title}>{r.label}</Text>{!!r.state && <Text style={s.state}>{r.state}</Text>}</View>
         <Text style={s.does}>{r.does}</Text>
         <Text style={s.meta}>언제 · {r.when}</Text>
-        <Text style={s.meta}>모델 · {r.model ?? (status.simulated ? "합성 계좌 · AI 호출 없음" : "키 등록 대기")}{r.modelOverride ? "" : " (기본)"}</Text>
+        <Text style={s.meta}>모델 · {r.model ?? (status.simulated ? "합성 계좌 · AI 호출 없음" : "키 등록 대기")}{r.modelOverride || r.fixed ? "" : " (기본)"}</Text>
         <Text selectable style={s.meta}>마지막 · {lastText}</Text>
         <Text style={s.meta}>오늘 · 호출 {num(r.today.calls)}회{r.today.errors ? " · 실패 " + num(r.today.errors) + "회" : ""} · 토큰 {num(r.today.inputTokens + r.today.outputTokens)}</Text>
-        {r.id !== "other" && <View style={s.roleModel}>
+        {r.id !== "other" && !r.fixed && <View style={s.roleModel}>
           <TextInput accessibilityLabel={r.label + " 모델"} placeholder={status.defaultModel ?? "기본 모델"} placeholderTextColor={theme.muted}
             value={drafts[r.id] ?? ""} onChangeText={(v) => setDrafts({ ...drafts, [r.id]: v })} autoCapitalize="none" autoCorrect={false}
             maxLength={64} style={s.input} />

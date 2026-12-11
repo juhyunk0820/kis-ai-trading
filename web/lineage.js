@@ -101,7 +101,7 @@ const lineageView = (() => {
   /** Turns ref text (order:O-017, stock:KR:005930) inside rendered answers into buttons that open the record. */
   function linkify(root) {
     if (!root) return;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest("button, a, code, pre") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest("button, a, pre") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
     const nodes = [];
     while (walker.nextNode()) { refPattern.lastIndex = 0; if (refPattern.test(walker.currentNode.nodeValue)) nodes.push(walker.currentNode); }
     for (const node of nodes) {

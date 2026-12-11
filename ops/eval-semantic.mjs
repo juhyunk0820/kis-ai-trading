@@ -34,6 +34,8 @@ const schema = { type: 'object', properties: { answer: { type: 'string' }, evide
   required: ['answer', 'evidence'], additionalProperties: false };
 
 const results = [];
+// 실제로 요청에 실린 모델(역할별 모델 지정이 있으면 key.model과 다를 수 있다).
+const models = new Set();
 for (const q of questions) {
   const called = [];
   let bytes = 0, rounds = 0, inputTokens = 0, outputTokens = 0;
@@ -41,6 +43,7 @@ for (const q of questions) {
   const fetcher = async (url, init) => {
     const res = await fetch(url, init);
     rounds++;
+    try { const m = JSON.parse(init?.body ?? '{}').model; if (m) models.add(m); } catch {}
     try { const u = (await res.clone().json()).usage; inputTokens += u?.input_tokens ?? 0; outputTokens += u?.output_tokens ?? 0; } catch {}
     return res;
   };
@@ -51,8 +54,9 @@ for (const q of questions) {
     try { result = tools.some((t) => t.name === name) ? await runTool(name, raw, ctx) : { error: '사용할 수 없는 도구입니다: ' + name }; } catch { result = { error: '도구를 실행하지 못했습니다: ' + name }; }
     called.push(name);
     const text = JSON.stringify({ sourceId: 'T-' + called.length, result });
-    bytes += Math.min(text.length, 12_000);
-    return text.length > 12_000 ? text.slice(0, 12_000) + ' …(잘림)' : text;
+    const returned = text.length > 12_000 ? text.slice(0, 12_000) + ' …(잘림)' : text;
+    bytes += Buffer.byteLength(returned, 'utf8');
+    return returned;
   };
   const started = Date.now();
   let answer = '', error = null;
@@ -68,7 +72,7 @@ for (const q of questions) {
 
 const avg = (f) => Math.round(results.reduce((s, r) => s + f(r), 0) / Math.max(results.length, 1) * 10) / 10;
 const summary = {
-  mode: baseline ? 'baseline' : 'now', model: key.model, at: new Date().toISOString(), questions: results.length,
+  mode: baseline ? 'baseline' : 'now', models: [...models], mixedModels: models.size > 1, at: new Date().toISOString(), questions: results.length,
   hitRate: Math.round(results.filter((r) => r.hit).length / Math.max(results.length, 1) * 1000) / 10,
   avgToolCalls: avg((r) => r.toolCalls), avgRounds: avg((r) => r.rounds), avgInputTokens: avg((r) => r.inputTokens),
   avgOutputTokens: avg((r) => r.outputTokens), avgMs: avg((r) => r.ms), errors: results.filter((r) => r.error).length,

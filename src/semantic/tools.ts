@@ -29,7 +29,7 @@ const symbol360Tool: AxTool<{ symbol: string; market?: 'KR' | 'US' }> = {
   name: 'symbol_360',
   description: '종목 하나에 대해 앱이 가진 것을 한 번에 돌려줍니다: 시세, 보유, 관심 종목, 최근 일봉, 30일 시그널, 진행 중 의도, 주문 안 된 후보, 주문, 공시(자동매매 제외 여부), 알림과 한 줄 요약.',
   input: { type: 'object', properties: {
-    symbol: { type: 'string', maxLength: 12, pattern: '^[A-Z0-9.]{1,12}$', description: '종목 코드 (예: 005930, AAPL)' },
+    symbol: { type: 'string', maxLength: 12, pattern: '^[A-Z0-9][A-Z0-9.-]{0,11}$', description: '종목 코드 (예: 005930, AAPL)' },
     market: { type: 'string', enum: ['KR', 'US'], description: '비우면 6자리 숫자는 KR, 나머지는 US' },
   }, required: ['symbol'], additionalProperties: false },
   ownerOnly: true,

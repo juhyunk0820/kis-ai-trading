@@ -2,7 +2,8 @@
 // 모두 읽기 전용이다. 결과의 각 줄에는 ref가 붙어 있어 다음 조회(entity_get, order_lineage …)로 이어갈 수 있다.
 import { db } from '../db.ts';
 import { entities, entity, type Entity } from './entities.ts';
-import { formatRef, parseRef, ref, type Ref } from './refs.ts';
+import { formatRef, parseRef, ref, symbolPattern, type Ref } from './refs.ts';
+import { riskFlags } from '../dart.ts';
 
 type Row = Record<string, any>;
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v == null ? null : String(v));
@@ -34,6 +35,8 @@ export async function entityGet(raw: unknown) {
   const { rows: [found] } = await db.query(`SELECT to_jsonb(t) AS row FROM ${e.table} t WHERE ${where.sql}`, where.args);
   if (!found) return { ref: formatRef(r), found: false, note: `${e.label}을(를) 찾지 못했습니다.` };
   const row = found.row as Row;
+  // 자료 저장소 규칙: model_allowed=false 자료는 AI 판단에 쓰지 않는다. 이 결과는 AX·외부 AI에게 가므로 없는 것으로 답한다.
+  if (row.model_allowed === false) return { ref: formatRef(r), found: false, note: `${e.label}은(는) AI에게 보여 줄 수 없는 자료입니다.` };
   const links: { ref: string; about: string }[] = [];
   for (const l of e.links) {
     const [table, column] = l.via.split('.');
@@ -69,6 +72,8 @@ async function resolveAnchor(r: Ref) {
   else if (r.kind === 'intent') {
     const { rows: [i] } = await db.query('SELECT id::text,signal_id::text,candidate_id FROM strategy_intents WHERE id=$1', [r.id]);
     if (i) { intent = i.id; signal = i.signal_id; candidate = i.candidate_id; }
+    // 경로로 넘기기 전에 오너가 시그널을 직접 채택하면 후보(SIG-…)는 시그널에만 이어지고 intent.candidate_id는 비어 있다.
+    if (!candidate && signal) candidate = (await db.query('SELECT id FROM candidates WHERE signal_id=$1 ORDER BY created_at LIMIT 1', [signal])).rows[0]?.id ?? null;
   } else if (r.kind === 'signal') {
     signal = r.id;
     candidate = (await db.query(
@@ -106,7 +111,11 @@ export async function orderLineage(raw: unknown) {
     if (i) {
       steps.push({ at: iso(i.createdAt), step: '매매 의도', ref: 'intent:' + i.id,
         summary: `${i.mode === 'auto' ? '자동 실행' : '알림'} 전략의 의도 · 상태 ${i.status}${i.weightPct != null ? ' · 예산 비중 ' + i.weightPct + '%' : ''}${i.note ? ' · ' + i.note : ''}` });
-      if (i.routedAt) steps.push({ at: iso(i.routedAt), step: '주문 경로로 넘김', ref: 'intent:' + i.id, summary: i.status === 'proposed' ? '제안으로 넘겼습니다.' : '주문 후보로 넘겼습니다.' });
+      if (i.routedAt) {
+        // 라우터는 보류할 때도 routed_at을 남긴다. 보류는 넘김이 아니다.
+        if (i.status === 'held') steps.push({ at: iso(i.routedAt), step: '주문 경로에서 보류', ref: 'intent:' + i.id, summary: i.note || '예산·보유 한도 등으로 후보를 만들지 않았습니다.' });
+        else steps.push({ at: iso(i.routedAt), step: '주문 경로로 넘김', ref: 'intent:' + i.id, summary: i.status === 'proposed' ? '제안으로 넘겼습니다.' : '주문 후보로 넘겼습니다.' });
+      }
     }
   }
   if (a.candidate) {
@@ -122,9 +131,11 @@ export async function orderLineage(raw: unknown) {
         steps.push({ at: iso(prop.createdAt), step: '제안(오너 확인 대기)', ref: 'proposal:' + cand.id, summary: `${prop.code}: ${prop.reason}` });
         if (prop.decidedAt) steps.push({ at: iso(prop.decidedAt), step: prop.status === 'accepted' ? '제안 수락' : '제안 넘김', ref: 'proposal:' + cand.id, summary: '' });
       }
-      const { rows: [ap] } = await db.query('SELECT approved_at AS "approvedAt" FROM live_approvals WHERE candidate_id=$1', [cand.id]);
-      if (ap) steps.push({ at: iso(ap.approvedAt), step: '실전 승인', ref: 'candidate:' + cand.id, summary: '오너가 비밀번호로 승인했습니다.' });
-      ord = (await db.query(`SELECT id,status,quantity,filled,price::float8,created_at AS "createdAt",updated_at AS "updatedAt" FROM orders WHERE candidate_id=$1`, [cand.id])).rows[0];
+      ord = (await db.query(`SELECT id,status,quantity,filled,price::float8,owner_approved_at AS "approvedAt",created_at AS "createdAt",updated_at AS "updatedAt" FROM orders WHERE candidate_id=$1`, [cand.id])).rows[0];
+      // 주문이 있으면 주문에 남은 승인 시각을 쓴다(live_approvals는 실전 전환 때 비워진다). 주문 전이면 live_approvals를 본다.
+      const approvedAt = ord ? ord.approvedAt
+        : (await db.query('SELECT approved_at AS "approvedAt" FROM live_approvals WHERE candidate_id=$1', [cand.id])).rows[0]?.approvedAt;
+      if (approvedAt) steps.push({ at: iso(approvedAt), step: '실전 승인', ref: 'candidate:' + cand.id, summary: '오너가 비밀번호로 승인했습니다.' });
       if (ord) {
         steps.push({ at: iso(ord.createdAt), step: '주문', ref: 'order:' + ord.id, summary: `${ord.quantity}주 @${ord.price} · 상태 ${ord.status} · 체결 ${ord.filled}주` });
         const { rows: js } = await db.query('SELECT id::text,event,detail,occurred_at AS "occurredAt" FROM journal WHERE order_id=$1 ORDER BY occurred_at LIMIT 20', [ord.id]);
@@ -160,7 +171,7 @@ export async function orderLineage(raw: unknown) {
 
 /** Everything the app holds about one stock, in one answer, with a one-line summary for screens. */
 export async function symbol360(market: string, symbol: string) {
-  if (!/^(KR|US)$/.test(market) || !/^[A-Z0-9.]{1,12}$/.test(symbol)) throw new SemanticError('시장(KR|US)과 종목 코드가 필요합니다.');
+  if (!/^(KR|US)$/.test(market) || !symbolPattern.test(symbol)) throw new SemanticError('시장(KR|US)과 종목 코드가 필요합니다.');
   const one = async (sql: string) => (await db.query(sql, [market, symbol])).rows;
   const [inst] = await one('SELECT name,exchange FROM instruments WHERE market=$1 AND symbol=$2');
   const [quote] = await one('SELECT name,price::float8,currency,as_of AS "asOf",daily_change_pct::float8 AS "dailyChangePct" FROM quotes WHERE market=$1 AND symbol=$2 ORDER BY as_of DESC LIMIT 1');
@@ -178,6 +189,11 @@ export async function symbol360(market: string, symbol: string) {
   const disclosures = await one(`SELECT 'disclosure:'||receipt_no AS ref,report_name AS title,received_date::text AS day,severity FROM disclosures
     WHERE market=$1 AND symbol=$2 ORDER BY received_date DESC LIMIT 5`);
   const events = (await db.query(`SELECT 'event:'||id AS ref,kind,title,at FROM app_events WHERE subject=$1 ORDER BY at DESC LIMIT 5`, [ref('stock', symbol, market)])).rows;
+  // 요약 깃발은 표시용 5줄이 아니라 전체 기록과 주문 관문이 쓰는 공시 위험 규칙(src/dart.ts)으로 정한다.
+  const [{ open: hasOpen }] = await one(`SELECT EXISTS (SELECT 1 FROM orders WHERE market=$1 AND symbol=$2 AND status IN ('open','partial','uncertain')) AS open`);
+  const risk = market === 'KR'
+    ? (await riskFlags(db, [symbol], new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date()))).get(symbol) ?? []
+    : [];
   const change20 = closes.length >= 2 ? Math.round((closes[0].close / closes[closes.length - 1].close - 1) * 1000) / 10 : null;
   const h = holding?.holding;
   const parts = [
@@ -185,8 +201,8 @@ export async function symbol360(market: string, symbol: string) {
     watch ? '관심 종목' : '',
     signals.length ? `최근 30일 시그널 ${signals.length}건` : '',
     intents.length ? `진행 중 의도 ${intents.length}건` : '',
-    orders.some((o) => ['open', 'partial', 'uncertain'].includes(o.status)) ? '미체결 주문 있음' : '',
-    disclosures.some((d) => d.severity === 'block') ? '자동매매 제외 공시' : disclosures.some((d) => d.severity === 'caution') ? '주의 공시' : '',
+    hasOpen ? '미체결 주문 있음' : '',
+    risk.length ? '자동매매 제외: ' + [...new Set(risk.map((f) => f.label))].join(', ') : '',
     change20 != null ? `${closes.length - 1}거래일 ${change20 > 0 ? '+' : ''}${change20}%` : '',
   ].filter(Boolean);
   return {
@@ -198,6 +214,7 @@ export async function symbol360(market: string, symbol: string) {
     watchlist: watch ?? null,
     closes: closes.slice(0, 5),
     signals, intents, candidates, orders, disclosures, events,
+    autoBuyBlocked: risk.map((f) => ({ label: f.label, date: f.date, title: f.title })),
   };
 }
 
@@ -235,26 +252,34 @@ export async function decisionReplay(raw: unknown) {
   if (!r || !['candidate', 'signal', 'order', 'proposal'].includes(r.kind)) throw new SemanticError('판단 재현은 candidate, signal, order, proposal ref로 볼 수 있습니다.');
   let d: Row | undefined;
   if (r.kind === 'signal') {
-    d = (await db.query(`SELECT 'signal:'||id AS ref,market,symbol,name,side,reason,created_at AS at,strategy_id::text AS "strategyId",id::text AS "signalId" FROM signals WHERE id=$1`, [r.id])).rows[0];
+    d = (await db.query(`SELECT 'signal:'||id AS ref,market,symbol,name,side,reason,created_at AS at,strategy_id::text AS "strategyId",id::text AS "signalId",
+      version AS "strategyVersion",bar_day::text AS "barDay" FROM signals WHERE id=$1`, [r.id])).rows[0];
   } else {
     const cid = r.kind === 'order' ? (await db.query('SELECT candidate_id FROM orders WHERE id=$1', [r.id])).rows[0]?.candidate_id : r.id;
     d = (await db.query(`SELECT 'candidate:'||id AS ref,market,symbol,name,side,reason,created_at AS at,strategy_id::text AS "strategyId",signal_id::text AS "signalId",
-      ai_gate AS "aiGate",feedback_note AS "feedbackNote",evidence,quantity,price::float8 FROM candidates WHERE id=$1`, [cid ?? ''])).rows[0];
+      strategy_version AS "strategyVersion",ai_gate AS "aiGate",feedback_note AS "feedbackNote",evidence,quantity,price::float8 FROM candidates WHERE id=$1`, [cid ?? ''])).rows[0];
   }
   if (!d) return { ref: formatRef(r), found: false, note: '판단을 찾지 못했습니다.' };
   const at = d.at as Date, args = [d.market, d.symbol, at];
   const before = async (sql: string, a: unknown[] = args) => (await db.query(sql, a)).rows;
-  const closes = await before(`SELECT day::text,close::float8 FROM daily_prices WHERE market=$1 AND symbol=$2 AND day < ($3::timestamptz AT TIME ZONE 'Asia/Seoul')::date ORDER BY day DESC LIMIT 5`);
+  // 일봉 경계: 시그널은 자기가 본 종가 봉(bar_day)까지 알고 있었다. 장전 후보·대화 주문은 판단한 날 전날 봉까지다.
+  const lastKnownDay: string = d.barDay
+    ?? (await db.query(`SELECT (($1::timestamptz AT TIME ZONE 'Asia/Seoul')::date - 1)::text AS day`, [at])).rows[0].day;
+  const closes = await before(`SELECT day::text,close::float8 FROM daily_prices WHERE market=$1 AND symbol=$2 AND day <= $3::date ORDER BY day DESC LIMIT 5`, [d.market, d.symbol, lastKnownDay]);
   const disclosures = await before(`SELECT 'disclosure:'||receipt_no AS ref,report_name AS title,received_date::text AS day,severity FROM disclosures
-    WHERE market=$1 AND symbol=$2 AND received_date <= ($3::timestamptz AT TIME ZONE 'Asia/Seoul')::date ORDER BY received_date DESC LIMIT 5`);
-  const news = await before(`SELECT 'news:'||id AS ref,title,as_of AS "asOf" FROM research WHERE market=$1 AND model_allowed AND as_of <= $2 ORDER BY as_of DESC LIMIT 3`, [d.market, at]);
+    WHERE market=$1 AND symbol=$2 AND received_date <= ($3::timestamptz AT TIME ZONE 'Asia/Seoul')::date AND fetched_at <= $3 ORDER BY received_date DESC LIMIT 5`);
+  // 뉴스: 그 시장 뉴스와 공통(WORLD) 뉴스. 기사 시각과 앱이 받은 시각이 모두 판단 전이어야 한다.
+  const news = await before(`SELECT 'news:'||id AS ref,title,as_of AS "asOf" FROM research WHERE market IN ($1,'WORLD') AND model_allowed AND as_of <= $2 AND received_at <= $2
+    ORDER BY as_of DESC LIMIT 5`, [d.market, at]);
   const reports = await before(`SELECT 'report:'||id AS ref,title,as_of AS "asOf" FROM reports WHERE as_of <= $1 ORDER BY as_of DESC LIMIT 3`, [at]);
   const events = await before(`SELECT 'event:'||id AS ref,kind,title,at FROM app_events WHERE subject=$1 AND at <= $2 ORDER BY at DESC LIMIT 5`, [ref('stock', d.symbol, d.market), at]);
-  const scorecard = d.strategyId ? (await before(`SELECT day::text,status FROM strategy_scorecards WHERE strategy_id=$1 AND day <= ($2::timestamptz AT TIME ZONE 'Asia/Seoul')::date ORDER BY day DESC LIMIT 1`, [d.strategyId, at]))[0] ?? null : null;
-  const after = await before(`SELECT day::text,close::float8 FROM daily_prices WHERE market=$1 AND symbol=$2 AND day >= ($3::timestamptz AT TIME ZONE 'Asia/Seoul')::date ORDER BY day LIMIT 5`);
+  // 성적표는 같은 날 다시 계산되면 덮어써진다. 판단 전에 계산된 것만 쓰고, 그 뒤에 덮어써졌으면 없다고 답한다.
+  const scorecard = d.strategyId ? (await before(`SELECT day::text,version,status FROM strategy_scorecards WHERE strategy_id=$1 AND ($3::int IS NULL OR version=$3)
+    AND computed_at <= $2 ORDER BY day DESC LIMIT 1`, [d.strategyId, at, d.strategyVersion ?? null]))[0] ?? null : null;
+  const after = await before(`SELECT day::text,close::float8 FROM daily_prices WHERE market=$1 AND symbol=$2 AND day > $3::date ORDER BY day LIMIT 5`, [d.market, d.symbol, lastKnownDay]);
   const outcomes = d.signalId ? await before('SELECT horizon,return_pct::float8 AS "returnPct" FROM signal_outcomes WHERE signal_id=$1 ORDER BY horizon', [d.signalId]) : [];
   const order = d.ref.startsWith('candidate:') ? (await db.query(`SELECT 'order:'||id AS ref,status,filled,quantity FROM orders WHERE candidate_id=$1`, [d.ref.slice(10)])).rows[0] ?? null : null;
-  const { at: _at, ...decision } = d;
+  const { at: _at, barDay: _bar, ...decision } = d;
   return {
     decision: { ...decision, at: iso(at), stock: ref('stock', d.symbol, d.market) },
     knownThen: { closes, disclosures, news, reports, events, scorecard },

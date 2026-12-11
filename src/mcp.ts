@@ -96,7 +96,12 @@ async function readResource(uri: string): Promise<unknown | null> {
   const kind = /^kis:\/\/schema\/entities\/([a-z]+)$/.exec(uri)?.[1];
   if (kind) return entities.some((e) => e.kind === kind) ? schemaDescribe(kind) : null;
   const ref = /^kis:\/\/entity\/(.{3,120})$/.exec(uri)?.[1];
-  if (ref) return await entityGet(decodeURIComponent(ref));
+  if (ref) {
+    let text: string;
+    try { text = decodeURIComponent(ref); } catch { throw new SemanticError('ref의 % 인코딩이 올바르지 않습니다.'); }
+    const got = await entityGet(text);
+    return 'found' in got && got.found === false ? null : got;
+  }
   return null;
 }
 

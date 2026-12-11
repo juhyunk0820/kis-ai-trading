@@ -2,7 +2,7 @@
 // 오른쪽 아래 AX 패널: 어느 화면에서든 총괄 AI와 대화하고(AX 페이지와 같은 대화), 앱의 알림(이벤트 기록)을 본다.
 const axDock = (() => {
   let started = false, owner = false, open = false, tab = "chat", events = [], error = "", loading = false, pollTimer;
-  let roles = null, rolesError = "", rolesBusy = "", traces = [], storage = null;
+  let roles = null, rolesError = "", rolesBusy = "", traces = [], storage = null, mcpClients = [], mcpCreated = null;
   const traceDetail = new Map();
   let seen = Number(localStorage.getItem("axAlertsSeen") || 0), current = "home";
   const severityName = { info: "알림", notice: "확인", warning: "주의", critical: "긴급" };
@@ -63,7 +63,29 @@ const axDock = (() => {
             esc(roles.defaultModel || "기본 모델") + '" value="' + esc(r.modelOverride || "") + '"></label><button type="submit"' + (rolesBusy ? " disabled" : "") + '>모델 저장</button>' +
             (r.modelOverride ? '<button type="button" data-role-default="' + esc(r.id) + '"' + (rolesBusy ? " disabled" : "") + ">기본으로</button>" : "") + "</form>" : "") +
           "</li>";
-      }).join("") + "</ol>" + drawStorage() + drawTraces();
+      }).join("") + "</ol>" + drawStorage() + drawTraces() + drawMcp();
+  }
+  // 외부 AI 연결(앱 전용 MCP 서버): 조회 도구만. 토큰은 만들 때 한 번만 보인다.
+  function drawMcp() {
+    const endpoint = location.origin + "/mcp";
+    return '<h3 class="dock-sub">외부 AI 연결 (MCP)</h3>' +
+      note("Claude Code·Claude Desktop 같은 AI가 이 앱의 조회 도구를 쓰게 합니다. 주문·설정 변경은 할 수 없습니다. 주소 · " + endpoint) +
+      (mcpCreated ? '<div class="dock-mcp-token" role="status"><b>' + esc(mcpCreated.name) + " 연결 토큰 (지금만 보입니다)</b><code>" + esc(mcpCreated.token) + "</code>" +
+        "<small>예: claude mcp add --transport http kis " + esc(endpoint) + ' --header "Authorization: Bearer ' + esc(mcpCreated.token) + '"</small>' +
+        '<button type="button" data-mcp-hide>확인했습니다</button></div>' : "") +
+      (mcpClients.length ? '<ol class="dock-mcp">' + mcpClients.map((c) => "<li><span><b>" + esc(c.name) + "</b><small>" +
+        (c.lastUsedAt ? "마지막 " + esc(clock(c.lastUsedAt)) + " · 호출 " + num(c.calls) + "회" : "아직 사용 안 함") + '</small></span><button type="button" data-mcp-revoke="' +
+        esc(c.id) + '"' + (rolesBusy ? " disabled" : "") + ">끊기</button></li>").join("") + "</ol>" : "") +
+      '<form class="dock-role-model" data-mcp-new><label><input name="name" aria-label="새 연결 이름" maxlength="40" autocomplete="off" placeholder="예: 노트북 Claude Code"></label>' +
+      '<button type="submit"' + (rolesBusy ? " disabled" : "") + ">연결 만들기</button></form>";
+  }
+  async function changeMcp(input) {
+    rolesBusy = "mcp"; drawRoles();
+    try {
+      const r = await request("/api/mcp/clients", input);
+      mcpClients = r.clients; if (r.created) mcpCreated = r.created; rolesError = "";
+    } catch (e) { rolesError = e.message; }
+    rolesBusy = ""; drawRoles();
   }
   // AI 기록(트레이스): 한 건 = AX 대화 한 차례, 장전 판단 한 번, 보고서 한 편. 펼치면 모델 호출과 도구 단계를 본다.
   const traceName = { "ax.chat": "AX 대화", "preopen.plan": "장전 판단", report: "보고서", weekly_review: "주간 리뷰", strategy_rules: "전략 변환", backtest_commentary: "백테스트 해설", mcp: "외부 AI 연결" };
@@ -99,7 +121,9 @@ const axDock = (() => {
   async function loadRoles() {
     if (!owner || !session) return;
     try {
-      [roles, traces, storage] = await Promise.all([request("/api/ai-roles"), request("/api/ai/traces?limit=10"), request("/api/storage")]);
+      let mcp;
+      [roles, traces, storage, mcp] = await Promise.all([request("/api/ai-roles"), request("/api/ai/traces?limit=10"), request("/api/storage"), request("/api/mcp/clients")]);
+      mcpClients = mcp.clients;
       rolesError = ""; traceDetail.clear();
     } catch (e) { rolesError = e.message; }
     if (open && tab === "roles") drawRoles();
@@ -156,6 +180,8 @@ const axDock = (() => {
     byId("axDockRolesTab").onclick = () => { chatView.undock(); tab = "roles"; show(); void loadRoles(); };
     byId("axDockRoles").onsubmit = (e) => {
       e.preventDefault();
+      const n = e.target.closest("form[data-mcp-new]");
+      if (n) { const name = n.elements.name.value.trim(); if (name) void changeMcp({ name }); return; }
       const f = e.target.closest("form[data-role]");
       const model = f?.elements.model.value.trim();
       if (f) void saveRole(f.dataset.role, model || null);
@@ -163,6 +189,9 @@ const axDock = (() => {
     byId("axDockRoles").onclick = (e) => {
       const b = e.target.closest("button[data-role-default]");
       if (b) void saveRole(b.dataset.roleDefault, null);
+      const r = e.target.closest("button[data-mcp-revoke]");
+      if (r) void changeMcp({ revoke: r.dataset.mcpRevoke });
+      if (e.target.closest("button[data-mcp-hide]")) { mcpCreated = null; drawRoles(); }
     };
     byId("axDockRoles").addEventListener("toggle", (e) => {
       const d = e.target.closest?.("details[data-trace]");
@@ -188,7 +217,7 @@ const axDock = (() => {
   function reset() {
     clearInterval(pollTimer);
     started = false; owner = false; open = false; tab = "chat"; events = []; error = ""; current = "home";
-    roles = null; rolesError = ""; rolesBusy = ""; traces = []; storage = null; traceDetail.clear();
+    roles = null; rolesError = ""; rolesBusy = ""; traces = []; storage = null; traceDetail.clear(); mcpClients = []; mcpCreated = null;
     byId("axDockChat").replaceChildren();
     byId("axDock").hidden = true;
     byId("axFab").hidden = true;

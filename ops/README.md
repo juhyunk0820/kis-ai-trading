@@ -128,6 +128,14 @@ docker compose start app gateway
 
 (`docker compose` 명령은 `./ops/Stack.ps1`이 쓰는 것과 같은 프로젝트 이름·환경 변수로 실행한다.)
 
+### 외부 AI 연결 (앱 전용 MCP 서버)
+
+- 앱 서버의 `/mcp`가 MCP(Streamable HTTP, JSON 응답, 세션 없음) 서버다. AX 총괄 AI가 쓰는 조회 도구를 그대로 내보내고, 주문·설정을 바꾸는 카드는 내보내지 않는다.
+- 연결은 앱의 AX 패널 → 담당 AI 탭 → "외부 AI 연결"에서 이름을 넣고 만든다. 토큰은 그때 한 번만 보이고 서버에는 해시만 남는다. 연결마다 분당 120회, 최대 10개, "끊기"로 즉시 막는다.
+- 주소는 오너 웹과 같은 tailnet 주소 뒤에 `/mcp`를 붙인다(예: `https://<tailnet 주소>:9444/mcp`). tailnet 밖(claude.ai 웹 커넥터, OpenAI 호스티드 MCP)에서는 닿지 않는다.
+- 예: `claude mcp add --transport http kis https://<tailnet 주소>:9444/mcp --header "Authorization: Bearer <토큰>"`
+- 호출은 AI 기록(트레이스 이름 `mcp`, 연결 이름)과 알림(하루 한 번 "외부 AI 연결")에 남는다.
+
 ### 실전 계좌
 
 실전 전환 시 같은 등록 명령의 `-Mode`를 `live`로 지정해 실전 계좌를 별도로 연결한다. 실제 주문 승인은 앱의 실전 활성화와 주문 검토 절차를 따른다. 키 등록이나 서버 재배포는 승인 상태를 새로 켜지 않는다.

@@ -81,6 +81,14 @@
 .dock-trace summary { cursor: pointer; display: grid; gap: 2px; }
 .dock-trace summary small, .dock-trace-steps { color: var(--muted); font-size: 12px; }
 .dock-trace-steps { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 2px; }
+.dock-mcp { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; }
+.dock-mcp li { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; background: var(--panel); }
+.dock-mcp span { display: grid; min-width: 0; }
+.dock-mcp small { color: var(--muted); font-size: 12px; }
+.dock-mcp button { padding: 3px 8px; font-size: 12px; }
+.dock-mcp-token { border: 1px solid var(--gold); border-radius: 8px; padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; overflow-wrap: anywhere; }
+.dock-mcp-token code { font-size: 12px; user-select: all; }
+.dock-mcp-token small { color: var(--muted); font-size: 12px; }
 .dock-error { color: #ffb8a5; margin: 0 0 6px; }
 @media (max-width: 570px) {
   #axDock { right: 8px; left: 8px; width: auto; bottom: 84px; height: calc(100vh - 110px); }

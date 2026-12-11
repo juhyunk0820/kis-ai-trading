@@ -3,6 +3,7 @@ import { roleStatus, setRoleModel, RoleError } from './ai-roles.ts';
 import { storageStatus } from './backup.ts';
 import { listPrices, listTraces, PriceError, readTrace, setPrice, usageByDay } from './tracing.ts';
 import { ObjectStore, r2Config } from './object-store.ts';
+import { createClient, listClients, mcpHttp, McpClientError, revokeClient } from './mcp.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
 import { listRecommended, runRecommendations } from './recommend.ts';
@@ -172,6 +173,10 @@ const server = http.createServer(async (req, res) => {
       return res.end(gzip ? asset.gzip : asset.data);
     }
     if (!sameOrigin(req)) return reply(res, 403, { error: '허용되지 않은 출처입니다.' });
+    if (path === '/mcp') {
+      // 앱 전용 MCP 서버: 오너가 발급한 연결 토큰으로 조회 도구만 (src/mcp.ts). 오너 로그인 세션과는 따로다.
+      try { return await mcpHttp(req, res); } catch { return reply(res, 500, {jsonrpc:'2.0', id:null, error:{code:-32603, message:'서버 오류'}}); }
+    }
     if (path === '/api/lab/reports') {
       if (!(await authorizedReportReader(req.headers.authorization))) return reply(res, 401, {error:'보고서 조회 인증이 필요합니다.'});
       if (method !== 'GET') return reply(res, 405, {error:'보고서 조회 전용입니다.'});
@@ -295,6 +300,23 @@ const server = http.createServer(async (req, res) => {
       const r2 = r2Config((await credentials()).r2);
       const trace = await readTrace(decodeURIComponent(path!.slice('/api/ai/traces/'.length)), r2 ? new ObjectStore(r2) : null);
       return trace ? reply(res, 200, trace) : reply(res, 404, {error:'기록이 없습니다.'});
+    }
+    if (path === '/api/mcp/clients') {
+      // 외부 AI 연결 관리: 목록, 새 연결(토큰은 이 응답에서 한 번만), 끊기.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'외부 AI 연결은 오너 로그인이 필요합니다.'});
+      if (method === 'POST') {
+        const input = await body(req, 2048);
+        try {
+          if (input?.revoke !== undefined) { await revokeClient(input.revoke); return reply(res, 200, { clients: await listClients() }); }
+          const created = await createClient(input?.name);
+          return reply(res, 200, { created, clients: await listClients() });
+        } catch (e) {
+          if (e instanceof McpClientError) return reply(res, 400, {error:e.message});
+          throw e;
+        }
+      }
+      if (method !== 'GET') return reply(res, 405, {error:'조회 또는 변경만 됩니다.'});
+      return reply(res, 200, { clients: await listClients() });
     }
     if (path === '/api/storage') {
       // 저장소 관리: 디스크 여유, DB 크기, R2 등록 여부, 최근 백업. 자격 값은 돌려주지 않는다.

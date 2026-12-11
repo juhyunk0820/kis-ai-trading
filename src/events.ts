@@ -51,6 +51,7 @@ export const eventKinds = {
   'storage.backup_failed': '외부 저장소(R2) DB 백업 실패',
   'storage.low': '앱 데이터 디스크 여유 부족 (15% 미만 주의, 5% 미만 위험)',
   'storage.archived': '오래된 기록 본문을 외부 저장소로 옮김',
+  'mcp.connected': '외부 AI 클라이언트가 앱 MCP 서버에 연결 (하루 한 번)',
 } as const;
 
 export type AppEvent = {

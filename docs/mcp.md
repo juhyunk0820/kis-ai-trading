@@ -84,7 +84,7 @@ sequenceDiagram
 flowchart TD
   O[오너: 설정 › AI 운영 › 외부 AI 연결] -->|이름 입력 · 만들기| K[서버: kismcp_ 토큰 생성<br/>DB에는 sha256만 저장<br/>activity에 mcp.client.create]
   K -->|토큰은 이때 한 번만 보임| P[화면에 claude mcp add 명령 표시]
-  P --> CL[오너 PC의 AI 도구에 등록<br/>claude mcp add --transport http kis https://tailnet주소:9444/mcp<br/>--header Authorization: Bearer 토큰]
+  P --> CL[오너 PC의 AI 도구에 등록<br/>claude mcp add --transport http kis https://tailnet주소:9444/mcp<br/>--header 'Authorization: Bearer 토큰']
   CL --> USE[외부 AI가 도구 조회]
   USE --> LOG[AI 운영 › 기록 탭에 mcp 트레이스<br/>연결 목록에 호출 수 · 마지막 사용]
   O -->|끊기| RV[revoked_at 기록 → 다음 요청부터 401]
@@ -117,7 +117,7 @@ flowchart TD
 | 브라우저 악용 | `Origin`이 있으면 같은 출처만 통과(다른 사이트의 페이지가 요청을 보내지 못함) |
 | 과도한 호출 | 연결별 분당 120회(429), 요청 본문 64KB, 결과 200KB에서 자름 |
 | 돈이 움직이는 일 | 카드를 내보내지 않음. 주문·설정 변경 경로가 MCP에 없다. |
-| 무엇을 봤는지 모름 | 모든 호출을 트레이스 `mcp`로 기록, 하루 한 번 연결 알림 |
+| 무엇을 봤는지 모름 | 호출을 트레이스 `mcp`로 기록(기록 저장이 실패해도 호출 결과는 돌려주므로 빠짐없는 감사 기록은 아님), 하루 한 번 연결 알림 |
 
 ## 7. 설계와 달라진 점, 남은 일
 

@@ -33,6 +33,7 @@ import { AiOps } from "./AiOps";
 import { AutomationStatus } from "./AutomationStatus";
 import { ChatView } from "./ChatView";
 import { AxDock } from "./AxDock";
+import { LineageBox } from "./Lineage";
 import { NavGroup } from "./NavGroup";
 import { groupOpen, toggleGroup, visitGroup, type NavFold } from "./ui-motion";
 import { ArchiveView } from "./ArchiveView";
@@ -865,6 +866,11 @@ function Dashboard({
                             right={time(j.asOf)}
                           />
                         ))}
+                    </Box>
+                  )}
+                  {selectedOrder && data.canManageStrategy && (
+                    <Box title="경위">
+                      <LineageBox session={session} start={"order:" + selectedOrder.id} onExpired={() => logout()} inline />
                     </Box>
                   )}
                 </>

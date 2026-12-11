@@ -4,6 +4,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWin
 import { request, type Session } from "./connection";
 import { Button } from "./controls";
 import { ChatView } from "./ChatView";
+import { LineageBox } from "./Lineage";
 import { theme } from "./theme";
 import { axBot } from "./icons";
 
@@ -66,6 +67,8 @@ function RolesTab({ session, owner }: { session: Session; owner: boolean }) {
   </ScrollView>;
 }
 
+/** Event subjects that "왜?" can explain (the order path, a strategy or a stock). Kept in step with the web panel. */
+export const whyRef = (subject: string | null) => /^(order|candidate|intent|signal|strategy|stock):/.test(String(subject ?? ""));
 /** Which page an event's subject opens. Kept in step with the web panel. */
 export function subjectPage(subject: string | null): string | null {
   const kind = String(subject ?? "").split(":")[0];
@@ -79,6 +82,8 @@ export function AxDock({ session, owner, hidden, context, onNavigate, onOpenRepo
 }) {
   const [open, setOpen] = useState(false), [tab, setTab] = useState<"chat" | "alerts" | "roles">("chat");
   const [events, setEvents] = useState<AppEvent[]>([]), [error, setError] = useState(""), [seen, setSeen] = useState(0);
+  // "왜?": 알림의 대상(주문·후보·의도·시그널·전략·종목)을 경위로 연다. 웹 dock.js와 같은 범위.
+  const [why, setWhy] = useState<string | null>(null);
   const { width, height } = useWindowDimensions();
   const poll = useCallback(async () => {
     if (!owner) return;
@@ -116,16 +121,20 @@ export function AxDock({ session, owner, hidden, context, onNavigate, onOpenRepo
         {!owner && <Text style={s.meta}>알림은 오너 로그인에서 볼 수 있습니다.</Text>}
         {!!error && <Text style={s.error}>{error}</Text>}
         {owner && !events.length && !error && <Text style={s.meta}>아직 기록된 알림이 없습니다. 주문 접수·체결, 한도 초과 제안, 정지, 시그널, 보고서 발행이 여기에 쌓입니다.</Text>}
-        {events.map((e) => {
+        {why && <View style={s.list}>
+          <Button secondary onPress={() => setWhy(null)}>알림으로</Button>
+          <LineageBox session={session} start={why} />
+        </View>}
+        {!why && events.map((e) => {
           const page = subjectPage(e.subject);
           return <View key={e.id} style={[s.event, { borderLeftColor: severityColor[e.severity] }]}>
             <Text style={s.meta}><Text style={{ color: severityColor[e.severity] }}>{severityName[e.severity]}</Text> · {stamp(e.at)}{e.market ? " · " + e.market : ""}</Text>
             <Text selectable style={s.title}>{e.title}</Text>
             {!!e.body && <Text selectable style={s.meta}>{e.body}</Text>}
-            {page && <View style={s.links}><Button secondary onPress={() => {
+            {(page || whyRef(e.subject)) && <View style={s.links}>{whyRef(e.subject) && <Button secondary onPress={() => setWhy(e.subject)}>왜?</Button>}{page && <Button secondary onPress={() => {
               if (page === "AX·보고서" && e.subject) { setOpen(false); onOpenReport(e.subject.slice("report:".length)); }
               else onNavigate(page);
-            }}>{page + " 열기"}</Button></View>}
+            }}>{page + " 열기"}</Button>}</View>}
           </View>;
         })}
       </ScrollView>}
@@ -156,7 +165,7 @@ const s = StyleSheet.create({
   list: { gap: 8 },
   event: { backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border, borderLeftWidth: 3, borderRadius: 8, padding: 9, gap: 3 },
   title: { color: theme.text, fontWeight: "600" }, meta: { color: theme.muted, fontSize: 12, lineHeight: 17 },
-  error: { color: theme.danger }, links: { flexDirection: "row", marginTop: 4 },
+  error: { color: theme.danger }, links: { flexDirection: "row", gap: 6, marginTop: 4 },
   roleHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   state: { color: theme.mint, fontSize: 12 }, does: { color: theme.text, fontSize: 13, marginVertical: 2 },
   roleModel: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },

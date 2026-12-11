@@ -123,7 +123,7 @@ registerActions(strategyAdopt);
 | 카드 | `strategy_schedule_start`, `strategy_stop` | `src/schedule-strategy.ts` |
 | 카드 | `ai_price_set` | `src/tracing.ts` |
 
-조회 도구 26개, 작업 카드 14종이다(2026-12-11 `01e2426`). 조회 도구는 [앱 전용 MCP 서버](llmops.md)로도 그대로 나간다(카드는 나가지 않는다). 돈이 움직이는 카드(`moneyMoving`: 주문, 제안 확인, 위임 한도 변경, 전략 채택)는 실전 계좌에서 카드 안에 오너 비밀번호를 받습니다.
+조회 도구 32개, 작업 카드 14종이다(2026-12-11, [앱 데이터 이해 계층](semantic-layer.md)의 합성 조회 6개 포함). 등록부의 `setResultShaper`로 이해 계층이 주문·후보·제안·보고서·알림·의도·전략·보유 결과 줄에 `ref`와 `links`를 더한다(값은 그대로). 조회 도구는 [앱 전용 MCP 서버](llmops.md)로도 그대로 나간다(카드는 나가지 않는다). 돈이 움직이는 카드(`moneyMoving`: 주문, 제안 확인, 위임 한도 변경, 전략 채택)는 실전 계좌에서 카드 안에 오너 비밀번호를 받습니다.
 
 ## 담당 AI 등록부 (`src/ai-roles.ts`)
 

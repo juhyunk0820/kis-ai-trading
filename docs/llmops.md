@@ -37,7 +37,7 @@
 
 자세한 역할, 구조, 흐름도는 [앱 전용 MCP 서버](mcp.md)에 있다.
 
-- `POST /mcp`, JSON-RPC 한 건 = 요청 한 번, JSON 응답, 세션 없음. `initialize`(버전 협상), `ping`, `tools/list`, `tools/call`, 빈 `resources/list`·`prompts/list`. 알림은 202.
+- `POST /mcp`, JSON-RPC 한 건 = 요청 한 번, JSON 응답, 세션 없음. `initialize`(버전 협상, 안내문은 개체 지도로 생성), `ping`, `tools/list`, `tools/call`, `resources/list`·`resources/templates/list`·`resources/read`(앱 데이터 지도, `kis://entity/{ref}`), `prompts/list`·`prompts/get`(플레이북 6개). 알림은 202. 자료·프롬프트는 [앱 데이터 이해 계층](semantic-layer.md)에서 나온다.
 - 도구 = AX 등록부의 조회 도구 전부(읽기 전용 표시). 카드(주문·설정 변경)는 내보내지 않는다.
 - 연결 토큰은 오너가 담당 AI 탭의 "외부 AI 연결"에서 만든다(한 번만 보임, sha256만 저장, 최대 10개, 분당 120회, 즉시 끊기). 호출은 트레이스 `mcp`로 남는다.
 - tailnet 안에서만 닿는다. claude.ai 웹 커넥터나 OpenAI 호스티드 MCP처럼 공개 주소가 필요한 곳은 아직 범위 밖이다.
@@ -51,8 +51,9 @@
 - 버전: 작업별 프롬프트 버전, 호출·실패·평균 토큰·시간·비용, 직전 버전과의 지시문 줄 차이·출력 형식·도구 변경.
 - 지식 저장소: 종류별 문서·조각·임베딩 수, 의미 검색 여부, 마지막 색인, 검색 시험(`POST /api/knowledge`, 기준 시각·종류 거르기, AX의 knowledge_search와 같은 결과).
 - 외부 AI 연결: 연결 목록·만들기(토큰 한 번 표시, `claude mcp add` 명령)·차단, 경계 설명.
+- 데이터 지도: 개체 13종 카드와 연결(누르면 그 개체로 이동), 합성 조회와 플레이북 목록, ref로 기록 열기(경위·그때 자료로 보기).
 - 저장소·백업: 디스크 여유, DB 크기, R2 등록·마지막 백업, 최근 저장소 작업.
 
-시안에 있던 오프라인 평가, 그림자 운영과 승격 카드는 아직 없다(다음 단계).
+시안에 있던 그림자 운영과 승격 카드는 아직 없다(다음 단계). 오프라인 평가는 교차 질문 30개와 측정 스크립트(`ops/eval-semantic.mjs`, [앱 데이터 이해 계층](semantic-layer.md#평가))가 먼저 들어갔고, 실제 모델 실행 결과는 아직 없다.
 
 설계 원문과 시안: [설계 문서](design-notes/2026-12-11-llmops.md) · [시안과 실제 화면](design-archive.md#2026-12-11-ai-운영llmops-6화면)

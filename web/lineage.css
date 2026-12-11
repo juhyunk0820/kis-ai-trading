@@ -1,0 +1,40 @@
+/* 경위 서랍·판단 재현·데이터 지도. 웹 CSP(style-src 'self')라 모양은 모두 여기서 정한다. desktop/src/Lineage.tsx와 같은 모양. */
+.lineage-inline { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+.lineage-inline h3, .lineage-replay h3 { margin: 4px 0 6px; font-size: 15px; }
+.lineage-status { margin: 4px 0 10px; line-height: 1.6; }
+.lineage-status b { color: var(--mint); margin-right: 6px; }
+.lineage-steps { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); }
+.lineage-steps li { position: relative; margin: 0 0 10px; padding-left: 10px; }
+.lineage-steps li::before { content: ""; position: absolute; left: -21px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--mint); border: 2px solid var(--panel); }
+.lineage-steps li[data-step="event"]::before { background: var(--gold); }
+.lineage-steps li[data-step="journal"]::before { background: var(--muted); }
+.lineage-steps p { margin: 2px 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.lineage-steps .refs { margin-top: 2px; }
+.lineage-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.lineage-head small { color: var(--muted); white-space: nowrap; }
+.lineage-modes { margin: 0 0 10px; gap: 6px; }
+.lineage-modes button[aria-pressed="true"] { border-color: var(--mint); color: #9af1d9; background: #21473d; }
+.lineage-replay { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.lineage-replay section { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.lineage-replay section + section { border-style: dashed; opacity: 0.92; }
+.lineage-replay h4, .lineage-inline h4, #detail h4 { margin: 10px 0 4px; font-size: 13px; color: var(--muted); }
+.lineage-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+.lineage-data { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0; font-size: 13px; }
+.lineage-data dt { color: var(--muted); }
+.lineage-data dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 720px) { .lineage-replay { grid-template-columns: 1fr; } }
+
+/* AX 패널 추천 질문(플레이북) */
+.dock-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
+.dock-chips button { padding: 4px 10px; font-size: 12px; border-radius: 14px; color: var(--muted); }
+.dock-chips button:hover { color: var(--mint); border-color: var(--mint); }
+
+/* 설정 › AI 운영 › 데이터 지도 */
+.datamap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.datamap-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel); }
+.datamap-card[aria-current="true"] { border-color: var(--mint); }
+.datamap-card h3 { margin: 0 0 4px; font-size: 15px; display: flex; justify-content: space-between; gap: 8px; }
+.datamap-card h3 code { color: var(--muted); font-size: 12px; font-weight: 400; }
+.datamap-card p { margin: 4px 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.datamap-links { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.datamap-links button { padding: 2px 8px; font-size: 12px; border-radius: 12px; }

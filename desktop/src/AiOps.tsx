@@ -1,13 +1,14 @@
-// 설정 › AI 운영 (Windows). 웹 web/aiops.js와 같은 내용: 개요, 트레이스, 버전, 지식 저장소, 외부 AI 연결, 저장소·백업.
+// 설정 › AI 운영 (Windows). 웹 web/aiops.js와 같은 내용: 개요, 트레이스, 버전, 지식 저장소, 외부 AI 연결, 데이터 지도, 저장소·백업.
 import { theme } from "./theme";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
+import { LineageBox } from "./Lineage";
 import { kbKinds, latestUsed, lineDiff, num, sec, seoulInput, sevenDays, shortVersion, size, taskName, todayTotals, traceName, usd, type UsageRow } from "./aiops-text";
 
-type Tab = "overview" | "traces" | "versions" | "knowledge" | "mcp" | "storage";
-const tabs: ReadonlyArray<readonly [Tab, string]> = [["overview", "개요"], ["traces", "트레이스"], ["versions", "버전"], ["knowledge", "지식 저장소"], ["mcp", "외부 AI 연결"], ["storage", "저장소·백업"]];
+type Tab = "overview" | "traces" | "versions" | "knowledge" | "mcp" | "datamap" | "storage";
+const tabs: ReadonlyArray<readonly [Tab, string]> = [["overview", "개요"], ["traces", "트레이스"], ["versions", "버전"], ["knowledge", "지식 저장소"], ["mcp", "외부 AI 연결"], ["datamap", "데이터 지도"], ["storage", "저장소·백업"]];
 type Last = { at: string; ok: boolean; ms: number; error: string | null } | null;
 type Role = { id: string; label: string; when: string; model: string | null; modelOverride: string | null; state: string | null; last: Last;
   today: { calls: number; errors: number; inputTokens: number; outputTokens: number } };
@@ -25,6 +26,8 @@ type Client = { id: string; name: string; createdAt: string; lastUsedAt: string 
 type Storage = { registered: boolean; keepDays: number; disk: { at: string; freeBytes: number; totalBytes: number; freePct: number; dbBytes: number; level: string } | null;
   lastBackup: { label: string; startedAt: string; finishedAt: string | null; rows: number; bytes: number; objects: number } | null;
   runs: { kind: string; label: string; startedAt: string; ok: boolean | null; rows: number; message: string | null }[] };
+type Catalog = { entities: { kind: string; label: string; table: string; about: string; time: { column: string; meaning: string }; links: { to: string; via: string; about: string }[]; tools: string[] }[];
+  playbooks: { name: string; title: string; description: string; chip: string }[]; tools: { name: string; description: string }[]; shapedTools: string[] };
 type AppEvent = { id: string; at: string; kind: string; severity: string; title: string; body: string | null };
 
 const when = (v: string | null | undefined) => v ? new Intl.DateTimeFormat("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Seoul" }).format(new Date(v)) : "—";
@@ -54,6 +57,7 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
   const [newName, setNewName] = useState("");
   const [created, setCreated] = useState<{ name: string; token: string } | null>(null);
   const [storage, setStorage] = useState<Storage | null>(null);
+  const [catalog, setCatalog] = useState<Catalog | null>(null), [focus, setFocus] = useState(""), [refText, setRefText] = useState(""), [openRef, setOpenRef] = useState(""), [openSeq, setOpenSeq] = useState(0);
   const [busy, setBusy] = useState(false);
   const expired = useRef(onExpired); expired.current = onExpired;
   // Request generations: a slower, older response never replaces what the owner picked since.
@@ -100,6 +104,7 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
         if (!task && v.length) setTask(v[0].task);
       } else if (tab === "knowledge") { const k = await get<Kb>("/api/knowledge"); if (stale()) return; setKb(k); }
       else if (tab === "mcp") { const c = (await get<{ clients: Client[] }>("/api/mcp/clients")).clients; if (stale()) return; setClients(c); }
+      else if (tab === "datamap") { const c = await get<Catalog>("/api/semantic/catalog"); if (stale()) return; setCatalog(c); }
       else { const st = await get<Storage>("/api/storage"); if (stale()) return; setStorage(st); }
       setError("");
     } catch (e) { if (!stale()) fail(e); }
@@ -307,7 +312,42 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
         <Text style={s.td}>• 조회만. 외부 AI는 AX와 같은 조회 도구(포트폴리오, 주문, 보고서, 시그널, 지식 검색 등)만 씁니다. 주문·설정 변경 도구는 열려 있지 않습니다.</Text>
         <Text style={s.td}>• 연결마다 토큰. 토큰은 만들 때 한 번만 보이고, 서버에는 해시만 남습니다. 잃어버리면 차단하고 새로 만드세요.</Text>
         <Text style={s.td}>• 속도 제한. 연결마다 분당 120회, 요청 64KB까지 받습니다.</Text>
+        <Text style={s.td}>• 데이터 지도·플레이북. 외부 AI는 자료 kis://schema/entities(개체와 연결)와 kis://entity/{"{ref}"}, 프롬프트 6개(주문 경위 추적 등)도 받습니다. 데이터 지도 탭과 같은 내용입니다.</Text>
         <Text style={s.td}>• 모든 호출 기록. 외부 AI의 도구 호출은 트레이스 탭에 "외부 AI 연결"로 남습니다.</Text>
+      </Box>
+    </>;
+  }
+
+  // 데이터 지도: 앱 데이터 이해 계층(src/semantic)의 개체 목록. AX·외부 AI가 읽는 것과 같은 지도다.
+  function datamapView() {
+    const c = catalog;
+    if (!c) return <Text style={s.muted}>불러오는 중입니다…</Text>;
+    const label = Object.fromEntries(c.entities.map((e) => [e.kind, e.label]));
+    return <>
+      <Box title="기록 열기">
+        <Text style={s.small}>ref 형식: 종류:id · 예 order:O-017, candidate:D-024, stock:KR:005930, strategy:3</Text>
+        <View style={s.row}>
+          <TextInput accessibilityLabel="ref" value={refText} onChangeText={setRefText} maxLength={100} placeholder="order:O-017" placeholderTextColor={theme.muted} style={[s.input, s.flex]} />
+          <Button disabled={!refText.trim()} onPress={() => { setOpenRef(refText.trim()); setOpenSeq((n) => n + 1); }}>열기</Button>
+        </View>
+        {!!openRef && <LineageBox key={openSeq} session={session} start={openRef} onExpired={() => expired.current()} />}
+      </Box>
+      <Box title={"개체와 연결 · " + c.entities.length + "종"}>
+        <View style={s.kpis}>{c.entities.map((e) => <View key={e.kind} style={[s.item, s.card, focus === e.kind && s.itemOn]}>
+          <View style={s.stepHead}><Text style={s.bold}>{e.label}</Text><Text style={s.small}>{e.kind + " · " + e.table}</Text></View>
+          <Text style={s.small}>{e.about}</Text>
+          <Text style={s.small}>{"시각 " + e.time.column + " — " + e.time.meaning}</Text>
+          {!!e.links.length && <View style={s.row}>{e.links.map((l, i) => <Button key={i} secondary onPress={() => setFocus(l.to)}>{"→ " + (label[l.to] || l.to)}</Button>)}</View>}
+          <Text style={s.small}>{"읽는 도구 " + e.tools.join(", ")}</Text>
+        </View>)}</View>
+      </Box>
+      <Box title="합성 조회">
+        {c.tools.map((t) => <Text key={t.name} style={s.td}><Text style={s.bold}>{t.name}</Text>{"  " + t.description}</Text>)}
+        <Text style={s.small}>{"기존 조회 도구 " + c.shapedTools.length + "개(" + c.shapedTools.join(", ") + ")의 결과 줄에는 ref와 연결이 붙어, AI가 다음 조회로 바로 이어갑니다."}</Text>
+      </Box>
+      <Box title="플레이북 · AX 추천 질문 · MCP 프롬프트">
+        {c.playbooks.map((p) => <View key={p.name} style={s.tr}><Text style={[s.bold, s.flex]}>{p.title}</Text><Text style={[s.mono, s.flex]}>{p.name}</Text>
+          <Text style={[s.td, { flex: 2 }]}>{p.description}</Text><Text style={[s.small, s.flex]}>{p.chip}</Text></View>)}
       </Box>
     </>;
   }
@@ -338,7 +378,7 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
   return <View style={s.wrap}>
     <View style={s.row}>{tabs.map(([k, l]) => <Button key={k} secondary={tab !== k} selected={tab === k} onPress={() => { setTab(k); setError(""); }}>{l}</Button>)}</View>
     {error ? <Text accessibilityRole="alert" style={s.alert}>{error}</Text> : null}
-    {tab === "overview" ? overview() : tab === "traces" ? traceView() : tab === "versions" ? versionView() : tab === "knowledge" ? knowledgeView() : tab === "mcp" ? mcpView() : storageView()}
+    {tab === "overview" ? overview() : tab === "traces" ? traceView() : tab === "versions" ? versionView() : tab === "knowledge" ? knowledgeView() : tab === "mcp" ? mcpView() : tab === "datamap" ? datamapView() : storageView()}
   </View>;
 }
 
@@ -372,6 +412,7 @@ const s = StyleSheet.create({
   event: { borderLeftWidth: 3, paddingLeft: 10, paddingVertical: 4, marginBottom: 6, gap: 2 },
   item: { borderWidth: 1, borderColor: theme.border, borderRadius: 8, padding: 10, marginBottom: 6, gap: 3 },
   itemOn: { borderColor: theme.mint, backgroundColor: "#1b3449" },
+  card: { flexGrow: 1, flexBasis: 260, backgroundColor: theme.panel },
   pill: { fontSize: 11 },
   step: { borderWidth: 1, borderColor: theme.border, borderLeftWidth: 3, borderLeftColor: theme.mint, borderRadius: 8, padding: 10, marginTop: 8, gap: 3 },
   stepBad: { borderLeftColor: theme.up },

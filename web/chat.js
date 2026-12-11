@@ -57,6 +57,7 @@ const chatView = (() => {
       (t.status==="pending"?note("답변을 작성하고 있습니다…"):t.status==="interrupted"?note("이전 답변이 중단되었습니다."):
         archiveView.markdown(t.blocks,t.answer))+(t.status==="failed"?note("답변 실패"):"")+refList(t.sources)+actionCard(t.action)+
       '</div></article>').join("") : note("보유 종목을 물어보거나 “SK하이닉스 1주만 매수해봐”, “국내 후보 수를 10개로 변경해줘”, “자율 매매 일시중지”, “비상 정지”처럼 요청하세요. 변경 사항은 대화에서 승인한 후 적용됩니다.");
+    if(owner)for(const el of box.querySelectorAll(".thread-answer"))lineageView.linkify(el);
     for (const el of box.querySelectorAll("[data-card-password]")) el.value=passwords.get(el.dataset.cardPassword)||"";
     box.scrollTop=scroll ? box.scrollHeight : pos;
     updateControls();
@@ -178,6 +179,7 @@ const chatView = (() => {
       '<h2>대화 목록</h2><div id="threadList"></div><button type="button" id="threadMore" hidden>이전 대화 더 보기</button></section>'+
       '<section class="thread-room"><h2 id="threadTitle">새 대화</h2><button type="button" id="earlierTurns" hidden>이전 메시지 더 보기</button>'+
       '<div id="threadTurns" aria-label="메시지" tabindex="0"></div><p role="status" id="threadError"></p>'+
+      '<div id="threadChips" class="dock-chips" aria-label="추천 질문" hidden></div>'+
       '<form id="threadForm"><textarea aria-label="AX 메시지" id="threadQuestion" rows="2" maxlength="3000" placeholder="계좌에 대해 물어보세요"></textarea>'+
       '<button type="submit" class="primary" id="threadSend" aria-label="메시지 보내기" title="메시지 보내기 (Enter)" disabled>'+
       '<svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 9.6 21 3l-6.2 18-4.1-7.7L3 9.6ZM10.7 13.3 21 3"/></svg></button></form></section></div>';
@@ -203,6 +205,10 @@ const chatView = (() => {
       drawTurns();
       byId("threadTurns").querySelector(checkbox)?.focus({preventScroll:true});
     };
+    // 추천 질문(플레이북): 여러 기록을 이어 봐야 하는 질문. 누르면 입력칸에 넣고, 보내기는 오너가 누른다.
+    byId("threadChips").onclick=e=>{const b=e.target.closest("button[data-chip]");if(!b)return;const q=byId("threadQuestion");q.value=b.dataset.chip;updateControls();q.focus();};
+    if(owner)void request("/api/semantic/playbooks").then(r=>{const box=byId("threadChips");if(!box)return;
+      box.innerHTML=r.playbooks.map(p=>'<button type="button" data-chip="'+esc(p.chip)+'" title="'+esc(p.title)+'">'+esc(p.title)+"</button>").join("");box.hidden=!r.playbooks.length;}).catch(()=>{});
     byId("axChatTab").onclick=()=>{tab="chat";show();};
     byId("axReportsTab").onclick=()=>{tab="reports";show();};
     if(owner){current=freshKey();drawTurns();void list();}

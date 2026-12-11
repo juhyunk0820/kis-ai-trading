@@ -182,11 +182,14 @@ Get-ScheduledTask -TaskName 'KisAiTrading-*' | Get-ScheduledTaskInfo | Select-Ob
 Get-Content "$env:LOCALAPPDATA\KisAiTrading\production\paper\deployed.json"
 ```
 
-- `deployed.json`의 커밋이 `main` 최신과 다르고 작업 결과가 0이 아니면(예: `2148734214`) 작업이 시작조차 못 한 것이다.
+- `deployed.json`은 배포가 끝까지 성공했을 때만 바뀐다. 커밋이 `main` 최신과 다르면 작업 상태(`State`), `LastTaskResult`, 작업이 가리키는 실행 파일(`Actions.Execute`)을 차례로 본다. `LastTaskResult`가 `2147942402`(0x80070002, 파일 없음)처럼 실행 파일을 못 찾았다는 값이고 그 경로가 실제로 없으면 작업이 시작조차 못 한 것이다. `267014`(0x41306, 사용자가 끝냄)나 `267009`(0x41301, 실행 중)는 실패가 아니다.
 - 2026-12-11에 실제로 있었던 원인: 작업이 다른 앱(Codex)에 딸린 버전 폴더 안의 `pwsh.exe`(`C:\Program Files\WindowsApps\<패키지>_<버전>_…\pwsh.exe`)를 가리키고 있었는데, 그 앱이 업데이트되며 폴더가 사라졌다. 이틀 동안 배포가 멈췄고 `main`보다 27커밋 뒤처졌다.
 - 고치기: 작업을 지우고 다시 등록한다. `Install-Delivery.ps1`은 이제 버전이 바뀌어도 경로가 그대로인 PowerShell 7(`C:\Program Files\PowerShell\7\pwsh.exe` 또는 Store 설치의 `%LOCALAPPDATA%\Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe\pwsh.exe`)만 고르고, 버전 폴더·`.cache` 안의 실행 파일은 거부한다. 없으면 `winget install Microsoft.PowerShell` 뒤 다시 실행한다.
 
 ```powershell
+Stop-ScheduledTask -TaskName KisAiTrading-main-paper
+# 감시 프로세스가 끝나 delivery.lock을 놓을 때까지 기다린다.
+while (Get-CimInstance Win32_Process -Filter "Name='pwsh.exe'" | Where-Object { $_.CommandLine -like '*Delivery.ps1*-Branch main*-Watch*' }) { Start-Sleep -Seconds 2 }
 Unregister-ScheduledTask -TaskName KisAiTrading-main-paper -Confirm:$false
 ./ops/Install-Delivery.ps1 -Repository juhyunk0820/kis-ai-trading -Branch main -Mode paper
 ```

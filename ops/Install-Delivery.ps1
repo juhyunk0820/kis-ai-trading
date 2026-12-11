@@ -15,11 +15,12 @@ function Test-StablePwsh([string]$path) {
     if ($path -match '\\\.cache\\|\\codex-runtimes\\|\\node_modules\\') { return $false }
     return $true
 }
+# One statement per line (no commas), so several pwsh.exe on PATH become separate candidates instead of one nested array.
 $candidates = @(
-    (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'),
-    (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe\pwsh.exe'),
-    (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'),
-    (Get-Command pwsh.exe -All -ErrorAction SilentlyContinue | ForEach-Object Source)
+    Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'
+    Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe\pwsh.exe'
+    Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'
+    Get-Command pwsh.exe -All -ErrorAction SilentlyContinue | ForEach-Object Source
 ) | Where-Object { $_ }
 $exe = $candidates | Where-Object { Test-StablePwsh $_ } | Select-Object -First 1
 if (-not $exe) { throw "No PowerShell 7 with a stable path found. Install it (winget install Microsoft.PowerShell) and run this again." }

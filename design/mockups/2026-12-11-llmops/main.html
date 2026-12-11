@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>AI 운영 개요</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#0e1729}
+a{color:#8fb3ff}a:hover{color:#c3d5ff}
+.card{background:#15223a;border:1px solid #26385c;border-radius:12px}
+.q{color:#9fb0cc}
+.chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+table{border-collapse:collapse;width:100%}
+th{font-size:12px;font-weight:500;color:#9fb0cc;text-align:left;padding:10px 12px;border-bottom:1px solid #26385c}
+td{font-size:13px;padding:12px;border-bottom:1px solid #1f2f4d;vertical-align:top}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+</style>
+</head>
+<body>
+<div style="width:1280px;height:900px;box-sizing:border-box;background:#0e1729;color:#e7eef9;font-family:'Noto Sans KR',system-ui,sans-serif;display:flex;flex-direction:column">
+  <header style="display:flex;align-items:center;gap:28px;padding:0 28px;height:56px;border-bottom:1px solid #26385c;background:#101c32">
+    <span style="font-weight:700;font-size:15px">KIS AI Trading</span>
+    <nav style="display:flex;gap:20px;font-size:14px">
+      <a href="#" style="color:#9fb0cc;text-decoration:none">홈</a>
+      <a href="#" style="color:#9fb0cc;text-decoration:none">시장</a>
+      <a href="#" style="color:#9fb0cc;text-decoration:none">시그널</a>
+      <a href="#" style="color:#9fb0cc;text-decoration:none">전략</a>
+      <a href="#" style="color:#9fb0cc;text-decoration:none">계좌</a>
+      <a href="#" style="color:#e7eef9;text-decoration:none;font-weight:500">설정 · AI 운영</a>
+    </nav>
+    <span style="margin-left:auto;font-size:12px;color:#9fb0cc">KIS 모의계좌 · 15:42 KST</span>
+  </header>
+  <main style="padding:24px 28px;display:flex;flex-direction:column;gap:20px">
+    <div style="display:flex;align-items:flex-end;gap:16px">
+      <div>
+        <h1 style="margin:0;font-size:26px;font-weight:700">AI 운영</h1>
+        <p style="margin:4px 0 0;font-size:13px;color:#9fb0cc">담당 AI 5개의 호출, 비용, 품질, 버전을 한 화면에서 봅니다. 예시 데이터.</p>
+      </div>
+      <div style="margin-left:auto;display:flex;gap:8px">
+        <a href="Trace.dc.html" style="padding:10px 14px;border:1px solid #26385c;border-radius:8px;font-size:13px;text-decoration:none;color:#e7eef9">트레이스</a>
+        <a href="Versions.dc.html" style="padding:10px 14px;border:1px solid #26385c;border-radius:8px;font-size:13px;text-decoration:none;color:#e7eef9">버전과 평가</a>
+      </div>
+    </div>
+    <section style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px">
+      <div class="card" style="padding:16px 18px"><div class="q" style="font-size:12px">오늘 호출</div><div style="font-size:28px;font-weight:700;margin-top:4px">142</div><div style="font-size:12px;color:#9fb0cc">어제 같은 시각 127</div></div>
+      <div class="card" style="padding:16px 18px"><div class="q" style="font-size:12px">오류율 (1시간)</div><div style="font-size:28px;font-weight:700;margin-top:4px">1.4%</div><div style="font-size:12px;color:#5fe0b5">알림 기준 20% 아래</div></div>
+      <div class="card" style="padding:16px 18px"><div class="q" style="font-size:12px">오늘 비용</div><div style="font-size:28px;font-weight:700;margin-top:4px">₩3,820</div>
+        <div style="height:6px;background:#22345a;border-radius:3px;margin-top:8px"><div style="width:38%;height:6px;background:#8fb3ff;border-radius:3px"></div></div>
+        <div style="font-size:12px;color:#9fb0cc;margin-top:6px">일일 한도 ₩10,000 · 캐시 적중 61%</div></div>
+      <div class="card" style="padding:16px 18px"><div class="q" style="font-size:12px">AX 근거 유효율 (7일)</div><div style="font-size:28px;font-weight:700;margin-top:4px">97%</div><div style="font-size:12px;color:#9fb0cc">좋아요 21 · 아쉬워요 3</div></div>
+    </section>
+    <section style="display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px">
+      <div class="card" style="padding:6px 6px 0">
+        <table>
+          <thead><tr><th>담당 AI</th><th>운영 버전</th><th class="num">호출</th><th class="num">오류</th><th class="num">지연 p95</th><th class="num">비용</th><th>품질</th><th>상태</th></tr></thead>
+          <tbody>
+            <tr><td><b>총괄 AI (AX)</b><div class="q" style="font-size:12px">대화 · 도구 · 카드</div></td><td>v5</td><td class="num">96</td><td class="num">1</td><td class="num">8.2초</td><td class="num">₩2,110</td><td>근거 유효 97%</td><td><span class="chip" style="background:#3a3216;color:#f3bd5c">지연 주의</span></td></tr>
+            <tr><td><b>장전 판단</b><div class="q" style="font-size:12px">자율 주문 후보</div></td><td>v3<div style="font-size:12px;color:#8fb3ff">그림자 v4</div></td><td class="num">4</td><td class="num">0</td><td class="num">41초</td><td class="num">₩640</td><td>5일 평균 +0.8%<div class="q" style="font-size:12px">v4 +1.3% · 표본 14/20</div></td><td><span class="chip" style="background:#1b2d55;color:#8fb3ff">그림자 운영</span></td></tr>
+            <tr><td><b>보고서</b><div class="q" style="font-size:12px">정기·즉시 보고서</div></td><td>v2</td><td class="num">6</td><td class="num">0</td><td class="num">22초</td><td class="num">₩520</td><td>숫자 불일치 0건</td><td><span class="chip" style="background:#173a33;color:#5fe0b5">정상</span></td></tr>
+            <tr><td><b>전략 연구</b><div class="q" style="font-size:12px">문장 → 규칙, 해설</div></td><td>v2</td><td class="num">36</td><td class="num">1</td><td class="num">6.1초</td><td class="num">₩550</td><td>파싱 일치 92%</td><td><span class="chip" style="background:#173a33;color:#5fe0b5">정상</span></td></tr>
+            <tr><td><b>주간 리뷰</b><div class="q" style="font-size:12px">전략 수정안</div></td><td>v1</td><td class="num">0</td><td class="num">0</td><td class="num">-</td><td class="num">₩0</td><td>승인된 제안 2/3</td><td><span class="chip" style="background:#22304a;color:#9fb0cc">금요일 실행</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card" style="padding:16px 18px;display:flex;flex-direction:column;gap:12px">
+        <div style="font-size:14px;font-weight:700">AI 알림</div>
+        <div style="border-left:0;display:flex;gap:10px"><span class="chip" style="background:#3a3216;color:#f3bd5c">ai.latency</span><div style="font-size:13px">총괄 AI 지연 p95가 지난 7일의 2.1배<div class="q" style="font-size:12px">14:05 · 도구 sector_ranking 응답이 느림</div></div></div>
+        <div style="display:flex;gap:10px"><span class="chip" style="background:#1b2d55;color:#8fb3ff">ai.shadow</span><div style="font-size:13px">장전 판단 v4 그림자 표본 14/20<div class="q" style="font-size:12px">08:32 · 승격 판단까지 약 3거래일</div></div></div>
+        <div style="display:flex;gap:10px"><span class="chip" style="background:#3b1f27;color:#ff8a8a">ai.guard</span><div style="font-size:13px">뉴스 1건에서 지시형 문장 감지, 입력에서 제외<div class="q" style="font-size:12px">08:31 · 장전 판단 KR 트레이스</div></div></div>
+        <div style="margin-top:auto;font-size:12px;color:#9fb0cc">알림은 AX 패널 알림 탭에도 같이 뜹니다.</div>
+      </div>
+    </section>
+    <section class="card" style="padding:16px 18px">
+      <div style="display:flex;align-items:baseline;gap:12px"><div style="font-size:14px;font-weight:700">최근 7일 비용 (원)</div><div class="q" style="font-size:12px">역할별 합계 · 평가 실행은 Batch API로 절반 가격</div></div>
+      <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:12px;align-items:end;height:120px;margin-top:12px">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px"><span style="font-size:12px">3,410</span><div style="width:44px;height:58px;background:#3a5a9e;border-radius:4px"></div><span class="q" style="font-size:12px">12/3</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px"><span style="font-size:12px">4,020</span><div style="width:44px;height:68px;background:#3a5a9e;border-radius:4px"></div><span class="q" style="font-size:12px">12/4</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px"><span style="font-size:12px">2,880</span><div style="width:44px;height:49px;background:#3a5a9e;border-radius:4px"></div><span class="q" style="font-size:12px">12/5</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px"><span style="font-size:12px">5,140</span><div style="width:44px;height:87px;background:#3a5a9e;border-radius:4px"></div><span class="q" style="font-size:12px">12/8</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px"><span style="font-size:12px">4,460</span><div style="width:44px;height:76px;background:#3a5a9e;border-radius:4px"></div><span class="q" style="font-size:12px">12/9</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px"><span style="font-size:12px">4,950</span><div style="width:44px;height:84px;background:#3a5a9e;border-radius:4px"></div><span class="q" style="font-size:12px">12/10</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:6px"><span style="font-size:12px;font-weight:700">3,820</span><div style="width:44px;height:65px;background:#8fb3ff;border-radius:4px"></div><span style="font-size:12px">오늘</span></div>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

@@ -50,7 +50,7 @@ KIS 자격 및 계좌번호는 홈 서버에서만 사용한다. 모델에는 �
 
 첨부 사례와 복합 요청의 설계·검증은 [AX 채팅 주문과 평가서 개선안](ax-order-report-design.md)을 참고한다.
 
-## 현재 구현 범위 · 2026-12-08
+## 현재 구현 범위 · 2026-12-11
 
 `develop`·`main`의 `562b24b` 기준이다. 서버 테스트 171개 중 PostgreSQL이 없는 환경에서 실행 가능한 140개가 통과했고, PostgreSQL이 필요한 31개는 GitHub Actions의 실제 DB에서 실행한다. 데스크톱 테스트와 Windows x64 Release 빌드도 CI에서 확인한다. 운영 모의계좌는 `main` 자동 배포로 운용 중이고, 실전 계좌 주문은 아직 실행하지 않았다.
 
@@ -93,6 +93,7 @@ KIS 자격 및 계좌번호는 홈 서버에서만 사용한다. 모델에는 �
 | 화면 틀 | 웹·Windows 구현. 6묶음 사이드바는 접혀 있다가 마우스를 올리면 펼쳐지고 누르면 고정된다(`web/app.js`, `desktop/src/NavGroup.tsx`). 머리줄 시세 띠는 복제한 띠를 고리처럼 이어 끊김 없이 흐른다(`web/tape.js`, `MarketTape.tsx`). Windows 아이콘은 미리 구운 PNG를 쓴다(RNW의 SVG 데이터 URL 잔상 회피). |
 | Windows 앱 받기 | 구현. 웹 머리줄의 **앱 받기**가 GitHub 릴리스 `desktop-latest`의 `TradingDesk-Windows-x64.zip`을 내려받는다. `main` Windows 빌드마다 덮어쓴다. |
 | Lab 공개 운용 데스크 | 구현. `src/lab-desk.ts`, `GET /api/lab/desk`(Lab 서버 간 읽기 토큰). 금액·수량·가격·주문번호 없이 누적 수익률(%), 자산 비중(%), 체결 방향, 전략 성적표, 발행 보고서 제목만, 한국 시간 전날 마감까지. Lab 프로젝트 페이지의 공개 범위는 Lab 쪽 설정이 정한다. |
+| AI 운영(LLMOps)·지식 저장소·외부 AI 연결 | 웹·Windows 구현 (설정 › AI 운영). AI 호출 기록(`ai_traces`·`ai_spans`·`ai_payloads`), 프롬프트 버전 지문(`prompt_versions`), pgvector 지식 저장소와 `knowledge_search` 도구, tailnet 전용 `/mcp` 읽기 서버(클라이언트별 토큰), 디스크 경보와 R2 야간 백업. 평가 세트·그림자 운영·승격 카드·비용 한도는 아직 없음. [AI 운영](llmops.md) |
 | 실전 계좌 운용 | 경로·위임 한도·카드 안 비밀번호 승인은 구현, 실제 실전 주문은 아직 실행하지 않음 |
 | 구루 "따라 샀다면?" 백테스트 | 후속 범위. 과거 13F와 미국 일봉이 쌓인 뒤 |
 | Android·macOS 네이티브 앱 | 후속 범위 |

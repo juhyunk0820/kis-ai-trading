@@ -1,7 +1,7 @@
 import { listEvents } from './events.ts';
 import { roleStatus, setRoleModel, RoleError } from './ai-roles.ts';
 import { storageStatus } from './backup.ts';
-import { listPrices, listTraces, PriceError, readTrace, setPrice, usageByDay } from './tracing.ts';
+import { listPrices, listTraces, PriceError, promptVersions, readPromptVersion, readTrace, setPrice, usageByDay } from './tracing.ts';
 import { ObjectStore, r2Config } from './object-store.ts';
 import { createClient, listClients, mcpHttp, McpClientError, revokeClient } from './mcp.ts';
 import { marketOverview } from './market-overview.ts';
@@ -275,6 +275,17 @@ const server = http.createServer(async (req, res) => {
         return reply(res, 200, await listRecommended(market));
       }
       return reply(res, 405, {error:'지원하지 않는 요청입니다.'});
+    }
+    if (path === '/api/ai/prompts' || path?.startsWith('/api/ai/prompts/')) {
+      // 프롬프트 버전 등록부: 작업별 버전과 성적, 한 버전의 지시문 전문.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'AI 기록은 오너 로그인이 필요합니다.'});
+      if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
+      if (path === '/api/ai/prompts') {
+        const task = new URL(req.url!, 'http://localhost').searchParams.get('task') ?? '';
+        return reply(res, 200, await promptVersions(/^[a-z_]{1,40}$/.test(task) ? task : null, 50));
+      }
+      const version = await readPromptVersion(decodeURIComponent(path!.slice('/api/ai/prompts/'.length)));
+      return version ? reply(res, 200, version) : reply(res, 404, {error:'없는 버전입니다.'});
     }
     if (path === '/api/ai/traces' || path?.startsWith('/api/ai/traces/') || path === '/api/ai/usage' || path === '/api/ai/prices') {
       // AI 호출 기록: 트레이스 목록·한 건(본문 포함), 날짜별 사용량, 모델 단가. 본문이 있으니 오너만.

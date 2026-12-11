@@ -112,13 +112,25 @@ export function costUsd(p: Price, inputTokens = 0, cachedTokens = 0, outputToken
 }
 
 /** Saves one model call (used by the role registry's recorder): metadata, cost when priced, redacted bodies. */
-export async function recordCall(role: string, r: ModelCallRecord, promptVersion: string | null = null) {
+const seenPrompts = new Map<string, number>();
+/** Registers the prompt version on first use (and refreshes last_seen at most every 10 minutes). Returns its id. */
+async function promptVersion(task: string, p: ModelCallRecord['prompt']): Promise<string | null> {
+  if (!p || !/^[a-z_]+$/.test(task)) return null;
+  const id = task + '@' + p.hash;
+  if ((seenPrompts.get(id) ?? 0) > Date.now()) return id;
+  await db.query(`INSERT INTO prompt_versions(id,task,hash,instructions,schema,tools) VALUES($1,$2,$3,$4,$5,$6)
+    ON CONFLICT(id) DO UPDATE SET last_seen=now()`, [id, task, p.hash, p.instructions.slice(0, 100_000), JSON.stringify(p.schema ?? null), p.tools]);
+  seenPrompts.set(id, Date.now() + 10 * 60_000);
+  return id;
+}
+export async function recordCall(role: string, r: ModelCallRecord, promptVersionId: string | null = null) {
+  const promptVersion_ = promptVersionId ?? await promptVersion(r.task, r.prompt).catch(() => null);
   const price = r.inputTokens != null ? await priceOf(r.model).catch(() => null) : null;
   const cost = price ? costUsd(price, r.inputTokens ?? 0, r.cachedTokens ?? 0, r.outputTokens ?? 0) : null;
   const { rows: [row] } = await db.query(`INSERT INTO ai_calls(role,task,model,ms,ok,error,input_tokens,output_tokens,trace_id,cached_tokens,reasoning_tokens,cost_usd,prompt_version)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
     [role, r.task, r.model, r.ms, r.ok, r.error ?? null, r.inputTokens ?? null, r.outputTokens ?? null, currentTrace()?.id ?? null,
-      r.cachedTokens ?? null, r.reasoningTokens ?? null, cost, promptVersion]);
+      r.cachedTokens ?? null, r.reasoningTokens ?? null, cost, promptVersion_]);
   if (r.request !== undefined || r.response !== undefined) {
     const req = bounded(r.request ?? null), res = bounded(r.response ?? null);
     await db.query('INSERT INTO ai_payloads(call_id,request,response,bytes) VALUES($1,$2,$3,$4)', [row.id, req.json, res.json, req.bytes + res.bytes]);
@@ -214,6 +226,39 @@ export async function moveOldPayloads(store: Store | null, now = new Date(), bat
 }
 registerArchiver('ai-payloads', moveOldPayloads);
 
+/**
+ * Prompt versions of a task (or all), newest first, with how each did: calls, failures, average tokens, time and cost.
+ * (Linking pre-open versions to the scored outcome of their picks is the evaluation step, not done here.)
+ */
+export async function promptVersions(task: string | null = null, limit = 20) {
+  const { rows } = await db.query(`SELECT v.id,v.task,v.hash,v.first_seen AS "firstSeen",v.last_seen AS "lastSeen",v.tools,v.note,
+      length(v.instructions)::int AS "instructionChars",
+      count(c.id)::int AS calls,count(c.id) FILTER (WHERE NOT c.ok)::int AS errors,
+      round(avg(c.input_tokens))::int AS "avgInputTokens",round(avg(c.output_tokens))::int AS "avgOutputTokens",
+      round(avg(c.ms))::int AS "avgMs",sum(c.cost_usd)::float8 AS "costUsd"
+    FROM prompt_versions v LEFT JOIN ai_calls c ON c.prompt_version=v.id
+    WHERE $1::text IS NULL OR v.task=$1 GROUP BY v.id ORDER BY v.first_seen DESC LIMIT $2`, [task, Math.min(Math.max(limit, 1), 100)]);
+  return rows;
+}
+export async function readPromptVersion(id: string) {
+  if (!/^[a-z_]+@[0-9a-f]{12}$/.test(id)) return null;
+  return (await db.query(`SELECT id,task,hash,instructions,schema,tools,first_seen AS "firstSeen",last_seen AS "lastSeen",note FROM prompt_versions WHERE id=$1`, [id])).rows[0] ?? null;
+}
+
+const promptsTool: AxTool<{ task?: string; limit?: number }> = {
+  name: 'ai_prompt_versions',
+  description: 'AI 작업(task)별 프롬프트 버전 목록입니다. 지시문·출력 형식·도구가 바뀔 때마다 새 버전이 생기고, 버전마다 호출 수·실패 수·평균 토큰·시간·비용이 있습니다. "프롬프트 바꾼 뒤 나빠졌어?", "장전 판단 지시문 언제 바뀌었어?"에 씁니다. 작업 이름 예: session_candidates(장전 판단), ax_answer(AX 대화), portfolio_report(보고서), weekly_review.',
+  input: {
+    type: 'object',
+    properties: {
+      task: { type: 'string', maxLength: 40, pattern: '^[a-z_]+$', description: '작업 이름. 생략하면 전부' },
+      limit: { type: 'integer', minimum: 1, maximum: 30, description: '최대 건수' },
+    },
+    additionalProperties: false,
+  },
+  ownerOnly: true,
+  run: async (i) => await promptVersions(i.task ?? null, i.limit ?? 10),
+};
 const tracesTool: AxTool<{ failed_only?: boolean; name?: string; limit?: number }> = {
   name: 'ai_traces_recent',
   description: 'AI 호출 기록(트레이스)을 최신순으로 돌려줍니다. 한 건 = AX 대화 한 차례, 장전 판단 한 번, 보고서 한 편이고, 모델·토큰·비용(단가 등록 시)·도구 단계 수·실패 여부가 있습니다. "AI가 왜 실패했어?", "어제 장전 판단 얼마 들었어?"에 씁니다.',
@@ -273,5 +318,5 @@ const priceSet: AxAction<{ model: string; input_per_m?: number; cached_per_m?: n
     return i.remove ? '단가를 지웠습니다.' : '단가를 저장했습니다. 다음 호출부터 비용이 계산됩니다.';
   },
 };
-registerTools(tracesTool, usageTool);
+registerTools(tracesTool, usageTool, promptsTool);
 registerActions(priceSet);

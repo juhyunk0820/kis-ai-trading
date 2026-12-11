@@ -118,6 +118,12 @@ test('트레이스: 대화 한 차례에 모델 호출·도구 단계가 묶이�
       assert.equal(failed.ok, false);
       assert.equal(failed.errors, 1);
 
+      // Prompt versions: both ax_answer rounds share one version (same instructions, schema, tools).
+      const versions = await t.promptVersions('ax_answer');
+      assert.equal(versions.length, 1);
+      assert.equal(versions[0].calls, 2);
+      assert.equal((await t.readPromptVersion(versions[0].id))!.instructions.startsWith('inst'), true);
+      assert.equal((await t.promptVersions('session_candidates'))[0].errors, 1);
       const usage = await t.usageByDay(7);
       assert.equal(usage.find((u) => u.role === 'supervisor')!.calls, 2);
 
@@ -140,4 +146,14 @@ test('트레이스: 대화 한 차례에 모델 호출·도구 단계가 묶이�
     await pool.query('DROP SCHEMA IF EXISTS ' + namespace + ' CASCADE');
     await pool.end();
   }
+});
+
+test('프롬프트 버전: 지시문·형식·도구가 같으면 같은 버전, 바뀌면 새 버전', async () => {
+  const { promptFingerprint } = await import('../src/model.ts');
+  const base = { instructions: 'a', text: { format: { schema: { type: 'object' } } }, tools: [{ name: 'y' }, { name: 'x' }], input: '1' };
+  const same = promptFingerprint({ ...base, input: '2', tools: [{ name: 'x' }, { name: 'y' }] });
+  assert.equal(promptFingerprint(base).hash, same.hash, 'input and tool order do not matter');
+  assert.notEqual(promptFingerprint({ ...base, instructions: 'b' }).hash, same.hash);
+  assert.notEqual(promptFingerprint({ ...base, tools: [{ name: 'x' }] }).hash, same.hash);
+  assert.match(same.hash, /^[0-9a-f]{12}$/);
 });

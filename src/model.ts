@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 export type ModelKey = { apiKey: string; model: string };
 type Schema = Record<string, unknown>;
 export const objectSchema = (properties: Schema) => ({
@@ -26,7 +27,18 @@ export type ModelCallRecord = {
   cachedTokens?: number; reasoningTokens?: number;
   /** The request body as sent (no key) and the response, for the trace store. The recorder redacts before saving. */
   request?: unknown; response?: unknown;
+  /** The prompt as a version: hash of instructions + output schema + tool names. Same text → same version. */
+  prompt?: PromptFingerprint;
 };
+export type PromptFingerprint = { hash: string; instructions: string; schema: unknown; tools: string[] };
+/** Version of what the app asks: instructions, output schema and the tools offered (not the per-call input). */
+export function promptFingerprint(body: Record<string, unknown>): PromptFingerprint {
+  const instructions = typeof body.instructions === 'string' ? body.instructions : '';
+  const schema = (body.text as { format?: { schema?: unknown } } | undefined)?.format?.schema ?? null;
+  const tools = Array.isArray(body.tools) ? (body.tools as { name?: string }[]).map((t) => String(t.name)).sort() : [];
+  const hash = createHash('sha256').update(JSON.stringify([instructions, schema, tools])).digest('hex').slice(0, 12);
+  return { hash, instructions, schema, tools };
+}
 /**
  * How tasks map to models. The role registry installs this in the server: each task (the schema name) belongs to a role,
  * and the owner may set a model per role. Without it (tests, scripts) the registered key's model is used and nothing is recorded.
@@ -48,8 +60,9 @@ async function respondOnce(key: ModelKey, task: string, body: Record<string, unk
   const model = routing ? await routing.model(task, key.model).catch(() => key.model) : key.model;
   const started = Date.now();
   let response: unknown = null;
+  const prompt = promptFingerprint(body);
   const record = (r: Omit<ModelCallRecord, 'task' | 'model' | 'ms'>) =>
-    routing?.record({ task, model, ms: Date.now() - started, ...r }).catch(() => {});
+    routing?.record({ task, model, ms: Date.now() - started, prompt, ...r }).catch(() => {});
   try {
     const result = await fetcher('https://api.openai.com/v1/responses', {
       method: 'POST',

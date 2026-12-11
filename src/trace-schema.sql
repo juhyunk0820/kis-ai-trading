@@ -48,3 +48,18 @@ CREATE TABLE IF NOT EXISTS ai_prices (
   output_per_m numeric(10,4) NOT NULL CHECK(output_per_m >= 0),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- 프롬프트 버전 등록부(LLMOps 2단계). 작업(task)마다 지시문·출력 형식·도구 목록이 바뀌면 새 버전이 생긴다.
+-- ai_calls.prompt_version이 이 id를 가리켜, 버전마다 실패율·토큰·시간·비용을 비교한다.
+CREATE TABLE IF NOT EXISTS prompt_versions (
+  id text PRIMARY KEY CHECK(id ~ '^[a-z_]+@[0-9a-f]{12}$'),
+  task text NOT NULL,
+  hash text NOT NULL,
+  instructions text NOT NULL,
+  schema jsonb,
+  tools text[] NOT NULL DEFAULT '{}',
+  first_seen timestamptz NOT NULL DEFAULT now(),
+  last_seen timestamptz NOT NULL DEFAULT now(),
+  note text
+);
+CREATE INDEX IF NOT EXISTS prompt_versions_task ON prompt_versions(task, first_seen DESC);
+CREATE INDEX IF NOT EXISTS ai_calls_prompt ON ai_calls(prompt_version) WHERE prompt_version IS NOT NULL;

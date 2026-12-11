@@ -98,7 +98,7 @@ const axDock = (() => {
         esc(traceName[t.name] || t.name) + "</b><small>" + esc(clock(t.startedAt)) + " · " + (t.ok === false || t.errors ? "실패" : "성공") + " · " + (t.ms / 1000).toFixed(1) + "초 · 호출 " +
         num(t.calls) + (t.steps ? " · 도구 " + num(t.steps) : "") + " · 토큰 " + num(t.inputTokens + t.outputTokens) + " · " + esc(usd(t.costUsd)) + "</small></summary>" +
         (d === "loading" ? note("불러오는 중…") : d ? '<ul class="dock-trace-steps">' + d.calls.map((c) =>
-          "<li>" + esc(c.task) + " · " + esc(c.model) + " · " + (c.ms / 1000).toFixed(1) + "초 · 입력 " + num(c.inputTokens) + (c.cachedTokens ? "(캐시 " + num(c.cachedTokens) + ")" : "") +
+          "<li>" + esc(c.task) + (c.promptVersion ? " v" + esc(c.promptVersion.split("@")[1].slice(0, 6)) : "") + " · " + esc(c.model) + " · " + (c.ms / 1000).toFixed(1) + "초 · 입력 " + num(c.inputTokens) + (c.cachedTokens ? "(캐시 " + num(c.cachedTokens) + ")" : "") +
           " · 출력 " + num(c.outputTokens) + (c.ok ? "" : " · " + esc(c.error || "실패")) + "</li>").join("") +
           d.spans.map((x) => "<li>도구 · " + esc(x.name) + " · " + (x.ms / 1000).toFixed(1) + "초" + (x.ok ? "" : " · " + esc(x.error || "실패")) + "</li>").join("") + "</ul>" : "") +
         "</details></li>";

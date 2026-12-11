@@ -109,14 +109,21 @@ registerActions(strategyAdopt);
 | 조회 | `calendar_events` | `src/event-calendar.ts` |
 | 조회 | `reports_schedule` | `src/report-plans.ts` |
 | 조회 | `ai_roles_status` | `src/ai-roles.ts` |
+| 조회 | `sector_ranking` | `src/market-overview.ts` |
+| 조회 | `strategies_mine` | `src/schedule-strategy.ts` |
+| 조회 | `ai_traces_recent`, `ai_usage_daily`, `ai_prompt_versions` | `src/tracing.ts` |
+| 조회 | `knowledge_search`, `knowledge_status` | `src/knowledge.ts` |
+| 조회 | `storage_status` | `src/backup.ts` |
 | 카드 | `proposal_accept`, `proposal_dismiss`, `mandate_set` | `src/ax-tools.ts` |
 | 카드 | `order_place`, `controls_change` | `src/chat-actions.ts` |
 | 카드 | `strategy_adopt` | `src/adoption.ts` |
 | 카드 | `watchlist_change` | `src/watchlist.ts` |
 | 카드 | `report_schedule_add`, `report_schedule_remove`, `report_publish` | `src/report-plans.ts` |
 | 카드 | `ai_role_model_set` | `src/ai-roles.ts` |
+| 카드 | `strategy_schedule_start`, `strategy_stop` | `src/schedule-strategy.ts` |
+| 카드 | `ai_price_set` | `src/tracing.ts` |
 
-조회 도구 18개, 작업 카드 11종이다(2026-12-08 `562b24b`). 돈이 움직이는 카드(`moneyMoving`: 주문, 제안 확인, 위임 한도 변경, 전략 채택)는 실전 계좌에서 카드 안에 오너 비밀번호를 받습니다.
+조회 도구 26개, 작업 카드 14종이다(2026-12-11 `01e2426`). 조회 도구는 [앱 전용 MCP 서버](llmops.md)로도 그대로 나간다(카드는 나가지 않는다). 돈이 움직이는 카드(`moneyMoving`: 주문, 제안 확인, 위임 한도 변경, 전략 채택)는 실전 계좌에서 카드 안에 오너 비밀번호를 받습니다.
 
 ## 담당 AI 등록부 (`src/ai-roles.ts`)
 

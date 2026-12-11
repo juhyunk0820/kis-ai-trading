@@ -50,9 +50,9 @@ KIS 자격 및 계좌번호는 홈 서버에서만 사용한다. 모델에는 �
 
 첨부 사례와 복합 요청의 설계·검증은 [AX 채팅 주문과 평가서 개선안](ax-order-report-design.md)을 참고한다.
 
-## 현재 구현 범위 · 2026-12-08
+## 현재 구현 범위 · 2026-12-11
 
-`develop`·`main`의 `562b24b` 기준이다. 서버 테스트 171개 중 PostgreSQL이 없는 환경에서 실행 가능한 140개가 통과했고, PostgreSQL이 필요한 31개는 GitHub Actions의 실제 DB에서 실행한다. 데스크톱 테스트와 Windows x64 Release 빌드도 CI에서 확인한다. 운영 모의계좌는 `main` 자동 배포로 운용 중이고, 실전 계좌 주문은 아직 실행하지 않았다.
+`develop`의 `01e2426` 기준이다(운영 `main`은 같은 기능을 담은 `8f7e1c5`). 서버 테스트 198개 중 PostgreSQL이 없는 환경에서 실행 가능한 162개가 통과했고(Node 26.14 앱 이미지에서 실행), PostgreSQL이 필요한 36개는 GitHub Actions의 실제 DB에서 실행한다. 데스크톱 테스트와 Windows x64 Release 빌드도 CI에서 확인한다. 운영 모의계좌는 `main` 자동 배포로 운용 중이고, 실전 계좌 주문은 아직 실행하지 않았다.
 
 | 영역 | 상태 |
 |---|---|
@@ -86,13 +86,19 @@ KIS 자격 및 계좌번호는 홈 서버에서만 사용한다. 모델에는 �
 | 채택 → 자동매매 (4단계, 시그널·전략 쪽) | 웹·Windows 구현. 시그널이 켜진 전략을 실행 방식(자동·알림), 전략 예산(계좌 평가액 대비 %), 동시 보유 종목 수로 채택한다(`strategy_allocations`, `POST /api/strategies/:id/adoption`, 해제는 `{remove:true}` 또는 DELETE). 막는 조건: 시그널 꺼짐, 최근 백테스트 D·E·F(확인으로도 못 넘김), 추천에서 강등, 성적표 정지, 같은 시장 채택 예산 합 100% 초과. 채택된 전략은 장 마감 뒤 시그널이 생길 때마다 매매 의도(`strategy_intents`: 실행 방식, 권장 비중 = 예산 × 1회 투입 비율, 근거 시그널 id, 조건 체크리스트(조건·값·기준·충족), 유효 기한)를 함께 쓰고 `intent.created` 이벤트를 남긴다. 시그널에도 같은 체크리스트(`signals.checks`)를 저장한다. 해제하면 처리 전 의도는 취소된다. 의도를 주문 후보(자동)·제안(알림)으로 바꾸는 실행 라우터와 예산 검사는 아래 행(AX 쪽). `GET /api/strategy-intents`, AX 도구 `strategy_intents`, AX 카드 `strategy_adopt`(돈이 움직이는 카드로 분류). |
 | 실행 라우터 (AX 쪽) | `src/intent-router.ts`. 워커가 시장마다 거래일의 장전·장중에 `status='new'` 의도를 오래된 순서로 하나씩(시장별 잠금) 후보로 바꾼다. 후보 id `INT-<의도>`, origin `strategy`(자율), source `adopted`, strategy_id, signal_id. 자동은 그대로 자율 후보가 되어 같은 관문(위임 한도, 위험 공시, 일시중지·비상 정지)을 지나고 건별 승인 없이 나간다. 알림은 같은 후보를 제안(`order_proposals.code='alert'`)으로 올린다. 매수 수량 = 계좌 평가액 × 권장 비중 ÷ 지정가(시그널 지정가, 미국은 환율 반영). 전략 예산 = 그 전략이 산 것의 원가 + 미체결 매수 + 오늘 대기 중인 매수(거절하지 않은 제안 포함). 남은 예산만큼 줄이고, 한 주도 못 사거나 동시 보유 종목 수가 차면 원래 수량으로 제안(`code='budget'`)을 남긴다. 매도는 그 전략이 산 수량(계좌 보유 이하)만 팔고, 없으면 보류한다. 같은 날 같은 종목에 다른 채택 전략의 매도 의도가 있으면 매수는 보류한다. 오너가 이미 처리한 시그널도 보류한다. 후보가 되면 시그널은 채택 처리(`signal_decisions`)되어 판단 대기 목록에서 빠지고 실전 성적표에 체결이 잡힌다. 보류는 사유(`note`)와 함께 시그널을 열어 두어 직접 채택할 수 있게 한다. 이벤트 `intent.routed`, `intent.held`, 제안은 `proposal.created`(제목에 알림·예산 구분). 장전 AI 피드백과 자동화 상태의 AI 후보 수에서는 채택 전략 주문을 뺀다. |
 | 주문 분류와 위임 한도 | 구현. 자율(장전 AI, 자동 방식 채택 전략)·지시(AX 대화, 확인한 제안, 채택한 시그널)·제안(한도 초과, 알림 방식, 예산 초과). `trading_mandate`(시장, 1건·하루 매수 금액, 종목 비중, 하루 손실), `order_proposals`, 자율 주문 일시중지(`settings.running`)와 비상 정지(`settings.halted`), 실전 자율 운용(`settings.autonomous_live`, 비밀번호로 켬). 웹 운영·계좌와 Windows `OrderControls.tsx`. [주문 분류와 위임 한도](order-classes.md) |
-| 이벤트 기록·도구 등록부 | 구현. 주문·체결·제안·운용 제어·시그널·전략 강등·데이터 백필·관심종목 알림을 `app_events`(DB 트리거 포함)에 남기고 `GET /api/events`로 읽는다. 기능 모듈마다 AX 조회 도구(`AxTool`) 18개와 작업 카드(`AxAction`) 11종을 `src/ax-registry.ts`에 등록한다. 주문 후보에는 출처(`source` preopen·adopted, `strategy_id`)가 붙는다. [AX 연결 기반](ax-connection.md) |
+| 이벤트 기록·도구 등록부 | 구현. 주문·체결·제안·운용 제어·시그널·전략 강등·데이터 백필·관심종목 알림을 `app_events`(DB 트리거 포함)에 남기고 `GET /api/events`로 읽는다. 기능 모듈마다 AX 조회 도구(`AxTool`) 26개와 작업 카드(`AxAction`) 14종을 `src/ax-registry.ts`에 등록한다. 주문 후보에는 출처(`source` preopen·adopted, `strategy_id`)가 붙는다. [AX 연결 기반](ax-connection.md) |
 | AX 패널과 총괄 AI | 웹(`web/dock.js`)·Windows(`desktop/src/AxDock.tsx`) 구현. 모든 화면 오른쪽 아래의 로봇 캐릭터 버튼(알림이 오면 눈을 깜박이고 안테나가 빛남)으로 대화·알림·담당 AI 탭을 연다. 질문에 지금 보는 화면(종목·시장)이 붙는다. 총괄 AI(`src/ax-supervisor.ts`)는 OpenAI 함수 호출로 조회 도구를 최대 5차례 부르고 결과를 근거 `T-n`으로 인용하며, 작업은 한 차례에 카드 초안 하나만 만든다. |
 | 담당 AI 등록부 | 구현. `src/ai-roles.ts`. 총괄·장전 판단·보고서·주간 리뷰·전략 연구 역할마다 모델을 따로 정하고(`ai_roles`), 모든 호출을 역할·작업·모델·시간·토큰으로 `ai_calls`에 남긴다. `GET/POST /api/ai-roles`, AX 담당 AI 탭, 카드 `ai_role_model_set`. 제공자는 아직 OpenAI 하나다. |
 | 보고서 일정 | 구현. `src/report-plans.ts`. 고정 일정(08:30·18:00)과 설정 화면 추가 시각 외에 AX 대화로 요일별 일정(`report_schedules`: 시각, 요일, 범위 portfolio·KR·US)을 만들고 지운다. 보고서 AI도 조회 도구를 쓴다. 카드 `report_schedule_add`·`report_schedule_remove`·`report_publish`. |
 | 화면 틀 | 웹·Windows 구현. 6묶음 사이드바는 접혀 있다가 마우스를 올리면 펼쳐지고 누르면 고정된다(`web/app.js`, `desktop/src/NavGroup.tsx`). 머리줄 시세 띠는 복제한 띠를 고리처럼 이어 끊김 없이 흐른다(`web/tape.js`, `MarketTape.tsx`). Windows 아이콘은 미리 구운 PNG를 쓴다(RNW의 SVG 데이터 URL 잔상 회피). |
 | Windows 앱 받기 | 구현. 웹 머리줄의 **앱 받기**가 GitHub 릴리스 `desktop-latest`의 `TradingDesk-Windows-x64.zip`을 내려받는다. `main` Windows 빌드마다 덮어쓴다. |
 | Lab 공개 운용 데스크 | 구현. `src/lab-desk.ts`, `GET /api/lab/desk`(Lab 서버 간 읽기 토큰). 금액·수량·가격·주문번호 없이 누적 수익률(%), 자산 비중(%), 체결 방향, 전략 성적표, 발행 보고서 제목만, 한국 시간 전날 마감까지. Lab 프로젝트 페이지의 공개 범위는 Lab 쪽 설정이 정한다. |
+| 정기 매수 전략 | 웹·Windows·AX 구현. "매일 장이 열리면 삼성전자 1주", "매주 10만원어치"처럼 조건 없이 정해진 날 사는 전략을 규칙의 `schedule`로 저장하고, AX 카드 `strategy_schedule_start` 한 장으로 저장 → 백테스트 → 시그널 → 채택 → 다음 장의 매수 의도까지 처리한다. 정지 카드 `strategy_stop`은 전송 전 후보와 제안을 취소한다. 도구 `strategies_mine`. [전략 설정 테스트](strategy-testing.md#정기-매수-전략) |
+| AI 호출 기록(트레이스)·프롬프트 버전 | 구현. `src/tracing.ts`. AX 대화·장전 판단·보고서·MCP 호출을 한 트레이스로 묶어 모델 호출·도구 단계·토큰·비용을 남기고, 본문은 가려서 90일 뒤 R2로 옮긴다. 지시문·출력 형식·도구 이름의 해시가 프롬프트 버전이다. 단가는 오너가 넣는다(`ai_price_set`). 평가 세트·그림자 운영·승격 카드는 다음 단계. [AI 운영](llmops.md) |
+| 지식 저장소(RAG) | 구현. `src/knowledge.ts`. 보고서·뉴스·공시·매매 일지·지난 대화를 30분마다 조각으로 색인하고, 두 글자 키워드 검색과 pgvector 의미 검색(`text-embedding-3-small`)을 함께 쓴다. DB 이미지는 `pgvector/pgvector:0.8.7-pg17-bookworm`. AX 도구 `knowledge_search`·`knowledge_status`. |
+| 앱 전용 MCP 서버 | 구현. `src/mcp.ts`, `POST /mcp`. AX 조회 도구를 외부 AI(Claude Code 등)에 읽기 전용으로 내보낸다. 연결 토큰은 오너가 만들고(해시만 저장, 분당 120회), tailnet 안에서만 닿는다. |
+| 저장소 관리(R2 백업·디스크 경보) | 구현. `src/backup.ts`, `src/object-store.ts`. 매일 06:30 이후 DB 전체를 Cloudflare R2에 NDJSON.gz로 올리고 30일 뒤 지운다. 복원 `ops/restore-backup.mjs`. 디스크 여유 15%·5% 경보. AX 도구 `storage_status`. |
+| AI 운영 화면 | 웹(`web/aiops.js`)·Windows(`desktop/src/AiOps.tsx`) 구현. 설정 › AI 운영: 개요, 트레이스, 버전, 지식 저장소, 외부 AI 연결, 저장소·백업. 시안: [design/mockups/ax-llmops](../design/mockups/ax-llmops/) |
 | 실전 계좌 운용 | 경로·위임 한도·카드 안 비밀번호 승인은 구현, 실제 실전 주문은 아직 실행하지 않음 |
 | 구루 "따라 샀다면?" 백테스트 | 후속 범위. 과거 13F와 미국 일봉이 쌓인 뒤 |
 | Android·macOS 네이티브 앱 | 후속 범위 |

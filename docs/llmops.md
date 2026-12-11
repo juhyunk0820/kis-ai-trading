@@ -1,6 +1,6 @@
 # AI 운영(LLMOps)·지식 저장소·외부 AI 연결
 
-설계 문서: [AX에 LLMOps 적용 (보관본)](design/2026-12-11-ax-llmops.md), 화면 시안: [design/mockups/ax-llmops](../design/mockups/ax-llmops/). 이 문서는 그중 구현된 부분과 그 동작을 적는다.
+설계 문서: [AX에 LLMOps 적용 (보관본)](design-notes/2026-12-11-llmops.md), 화면 시안: [설계 기록과 시안 보관함](design-archive.md). 이 문서는 그중 구현된 부분과 그 동작을 적는다.
 
 ## 1. 저장소 관리 (`src/backup.ts`, `src/object-store.ts`)
 
@@ -52,3 +52,5 @@
 - 저장소·백업: 디스크 여유, DB 크기, R2 등록·마지막 백업, 최근 저장소 작업.
 
 시안에 있던 오프라인 평가, 그림자 운영과 승격 카드는 아직 없다(다음 단계).
+
+설계 원문과 시안: [설계 문서](design-notes/2026-12-11-llmops.md) · [시안과 실제 화면](design-archive.md#2026-12-11-ai-운영llmops-6화면)

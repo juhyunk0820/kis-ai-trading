@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="ko" style="touch-action: none; overscroll-behavior: none;"><head><style>.sc-placeholder{background:color-mix(in srgb,currentColor 8%,transparent);border:1px solid color-mix(in srgb,currentColor 50%,transparent);border-radius:2px;box-sizing:border-box;overflow:hidden}@keyframes sc-shine{0%{background-position:100% 50%}100%{background-position:0% 50%}}html.sc-dc-streaming .sc-placeholder,html.sc-dc-streaming .sc-interp.sc-missing{position:relative;background:color-mix(in srgb,currentColor 5%,transparent);border-color:transparent}html.sc-dc-streaming .sc-placeholder::before,html.sc-dc-streaming .sc-interp.sc-missing::before{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(217,119,87,0) 25%,rgba(247,225,211,.95) 37%,rgba(217,119,87,0) 63%);background-size:400% 100%;animation:sc-shine 1.4s ease infinite}html.sc-dc-streaming .sc-placeholder:nth-child(n+9 of .sc-placeholder)::before,html.sc-dc-streaming .sc-interp.sc-missing:nth-child(n+9 of .sc-interp.sc-missing)::before{animation:none;background:color-mix(in srgb,currentColor 8%,transparent)}.sc-placeholder-error{padding:4px 8px;font:11px/1.4 ui-monospace,monospace;color:color-mix(in srgb,currentColor 70%,transparent);word-break:break-word}.sc-interp.sc-missing{display:inline-block;width:2em;height:1em;overflow:hidden;vertical-align:text-bottom;background:rgba(255,255,255,.3);border:1px solid rgba(0,0,0,.5);border-radius:2px;box-sizing:border-box;color:transparent;user-select:none}.sc-interp.sc-unresolved{font-family:ui-monospace,monospace;font-size:.85em;color:color-mix(in srgb,currentColor 50%,transparent);background:color-mix(in srgb,currentColor 10%,transparent);border-radius:3px;padding:0 3px}.sc-host.sc-has-error{position:relative}.sc-logic-error{position:absolute;top:8px;left:8px;z-index:2147483647;max-width:60ch;padding:6px 10px;background:#b00020;color:#fff;font:12px/1.4 ui-monospace,monospace;border-radius:4px;white-space:pre-wrap;pointer-events:none}@media print{@page{margin: 0.5cm;}figure,table{break-inside: avoid;}#dc-root,#dc-root > .sc-host{height: auto;}*,*::before,*::after{print-color-adjust: exact;-webkit-print-color-adjust: exact;backdrop-filter: none !important;-webkit-backdrop-filter: none !important;animation-delay: -99s !important;animation-duration: .001s !important;animation-iteration-count: 1 !important;animation-fill-mode: both !important;animation-play-state: running !important;transition-duration: 0s !important;}}</style>
+
+
+<meta charset="utf-8">
+<title>종목 차트</title>
+<base href="/appifact/Chart.dc.html">
+
+
+
+<style>x-dc{display:none!important}</style>
+
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&amp;display=swap"><style>
+body{margin:0;background:#0F1B2D;color:#E8F0F8;font-family:'Noto Sans KR',system-ui,sans-serif}
+a{color:#77E5CC;text-decoration:none}a:hover{color:#A8F0DF}
+.nav a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;color:#9FB3C8;font-size:14px;min-height:44px;box-sizing:border-box}
+.nav a.on{background:#1D3049;color:#E8F0F8;font-weight:500}
+.tick>a{display:inline-flex;gap:8px;align-items:baseline;color:#E8F0F8}
+.card{background:#16263B;border:1px solid #2C4260;border-radius:12px;padding:18px;min-width:0}
+.muted{color:#9FB3C8}.up{color:#F2616D}.dn{color:#5C9BFF}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#1D3049;font-size:12px;color:#C9D6E3}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 16px;border-radius:8px;border:1px solid #2C4260;background:#1D3049;color:#E8F0F8;font-size:14px}
+.btn.pri{background:#77E5CC;color:#0B2A24;border-color:#77E5CC;font-weight:700}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #23395A}
+h1,h2,h3,p{margin:0}
+.tick-track>a{display:inline-flex;gap:8px;align-items:baseline;color:#E8F0F8}.tick-track{display:inline-flex;gap:36px;padding-right:36px;animation:tickflow 60s linear infinite}.tick:hover .tick-track{animation-play-state:paused}@keyframes tickflow{from{transform:translateX(0)}to{transform:translateX(-50%)}}@media (prefers-reduced-motion:reduce){.tick-track{animation:none}}
+
+</style><style>body:not([data-dc-editor-overlay-hidden]) [data-dc-editor-hover][data-dc-editor-hover-stroke]:not([data-dc-editor-selected]){filter:drop-shadow(0 0 calc(1*var(--dc-chrome-unit,1px)) color-mix(in srgb,#2a78d6 90%,transparent)) drop-shadow(0 0 calc(2*var(--dc-chrome-unit,1px)) color-mix(in srgb,#2a78d6 55%,transparent))!important;}body:not([data-dc-editor-overlay-hidden]):not([data-dc-editor-proxy="copy"]) [data-dc-editor-dragging],body:not([data-dc-editor-overlay-hidden]):not([data-dc-editor-proxy]) [data-dc-dragging],body[data-dc-editor-brk]:not([data-dc-editor-overlay-hidden]) [data-dc-drag-follower]{opacity:0.55!important;}:is(body:not([data-dc-editor-overlay-hidden]):not([data-dc-editor-proxy="copy"]) [data-dc-editor-dragging],body:not([data-dc-editor-overlay-hidden]):not([data-dc-editor-proxy]) [data-dc-dragging],body[data-dc-editor-brk]:not([data-dc-editor-overlay-hidden]) [data-dc-drag-follower]):where(:not([style*="outline-offset"])){outline:calc(2*var(--dc-chrome-unit,1px)) solid #2a78d6!important;outline-offset:calc(-1*var(--dc-chrome-unit,1px))!important;}body[data-dc-editor-proxy="move"]:not([data-dc-editor-overlay-hidden]) [data-dc-editor-dragging],body[data-dc-editor-proxy="move"]:not([data-dc-editor-overlay-hidden]) [data-dc-dragging],body[data-dc-editor-proxy="move"]:not([data-dc-editor-overlay-hidden]) [data-dc-editor-dragging]>*,body[data-dc-editor-proxy="move"]:not([data-dc-editor-overlay-hidden]) [data-dc-dragging]>*{opacity:0!important;outline:none!important;}[data-dc-editor-drag-proxy],[data-dc-editor-drag-proxy] *{pointer-events:none!important;}body[data-dc-editor-no-anchor],body[data-dc-editor-no-anchor] *{overflow-anchor:none!important;}body[data-dc-editor-on]:not([data-dc-editor-tool="interact"]) *{cursor:default!important;user-select:none!important;}body[data-dc-editor-on]:not([data-dc-editor-tool="interact"]) :not([data-dc-editor-overlay-root]):not([data-dc-editor-overlay-root] *){pointer-events:auto!important;transition:none!important;animation:none!important;}body[data-dc-editor-on][data-dc-editor-brk]:not([data-dc-editor-overlay-hidden]) [data-dc-editor-dragging]:not([data-dc-editor-overlay-root]) :not([data-dc-editor-overlay-root]),body[data-dc-editor-on][data-dc-editor-brk]:not([data-dc-editor-overlay-hidden]) [data-dc-dragging]:not([data-dc-editor-overlay-root]) :not([data-dc-editor-overlay-root]),body[data-dc-editor-on][data-dc-editor-brk]:not([data-dc-editor-overlay-hidden]) [data-dc-drag-follower]:not([data-dc-editor-overlay-root]),body[data-dc-editor-on][data-dc-editor-brk]:not([data-dc-editor-overlay-hidden]) [data-dc-drag-follower]:not([data-dc-editor-overlay-root]) :not([data-dc-editor-overlay-root]),body[data-dc-editor-move][data-dc-editor-brk]:not([data-dc-editor-overlay-hidden]) [data-dc-editor-dragging]:not([data-dc-editor-overlay-root]) :not([data-dc-editor-overlay-root]),body[data-dc-editor-move][data-dc-editor-brk]:not([data-dc-editor-overlay-hidden]) [data-dc-dragging]:not([data-dc-editor-overlay-root]) :not([data-dc-editor-overlay-root]),body[data-dc-editor-move][data-dc-editor-brk]:not([data-dc-editor-overlay-hidden]) [data-dc-drag-follower]:not([data-dc-editor-overlay-root]),body[data-dc-editor-move][data-dc-editor-brk]:not([data-dc-editor-overlay-hidden]) [data-dc-drag-follower]:not([data-dc-editor-overlay-root]) :not([data-dc-editor-overlay-root]){pointer-events:none!important;}body[data-dc-editor-move] :not([data-dc-editor-overlay-root]):not([data-dc-editor-overlay-root] *){pointer-events:auto!important;transition:none!important;animation-duration:0s!important;animation-delay:0s!important;}img[data-tool-layer]:not(#dc-no-such-id){pointer-events:none!important;}body[data-dc-editor-on] [data-dc-editor-clear]:not(#dc-no-such-id){pointer-events:none!important;}body[data-dc-editor-on][data-dc-editor-tool="rect"] *,body[data-dc-editor-on][data-dc-editor-tool="frame"] *,body[data-dc-editor-on][data-dc-editor-tool="grid"] *,body[data-dc-editor-on][data-dc-editor-tool="table"] *,body[data-dc-editor-on][data-dc-editor-tool="oval"] *,body[data-dc-editor-on][data-dc-editor-tool="arrow"] *,body[data-dc-editor-on][data-dc-editor-tool="line"] *{cursor:crosshair!important;}body[data-dc-editor-on][data-dc-editor-tool="text"] *{cursor:text!important;}body[data-dc-editor-on][data-dc-editor-tool="draw"] *{cursor:url('data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2216%22%20height=%2216%22%20viewBox=%220%200%2016%2016%22%3E%3Cpath%20d=%22M2%2014l1-4%208-8a2.1%202.1%200%200%201%203%203l-8%208-4%201z%22%20fill=%22%23333%22%20stroke=%22%23fff%22%20stroke-width=%221%22/%3E%3C/svg%3E') 1 15, crosshair!important;}body[data-dc-editor-on] [data-dc-editor-editing][contenteditable],body[data-dc-editor-on] [data-dc-editor-editing][contenteditable] *,body[data-dc-editor-on] [data-dc-editor-svg-editing]{cursor:text!important;}@supports (-webkit-touch-callout:none){body[data-dc-editor-on]:where([data-dc-editor-polish]):not([data-dc-editor-tool="interact"]) *{-webkit-user-select:none!important;-webkit-touch-callout:none!important;}body[data-dc-editor-on]:where([data-dc-editor-polish]) [data-dc-editor-editing],body[data-dc-editor-on]:where([data-dc-editor-polish]) [data-dc-editor-editing] *{-webkit-user-select:text!important;-webkit-touch-callout:default!important;}}body[data-dc-editor-polish] [data-dc-editor-editing]:not(:focus)::selection,body[data-dc-editor-polish] [data-dc-editor-editing]:not(:focus) ::selection{background-color:rgb(103 165 233 / 0.5);}body[data-dc-editor-on] [data-dc-editor-editing="import"]{outline:none!important;}body[data-dc-editor-table] :is(td,th)[data-dc-editor-editing]{outline:none!important;}html:not([data-dc-canvas]):has(body[data-dc-editor-on]:not([data-dc-capturing]) .sc-host){background:var(--dc-editor-backdrop,#ededeb);}html:not([data-dc-canvas]) body[data-dc-editor-on]:not([data-dc-capturing]):has(.sc-host){background:var(--dc-editor-backdrop,#ededeb);}html:not([data-dc-canvas]) body[data-dc-editor-on] .sc-host:not(.sc-host .sc-host){min-height:calc(100vh - var(--dc-editor-host-vpad,0px));}html:not([data-dc-canvas]) body[data-dc-editor-on]:not([data-dc-capturing]) .sc-host:not(.sc-host .sc-host){background:var(--dc-editor-host-bg,#fff);}html[data-dc-frameless],html[data-dc-frameless] body[data-dc-editor-on],html[data-dc-frameless] body[data-dc-editor-on] .sc-host:not(.sc-host .sc-host){background:transparent!important;min-height:0!important;}html:has(body[data-dc-capturing]),body[data-dc-capturing]{transition:none!important;}html[data-dc-canvas]{overflow:hidden;}html[data-dc-canvas] body[data-dc-editor-on] .sc-host:not(.sc-host .sc-host)::before{content:"";position:absolute;left:-100000px;top:-100000px;width:200000px;height:200000px;pointer-events:none;background:repeating-linear-gradient(45deg,var(--dc-editor-hatch-ink,rgba(0,0,0,.05)) 0 8px,transparent 8px 16px);clip-path:polygon(0 0,100% 0,100% 50%,50% 50%,50% 100%,0 100%);}</style></head>
+<body>
+<div id="dc-root"><div class="sc-host"><div style="display: flex; flex-wrap: wrap; min-height: 1000px;">
+  <nav class="nav" aria-label="주 메뉴" style="flex: 1 1 200px; background: rgb(11, 22, 38); padding: 20px 12px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box;">
+    <div style="font-weight: 700; font-size: 17px; padding: 6px 12px 18px;">KIS AI Trading</div>
+    <a href="Main.dc.html">홈</a>
+    <a href="Strategy.dc.html">전략</a>
+    <a href="Signals.dc.html">시그널 <span class="chip" style="margin-left: auto; background: rgb(119, 229, 204); color: rgb(11, 42, 36);">3</span></a>
+    <a class="on" href="Market.dc.html">시장</a>
+    <a href="Portfolio.dc.html">내 투자</a>
+    <a href="Settings.dc.html">설정</a>
+    <div class="muted" style="margin-top: auto; padding: 12px; font-size: 12px;">모의계좌 · 운영<br>서버 연결됨</div>
+  </nav>
+  <main style="flex: 999 1 560px; min-width: 0px; display: flex; flex-direction: column;">
+    <div class="tick" style="display: flex; align-items: center; background: rgb(11, 22, 38); border-bottom: 1px solid rgb(44, 66, 96); font-size: 14px; white-space: nowrap; overflow: hidden;">
+      <div style="flex: 1 1 0%; min-width: 0px; overflow: hidden; padding: 12px 0px; mask-image: linear-gradient(90deg, transparent, rgb(0, 0, 0) 32px, rgb(0, 0, 0) calc(100% - 32px), transparent);">
+        <div class="tick-track"><a href="Chart.dc.html"><b>코스피</b><span class="muted" style="font-size: 12px;">KS11</span><span>5,223.94</span><span class="dn">▼0.34%</span></a><a href="Chart.dc.html"><b>코스닥</b><span class="muted" style="font-size: 12px;">KQ11</span><span>707.27</span><span class="dn">▼0.58%</span></a><a href="Chart.dc.html"><b>나스닥</b><span class="muted" style="font-size: 12px;">IXIC</span><span>24,186.78</span><span class="dn">▼2.37%</span></a><a href="Chart.dc.html"><b>다우</b><span class="muted" style="font-size: 12px;">DJI</span><span>50,760.79</span><span class="dn">▼0.77%</span></a><a href="Chart.dc.html"><b>S&amp;P 500</b><span class="muted" style="font-size: 12px;">GSPC</span><span>7,297.07</span><span class="dn">▼1.47%</span></a><a href="Chart.dc.html"><b>삼성전자</b><span class="muted" style="font-size: 12px;">005930</span><span>185,500</span><span class="dn">▼1.75%</span></a><a href="Chart.dc.html"><b>SK하이닉스</b><span class="muted" style="font-size: 12px;">000660</span><span>1,234,000</span><span class="dn">▼1.52%</span></a><a href="Chart.dc.html"><b>Apple</b><span class="muted" style="font-size: 12px;">AAPL</span><span>345.87</span><span class="dn">▼0.28%</span></a><a href="Chart.dc.html"><b>Microsoft</b><span class="muted" style="font-size: 12px;">MSFT</span><span>450.00</span><span class="dn">▼3.66%</span></a><a href="Chart.dc.html"><b>원/달러</b><span class="muted" style="font-size: 12px;">USDKRW</span><span>1,468.20</span><span class="up">▲0.21%</span></a><a href="Chart.dc.html"><b>미 10년물</b><span class="muted" style="font-size: 12px;">US10Y</span><span>4.18%</span><span class="dn">▼0.03%</span></a><a href="Chart.dc.html"><b>코스피</b><span class="muted" style="font-size: 12px;">KS11</span><span>5,223.94</span><span class="dn">▼0.34%</span></a><a href="Chart.dc.html"><b>코스닥</b><span class="muted" style="font-size: 12px;">KQ11</span><span>707.27</span><span class="dn">▼0.58%</span></a><a href="Chart.dc.html"><b>나스닥</b><span class="muted" style="font-size: 12px;">IXIC</span><span>24,186.78</span><span class="dn">▼2.37%</span></a><a href="Chart.dc.html"><b>다우</b><span class="muted" style="font-size: 12px;">DJI</span><span>50,760.79</span><span class="dn">▼0.77%</span></a><a href="Chart.dc.html"><b>S&amp;P 500</b><span class="muted" style="font-size: 12px;">GSPC</span><span>7,297.07</span><span class="dn">▼1.47%</span></a><a href="Chart.dc.html"><b>삼성전자</b><span class="muted" style="font-size: 12px;">005930</span><span>185,500</span><span class="dn">▼1.75%</span></a><a href="Chart.dc.html"><b>SK하이닉스</b><span class="muted" style="font-size: 12px;">000660</span><span>1,234,000</span><span class="dn">▼1.52%</span></a><a href="Chart.dc.html"><b>Apple</b><span class="muted" style="font-size: 12px;">AAPL</span><span>345.87</span><span class="dn">▼0.28%</span></a><a href="Chart.dc.html"><b>Microsoft</b><span class="muted" style="font-size: 12px;">MSFT</span><span>450.00</span><span class="dn">▼3.66%</span></a><a href="Chart.dc.html"><b>원/달러</b><span class="muted" style="font-size: 12px;">USDKRW</span><span>1,468.20</span><span class="up">▲0.21%</span></a><a href="Chart.dc.html"><b>미 10년물</b><span class="muted" style="font-size: 12px;">US10Y</span><span>4.18%</span><span class="dn">▼0.03%</span></a></div>
+      </div>
+      <span class="muted" style="font-size: 12px; padding: 0px 16px; border-left: 1px solid rgb(44, 66, 96);">마우스를 올리면 멈춰요</span>
+    </div>
+    <div style="padding: 24px; display: flex; flex-direction: column; gap: 16px; max-width: 1280px; box-sizing: border-box; width: 100%;">
+      <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px;">
+        <div>
+          <p class="muted" style="font-size: 13px;"><a href="Market.dc.html">시장</a> › 국내 › 반도체 제조업</p>
+          <h1 style="font-size: 26px; margin-top: 4px;">SK하이닉스 <span class="muted" style="font-size: 15px; font-weight: 400;">000660</span></h1>
+        </div>
+        <div><span style="font-size: 26px; font-weight: 700;">1,234,000</span> <span class="dn" style="font-size: 15px;">▼19,000 (−1.52%)</span><p class="muted" style="font-size: 12px;">12/7 15:30 종가 · KIS 국내 체결</p></div>
+        <div style="margin-left: auto; display: flex; gap: 8px;"><a class="btn" href="Strategy.dc.html">이 종목으로 전략 만들기</a><a class="btn pri" href="Signals.dc.html">시그널 보기</a></div>
+      </div>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 16px;">
+        <section class="card" style="flex: 3 1 560px; display: flex; flex-direction: column; gap: 12px;">
+          <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+            
+              <button type="button" class="btn" style="background: rgb(232, 240, 248); color: rgb(15, 27, 45); border-color: rgb(232, 240, 248); font-weight: 700;"><span class="sc-interp">1분</span></button>
+            
+              <button type="button" class="btn" style=""><span class="sc-interp">5분</span></button>
+            
+              <button type="button" class="btn" style=""><span class="sc-interp">1시간</span></button>
+            
+              <button type="button" class="btn" style=""><span class="sc-interp">1일</span></button>
+            
+            <span class="muted" style="font-size: 12px; margin-left: auto;">봉을 바꿔 보세요: 보던 구간을 유지한 채 봉이 합쳐지고 펼쳐져요</span>
+          </div>
+          <div style="display: flex; gap: 14px; font-size: 12px; flex-wrap: wrap;"><span style="color: rgb(243, 201, 119);">SMA 20</span><span style="color: rgb(179, 157, 255);">SMA 60</span><span class="muted">▲ 과거 매수 시그널 · ▼ 매도 시그널</span><span class="muted" style="margin-left: auto;"><span class="sc-interp">1분봉 48개 · 같은 구간 유지 · 예시 데이터</span></span></div>
+          <div style="position: relative; height: 320px; border-bottom: 1px solid rgb(44, 66, 96); margin-right: 64px;">
+            <div style="position: absolute; left: 0px; right: 0px; top: 25%; border-top: 1px dashed rgb(35, 57, 90);"></div>
+            <div style="position: absolute; left: 0px; right: 0px; top: 50%; border-top: 1px dashed rgb(35, 57, 90);"></div>
+            <div style="position: absolute; left: 0px; right: 0px; top: 75%; border-top: 1px dashed rgb(35, 57, 90);"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(1.04167% - 0.5px); width: 1px; top: 23.7754px; height: 26.497px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 0.395833%; width: 1.29167%; top: 44.9857px; height: 2px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(3.125% - 0.5px); width: 1px; top: 25.8332px; height: 25.3706px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 2.47917%; width: 1.29167%; top: 44.9857px; height: 3.2468px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(5.20833% - 0.5px); width: 1px; top: 23.0377px; height: 35.953px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 4.5625%; width: 1.29167%; top: 38.576px; height: 9.65658px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(7.29167% - 0.5px); width: 1px; top: 20.0199px; height: 37.4124px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 6.64583%; width: 1.29167%; top: 22.9164px; height: 15.6596px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(9.375% - 0.5px); width: 1px; top: 0px; height: 44.112px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 8.72917%; width: 1.29167%; top: 5.97507px; height: 16.9413px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(11.4583% - 0.5px); width: 1px; top: 4.0812px; height: 64.2245px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 10.8125%; width: 1.29167%; top: 5.97507px; height: 26.8109px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(13.5417% - 0.5px); width: 1px; top: 15.9844px; height: 84.6517px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 12.8958%; width: 1.29167%; top: 32.786px; height: 31.7032px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(15.625% - 0.5px); width: 1px; top: 43.6752px; height: 51.5881px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 14.9792%; width: 1.29167%; top: 64.4893px; height: 5.36231px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(17.7083% - 0.5px); width: 1px; top: 32.5732px; height: 81.4579px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 17.0625%; width: 1.29167%; top: 69.8516px; height: 27.3239px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(19.7917% - 0.5px); width: 1px; top: 78.7621px; height: 24.2226px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 19.1458%; width: 1.29167%; top: 91.2581px; height: 5.91737px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(21.875% - 0.5px); width: 1px; top: 78.0182px; height: 27.575px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 21.2292%; width: 1.29167%; top: 91.2581px; height: 11.323px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(23.9583% - 0.5px); width: 1px; top: 69.1414px; height: 72.5426px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 23.3125%; width: 1.29167%; top: 102.581px; height: 21.2997px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(26.0417% - 0.5px); width: 1px; top: 97.8342px; height: 54.7496px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 25.3958%; width: 1.29167%; top: 113.029px; height: 10.852px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(28.125% - 0.5px); width: 1px; top: 104.561px; height: 55.8593px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 27.4792%; width: 1.29167%; top: 113.029px; height: 30.358px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(30.2083% - 0.5px); width: 1px; top: 127.794px; height: 79.5032px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 29.5625%; width: 1.29167%; top: 143.387px; height: 38.1557px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(32.2917% - 0.5px); width: 1px; top: 127.317px; height: 70.8014px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 31.6458%; width: 1.29167%; top: 139.607px; height: 41.9355px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(34.375% - 0.5px); width: 1px; top: 107.896px; height: 52.3916px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 33.7292%; width: 1.29167%; top: 139.607px; height: 3.63268px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(36.4583% - 0.5px); width: 1px; top: 134.287px; height: 56.1127px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 35.8125%; width: 1.29167%; top: 143.24px; height: 19.0571px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(38.5417% - 0.5px); width: 1px; top: 133.3px; height: 79.9641px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 37.8958%; width: 1.29167%; top: 162.297px; height: 18.5018px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(40.625% - 0.5px); width: 1px; top: 108.821px; height: 100.246px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 39.9792%; width: 1.29167%; top: 141.363px; height: 39.4356px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(42.7083% - 0.5px); width: 1px; top: 133.873px; height: 19.7307px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 42.0625%; width: 1.29167%; top: 134.784px; height: 6.57865px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(44.7917% - 0.5px); width: 1px; top: 119.899px; height: 64.2003px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 44.1458%; width: 1.29167%; top: 134.784px; height: 23.3729px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(46.875% - 0.5px); width: 1px; top: 121.983px; height: 55.262px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 46.2292%; width: 1.29167%; top: 158.157px; height: 18.8226px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(48.9583% - 0.5px); width: 1px; top: 150.961px; height: 29.4009px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 48.3125%; width: 1.29167%; top: 167.645px; height: 9.33426px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(51.0417% - 0.5px); width: 1px; top: 134.653px; height: 57.3084px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 50.3958%; width: 1.29167%; top: 167.645px; height: 2.09523px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(53.125% - 0.5px); width: 1px; top: 139.74px; height: 95.22px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 52.4792%; width: 1.29167%; top: 169.741px; height: 31.3204px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(55.2083% - 0.5px); width: 1px; top: 195.22px; height: 72.7923px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 54.5625%; width: 1.29167%; top: 201.061px; height: 40.2076px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(57.2917% - 0.5px); width: 1px; top: 192.465px; height: 57.4961px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 56.6458%; width: 1.29167%; top: 225.355px; height: 15.9138px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(59.375% - 0.5px); width: 1px; top: 223.94px; height: 31.9837px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 58.7292%; width: 1.29167%; top: 225.355px; height: 27.4753px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(61.4583% - 0.5px); width: 1px; top: 216.37px; height: 68.353px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 60.8125%; width: 1.29167%; top: 247.791px; height: 5.03969px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(63.5417% - 0.5px); width: 1px; top: 244.585px; height: 13.7793px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 62.8958%; width: 1.29167%; top: 246.554px; height: 2px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(65.625% - 0.5px); width: 1px; top: 233.102px; height: 58.8672px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 64.9792%; width: 1.29167%; top: 246.554px; height: 36.7045px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(67.7083% - 0.5px); width: 1px; top: 250.683px; height: 38.8001px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 67.0625%; width: 1.29167%; top: 255.851px; height: 27.4069px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(69.7917% - 0.5px); width: 1px; top: 239.876px; height: 31.2319px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 69.1458%; width: 1.29167%; top: 243.142px; height: 12.7088px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(71.875% - 0.5px); width: 1px; top: 227.459px; height: 16.1764px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 71.2292%; width: 1.29167%; top: 243.142px; height: 2px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(73.9583% - 0.5px); width: 1px; top: 215.371px; height: 43.2445px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 73.3125%; width: 1.29167%; top: 243.316px; height: 2.52348px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(76.0417% - 0.5px); width: 1px; top: 200.752px; height: 55.2217px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 75.3958%; width: 1.29167%; top: 224.927px; height: 20.912px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(78.125% - 0.5px); width: 1px; top: 191.603px; height: 72.0103px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 77.4792%; width: 1.29167%; top: 224.927px; height: 35.5514px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(80.2083% - 0.5px); width: 1px; top: 248.979px; height: 38.5317px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 79.5625%; width: 1.29167%; top: 260.479px; height: 25.9166px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(82.2917% - 0.5px); width: 1px; top: 272.129px; height: 38.2578px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 81.6458%; width: 1.29167%; top: 286.395px; height: 3.57064px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(84.375% - 0.5px); width: 1px; top: 269.773px; height: 24.7417px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 83.7292%; width: 1.29167%; top: 285.718px; height: 4.24826px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(86.4583% - 0.5px); width: 1px; top: 250.788px; height: 69.2116px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 85.8125%; width: 1.29167%; top: 269.656px; height: 16.0621px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(88.5417% - 0.5px); width: 1px; top: 233.079px; height: 71.9898px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 87.8958%; width: 1.29167%; top: 269.656px; height: 2px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(90.625% - 0.5px); width: 1px; top: 243.423px; height: 57.9147px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 89.9792%; width: 1.29167%; top: 270.004px; height: 2px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(92.7083% - 0.5px); width: 1px; top: 226.819px; height: 67.2083px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 92.0625%; width: 1.29167%; top: 264.261px; height: 5.74334px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(94.7917% - 0.5px); width: 1px; top: 261.407px; height: 43.1516px; background: rgb(92, 155, 255);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 94.1458%; width: 1.29167%; top: 264.261px; height: 3.50708px; background: rgb(92, 155, 255); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(96.875% - 0.5px); width: 1px; top: 237.756px; height: 58.4017px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 96.2292%; width: 1.29167%; top: 252.561px; height: 15.2071px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(98.9583% - 0.5px); width: 1px; top: 233.806px; height: 52.1306px; background: rgb(242, 97, 109);"></div>
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 98.3125%; width: 1.29167%; top: 250.599px; height: 2px; background: rgb(242, 97, 109); border-radius: 1px;"></div>
+            
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(19.7917% - 6px); top: 106.985px; color: rgb(242, 97, 109); font-size: 12px;"><span class="sc-interp">▲</span></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(57.2917% - 6px); top: 174.465px; color: rgb(92, 155, 255); font-size: 12px;"><span class="sc-interp">▼</span></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: calc(84.375% - 6px); top: 298.515px; color: rgb(242, 97, 109); font-size: 12px;"><span class="sc-interp">▲</span></div>
+            
+            <div class="muted" style="position: absolute; right: -64px; top: -8px; font-size: 12px;"><span class="sc-interp">1,217,282</span></div>
+            <div class="muted" style="position: absolute; right: -64px; bottom: -8px; font-size: 12px;"><span class="sc-interp">1,166,518</span></div>
+          </div>
+          <div style="position: relative; height: 56px; margin-right: 64px;">
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 0.395833%; width: 1.29167%; bottom: 0px; height: 28.5738px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 2.47917%; width: 1.29167%; bottom: 0px; height: 48.4953px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 4.5625%; width: 1.29167%; bottom: 0px; height: 45.4323px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 6.64583%; width: 1.29167%; bottom: 0px; height: 28.2946px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 8.72917%; width: 1.29167%; bottom: 0px; height: 36.2073px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 10.8125%; width: 1.29167%; bottom: 0px; height: 51.3511px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 12.8958%; width: 1.29167%; bottom: 0px; height: 26.8532px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 14.9792%; width: 1.29167%; bottom: 0px; height: 29.7301px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 17.0625%; width: 1.29167%; bottom: 0px; height: 28.2166px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 19.1458%; width: 1.29167%; bottom: 0px; height: 45.1682px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 21.2292%; width: 1.29167%; bottom: 0px; height: 49.9819px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 23.3125%; width: 1.29167%; bottom: 0px; height: 28.3247px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 25.3958%; width: 1.29167%; bottom: 0px; height: 41.4025px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 27.4792%; width: 1.29167%; bottom: 0px; height: 23.7483px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 29.5625%; width: 1.29167%; bottom: 0px; height: 41.2164px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 31.6458%; width: 1.29167%; bottom: 0px; height: 36.4747px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 33.7292%; width: 1.29167%; bottom: 0px; height: 34.703px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 35.8125%; width: 1.29167%; bottom: 0px; height: 25.0546px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 37.8958%; width: 1.29167%; bottom: 0px; height: 51.3033px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 39.9792%; width: 1.29167%; bottom: 0px; height: 41.0092px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 42.0625%; width: 1.29167%; bottom: 0px; height: 32.1356px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 44.1458%; width: 1.29167%; bottom: 0px; height: 44.0512px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 46.2292%; width: 1.29167%; bottom: 0px; height: 32.2077px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 48.3125%; width: 1.29167%; bottom: 0px; height: 52px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 50.3958%; width: 1.29167%; bottom: 0px; height: 35.637px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 52.4792%; width: 1.29167%; bottom: 0px; height: 29.2168px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 54.5625%; width: 1.29167%; bottom: 0px; height: 42.8111px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 56.6458%; width: 1.29167%; bottom: 0px; height: 46.9791px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 58.7292%; width: 1.29167%; bottom: 0px; height: 21.5774px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 60.8125%; width: 1.29167%; bottom: 0px; height: 25.4872px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 62.8958%; width: 1.29167%; bottom: 0px; height: 36.2407px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 64.9792%; width: 1.29167%; bottom: 0px; height: 30.2078px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 67.0625%; width: 1.29167%; bottom: 0px; height: 20.9468px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 69.1458%; width: 1.29167%; bottom: 0px; height: 24.3401px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 71.2292%; width: 1.29167%; bottom: 0px; height: 44.649px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 73.3125%; width: 1.29167%; bottom: 0px; height: 50.1083px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 75.3958%; width: 1.29167%; bottom: 0px; height: 32.1958px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 77.4792%; width: 1.29167%; bottom: 0px; height: 23.0639px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 79.5625%; width: 1.29167%; bottom: 0px; height: 39.7572px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 81.6458%; width: 1.29167%; bottom: 0px; height: 49.3486px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 83.7292%; width: 1.29167%; bottom: 0px; height: 49.1264px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 85.8125%; width: 1.29167%; bottom: 0px; height: 42.1896px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 87.8958%; width: 1.29167%; bottom: 0px; height: 33.9616px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 89.9792%; width: 1.29167%; bottom: 0px; height: 49.6219px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 92.0625%; width: 1.29167%; bottom: 0px; height: 46.9463px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 94.1458%; width: 1.29167%; bottom: 0px; height: 38.3309px; background: rgb(92, 155, 255); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 96.2292%; width: 1.29167%; bottom: 0px; height: 45.4689px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+              <div style="position: absolute; transition: 320ms cubic-bezier(0.2, 0.8, 0.2, 1); left: 98.3125%; width: 1.29167%; bottom: 0px; height: 43.5681px; background: rgb(242, 97, 109); opacity: 0.45;"></div>
+            
+            <div class="muted" style="position: absolute; right: -64px; top: 0px; font-size: 12px;">거래량</div>
+          </div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;"><span class="chip">1일</span><span class="chip">5일</span><span class="chip" style="background: rgb(232, 240, 248); color: rgb(15, 27, 45);">1달</span><span class="chip">3달</span><span class="chip">1년</span><span class="muted" style="font-size: 12px; margin-left: auto; align-self: center;">← → 봉 이동 · + − 확대 · 표로 보기</span></div>
+        </section>
+
+        <div style="flex: 2 1 300px; min-width: 0px; display: flex; flex-direction: column; gap: 16px;">
+          <section class="card">
+            <h2 style="font-size: 16px; margin-bottom: 12px;">한눈에</h2>
+            <p class="muted" style="font-size: 12px;">52주 범위 안 위치</p>
+            <div style="position: relative; height: 6px; background: rgb(35, 57, 90); border-radius: 3px; margin: 8px 0px 4px;"><div style="position: absolute; left: 58%; top: -4px; width: 4px; height: 14px; background: rgb(232, 240, 248); border-radius: 2px;"></div></div>
+            <div class="muted" style="display: flex; justify-content: space-between; font-size: 12px;"><span>612,000</span><span>58%</span><span>1,701,000</span></div>
+            <div class="row" style="font-size: 14px; margin-top: 10px;"><span>상대강도(RS)</span><b>81 · 상위 19%</b></div>
+            <div class="row" style="font-size: 14px;"><span>기술적 신호(일봉)</span><b>중립 <span class="muted" style="font-weight: 400;">매수 8 · 중립 10 · 매도 8</span></b></div>
+            <div class="row" style="font-size: 14px;"><span>업종 20일 수익률</span><b class="up">+6.4% · 3위</b></div>
+          </section>
+          <section class="card">
+            <h2 style="font-size: 16px; margin-bottom: 6px;">이 종목의 시그널 기록</h2>
+            <div class="row" style="font-size: 13px;"><span>12/1 ▲ AI v12 · 채택</span><span class="up">5일 뒤 +4.2%</span></div>
+            <div class="row" style="font-size: 13px;"><span>11/24 ▲ 55일 돌파 · 거절(비싸서)</span><span class="dn">5일 뒤 −3.0%</span></div>
+            <div class="row" style="font-size: 13px;"><span>11/12 ▼ 보유 관리 · 채택</span><span class="up">회피 +5.1%</span></div>
+            <p class="muted" style="font-size: 12px; margin-top: 8px;">채택하지 않은 시그널도 결과를 채점해 전략 성적표에 들어가요.</p>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main></div></div></div>
+
+
+
+</body></html>

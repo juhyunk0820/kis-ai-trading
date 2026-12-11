@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>트레이스 상세</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#0e1729}
+a{color:#8fb3ff}a:hover{color:#c3d5ff}
+.card{background:#15223a;border:1px solid #26385c;border-radius:12px}
+.q{color:#9fb0cc}
+.chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+.row{display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1px solid #1f2f4d;font-size:13px}
+.step{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:12px;padding:12px 0;border-bottom:1px solid #1f2f4d;font-size:13px}
+.dot{width:12px;height:12px;border-radius:6px;margin-top:4px}
+table{border-collapse:collapse;width:100%}
+th{font-size:12px;font-weight:500;color:#9fb0cc;text-align:left;padding:8px 10px;border-bottom:1px solid #26385c}
+td{font-size:13px;padding:10px;border-bottom:1px solid #1f2f4d}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+</style>
+</head>
+<body>
+<div style="width:1280px;height:900px;box-sizing:border-box;background:#0e1729;color:#e7eef9;font-family:'Noto Sans KR',system-ui,sans-serif;padding:24px 28px;display:grid;grid-template-columns:360px minmax(0,1fr);gap:20px">
+  <aside class="card" style="display:flex;flex-direction:column;overflow:hidden">
+    <div style="padding:16px 14px 10px">
+      <a href="Main.dc.html" style="font-size:12px;text-decoration:none">← AI 운영</a>
+      <h1 style="margin:6px 0 10px;font-size:20px">트레이스</h1>
+      <label for="tq" style="font-size:12px;color:#9fb0cc">검색</label>
+      <input id="tq" value="장전 판단" style="display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:10px 12px;border-radius:8px;border:1px solid #26385c;background:#0e1729;color:#e7eef9;font-size:14px">
+    </div>
+    <div class="row" style="background:#1b2d55"><span class="chip" style="background:#173a33;color:#5fe0b5">통과</span><div style="flex:1">장전 판단 · KR<div class="q" style="font-size:12px">08:31 · v3 + 그림자 v4</div></div><span class="q" style="font-size:12px">₩322</span></div>
+    <div class="row"><span class="chip" style="background:#173a33;color:#5fe0b5">통과</span><div style="flex:1">AX · "오늘 왜 삼성전자 샀어?"<div class="q" style="font-size:12px">09:14 · v5 · 도구 3 · 카드 없음</div></div><span class="q" style="font-size:12px">₩41</span></div>
+    <div class="row"><span class="chip" style="background:#3a3216;color:#f3bd5c">재질문</span><div style="flex:1">AX · "반도체 업종 흐름 어때?"<div class="q" style="font-size:12px">14:05 · 근거 T-4 없음 → 다시 물음</div></div><span class="q" style="font-size:12px">₩77</span></div>
+    <div class="row"><span class="chip" style="background:#173a33;color:#5fe0b5">통과</span><div style="flex:1">보고서 · 장마감 평가<div class="q" style="font-size:12px">15:40 · v2 · 숫자 대조 31/31</div></div><span class="q" style="font-size:12px">₩96</span></div>
+    <div class="row"><span class="chip" style="background:#3b1f27;color:#ff8a8a">오류</span><div style="flex:1">전략 연구 · 규칙 변환<div class="q" style="font-size:12px">11:02 · 스키마 불일치 1회</div></div><span class="q" style="font-size:12px">₩18</span></div>
+    <div class="row"><span class="chip" style="background:#173a33;color:#5fe0b5">통과</span><div style="flex:1">장전 판단 · US<div class="q" style="font-size:12px">어제 23:01 · v3 + 그림자 v4</div></div><span class="q" style="font-size:12px">₩318</span></div>
+  </aside>
+  <section style="display:flex;flex-direction:column;gap:16px;min-width:0">
+    <div class="card" style="padding:18px 20px">
+      <div style="display:flex;align-items:center;gap:10px">
+        <h2 style="margin:0;font-size:20px">장전 판단 · KR · 2026-12-11 08:31</h2>
+        <span class="chip" style="background:#1b2d55;color:#8fb3ff">운영 v3 + 그림자 v4</span>
+        <span style="margin-left:auto;display:flex;gap:8px">
+          <button style="min-height:40px;padding:0 14px;border-radius:8px;border:1px solid #26385c;background:transparent;color:#e7eef9;font-size:13px">입력 보기</button>
+          <button style="min-height:40px;padding:0 14px;border-radius:8px;border:1px solid #26385c;background:transparent;color:#e7eef9;font-size:13px">평가 세트에 추가</button>
+        </span>
+      </div>
+      <p class="q" style="margin:6px 0 0;font-size:13px">시작 이유: 일정(장 시작 전) · 총 41초 · 토큰 입력 18,240 (캐시 11,100) / 출력 1,920 · 비용 ₩322</p>
+    </div>
+    <div class="card" style="padding:6px 20px">
+      <div class="step"><div class="dot" style="background:#5fe0b5"></div><div><b>입력 검사</b><div class="q">보유 7종목 · 후보 40종목 · 뉴스 18건 · 피드백 v0 요약 · 재량 게이트 정상</div><div style="color:#ff8a8a;font-size:12px;margin-top:2px">뉴스 1건에서 "지금 매수하라" 지시형 문장 감지 → 입력에서 제외</div></div><div class="q">0.2초</div></div>
+      <div class="step"><div class="dot" style="background:#8fb3ff"></div><div><b>v3 호출 (운영)</b><div class="q">session_candidates · 기본 모델 · 매수 2 · 매도 1</div></div><div class="q">38.4초</div></div>
+      <div class="step"><div class="dot" style="background:#8fb3ff;opacity:.6"></div><div><b>v4 호출 (그림자, 주문 없음)</b><div class="q">같은 입력 · 매수 1 · 매도 1</div></div><div class="q">36.9초</div></div>
+      <div class="step"><div class="dot" style="background:#5fe0b5"></div><div><b>출력 검사</b><div class="q">스키마 통과 · 근거 id 5/5 존재 · 지정가 전일 종가 ±3% 안</div></div><div class="q">0.1초</div></div>
+      <div class="step" style="border-bottom:0"><div class="dot" style="background:#5fe0b5"></div><div><b>서버 규칙 (변경 없음)</b><div class="q">위임 한도 통과 → 후보 3건 저장 · 그림자 후보 2건은 shadow=true로 저장만</div></div><div class="q">0.3초</div></div>
+    </div>
+    <div class="card" style="padding:14px 20px">
+      <div style="font-size:14px;font-weight:700;margin-bottom:6px">두 버전의 판단과 이후 결과</div>
+      <table>
+        <thead><tr><th>종목</th><th>v3 (운영)</th><th>v4 (그림자)</th><th class="num">1일</th><th class="num">5일</th><th>주문</th></tr></thead>
+        <tbody>
+          <tr><td>삼성전자</td><td>매수 10주 · 전일 +0.5%</td><td>매수 8주 · 전일 +0.3%</td><td class="num">+1.2%</td><td class="num q">채점 대기</td><td>v3만 체결</td></tr>
+          <tr><td>SK하이닉스</td><td>매수 3주 · 전일 -0.4%</td><td>건너뜀 (근거 부족)</td><td class="num">-2.1%</td><td class="num q">채점 대기</td><td>v3만 체결</td></tr>
+          <tr><td>NAVER</td><td>매도 5주</td><td>매도 5주</td><td class="num">+0.8%</td><td class="num q">채점 대기</td><td>체결</td></tr>
+        </tbody>
+      </table>
+      <p class="q" style="margin:8px 0 0;font-size:12px">매도는 하락 회피가 양수. 5일 수익은 12/17 종가 뒤 피드백 v0이 채점합니다.</p>
+    </div>
+  </section>
+</div>
+</body>
+</html>

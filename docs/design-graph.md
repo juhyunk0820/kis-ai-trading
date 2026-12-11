@@ -4,6 +4,8 @@
 
 ## 설계 자료
 
+- [설계 기록과 시안 보관함](design-archive.md) · 2026-12-07 이후의 설계 문서와 화면 시안, 구현 여부
+
 - [앱 시작과 전체 흐름도](../design/app-flow.html) · [전체 구조 한 장](../design/flow-overview.svg) · [Graphify 앱 동선 모델](../design/app-flow.json)
 - [기능·화면 설계서](../design/architecture.html)
 - [현재 구현의 코드 그래프](../design/code-graph.json) · 서버·데스크톱·웹·테스트에서 Graphify CLI로 추출한 함수와 의존 관계. SQL 스키마와 동적 호출은 설계도와 통합 테스트로 함께 확인한다.

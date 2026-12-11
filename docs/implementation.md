@@ -94,11 +94,7 @@ KIS 자격 및 계좌번호는 홈 서버에서만 사용한다. 모델에는 �
 | Windows 앱 받기 | 구현. 웹 머리줄의 **앱 받기**가 GitHub 릴리스 `desktop-latest`의 `TradingDesk-Windows-x64.zip`을 내려받는다. `main` Windows 빌드마다 덮어쓴다. |
 | Lab 공개 운용 데스크 | 구현. `src/lab-desk.ts`, `GET /api/lab/desk`(Lab 서버 간 읽기 토큰). 금액·수량·가격·주문번호 없이 누적 수익률(%), 자산 비중(%), 체결 방향, 전략 성적표, 발행 보고서 제목만, 한국 시간 전날 마감까지. Lab 프로젝트 페이지의 공개 범위는 Lab 쪽 설정이 정한다. |
 | 정기 매수 전략 | 웹·Windows·AX 구현. "매일 장이 열리면 삼성전자 1주", "매주 10만원어치"처럼 조건 없이 정해진 날 사는 전략을 규칙의 `schedule`로 저장하고, AX 카드 `strategy_schedule_start` 한 장으로 저장 → 백테스트 → 시그널 → 채택 → 다음 장의 매수 의도까지 처리한다. 정지 카드 `strategy_stop`은 전송 전 후보와 제안을 취소한다. 도구 `strategies_mine`. [전략 설정 테스트](strategy-testing.md#정기-매수-전략) |
-| AI 호출 기록(트레이스)·프롬프트 버전 | 구현. `src/tracing.ts`. AX 대화·장전 판단·보고서·MCP 호출을 한 트레이스로 묶어 모델 호출·도구 단계·토큰·비용을 남기고, 본문은 가려서 90일 뒤 R2로 옮긴다. 지시문·출력 형식·도구 이름의 해시가 프롬프트 버전이다. 단가는 오너가 넣는다(`ai_price_set`). 평가 세트·그림자 운영·승격 카드는 다음 단계. [AI 운영](llmops.md) |
-| 지식 저장소(RAG) | 구현. `src/knowledge.ts`. 보고서·뉴스·공시·매매 일지·지난 대화를 30분마다 조각으로 색인하고, 두 글자 키워드 검색과 pgvector 의미 검색(`text-embedding-3-small`)을 함께 쓴다. DB 이미지는 `pgvector/pgvector:0.8.7-pg17-bookworm`. AX 도구 `knowledge_search`·`knowledge_status`. |
-| 앱 전용 MCP 서버 | 구현. `src/mcp.ts`, `POST /mcp`. AX 조회 도구를 외부 AI(Claude Code 등)에 읽기 전용으로 내보낸다. 연결 토큰은 오너가 만들고(해시만 저장, 분당 120회), tailnet 안에서만 닿는다. |
-| 저장소 관리(R2 백업·디스크 경보) | 구현. `src/backup.ts`, `src/object-store.ts`. 매일 06:30 이후 DB 전체를 Cloudflare R2에 NDJSON.gz로 올리고 30일 뒤 지운다. 복원 `ops/restore-backup.mjs`. 디스크 여유 15%·5% 경보. AX 도구 `storage_status`. |
-| AI 운영 화면 | 웹(`web/aiops.js`)·Windows(`desktop/src/AiOps.tsx`) 구현. 설정 › AI 운영: 개요, 트레이스, 버전, 지식 저장소, 외부 AI 연결, 저장소·백업. 시안: [design/mockups/ax-llmops](../design/mockups/ax-llmops/) |
+| AI 운영(LLMOps)·지식 저장소·외부 AI 연결 | 웹·Windows 구현 (설정 › AI 운영). AI 호출 기록(`ai_traces`·`ai_spans`·`ai_payloads`), 프롬프트 버전 지문(`prompt_versions`), pgvector 지식 저장소와 `knowledge_search` 도구, tailnet 전용 `/mcp` 읽기 서버(클라이언트별 토큰), 디스크 경보와 R2 야간 백업. 평가 세트·그림자 운영·승격 카드·비용 한도는 아직 없음. [AI 운영](llmops.md) |
 | 실전 계좌 운용 | 경로·위임 한도·카드 안 비밀번호 승인은 구현, 실제 실전 주문은 아직 실행하지 않음 |
 | 구루 "따라 샀다면?" 백테스트 | 후속 범위. 과거 13F와 미국 일봉이 쌓인 뒤 |
 | Android·macOS 네이티브 앱 | 후속 범위 |

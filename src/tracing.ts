@@ -88,9 +88,15 @@ export function redact(v: unknown, depth = 0): unknown {
   return v;
 }
 const maxPayload = 256 * 1024;
+/** Redacted JSON within 256KB of UTF-8; larger bodies keep a preview that fits, with their full size. */
 function bounded(v: unknown) {
   const text = JSON.stringify(redact(v) ?? null);
-  return text.length > maxPayload ? { json: JSON.stringify({ truncated: true, preview: text.slice(0, maxPayload) }), bytes: text.length } : { json: text, bytes: text.length };
+  const bytes = Buffer.byteLength(text, 'utf8');
+  if (bytes <= maxPayload) return { json: text, bytes };
+  let preview = Buffer.from(text, 'utf8').subarray(0, maxPayload - 1024).toString('utf8').replace(/\uFFFD$/, '');
+  let json = JSON.stringify({ truncated: true, bytes, preview });
+  while (Buffer.byteLength(json, 'utf8') > maxPayload) { preview = preview.slice(0, Math.floor(preview.length * 0.9)); json = JSON.stringify({ truncated: true, bytes, preview }); }
+  return { json, bytes };
 }
 
 type Price = { input: number; cached: number; output: number };
@@ -195,7 +201,8 @@ export async function usageByDay(days = 14) {
   return (await db.query(`SELECT (at AT TIME ZONE 'Asia/Seoul')::date::text AS day,role,count(*)::int AS calls,count(*) FILTER (WHERE NOT ok)::int AS errors,
       coalesce(sum(input_tokens),0)::int AS "inputTokens",coalesce(sum(output_tokens),0)::int AS "outputTokens",sum(cost_usd)::float8 AS "costUsd",
       count(*) FILTER (WHERE cost_usd IS NULL AND input_tokens IS NOT NULL)::int AS unpriced
-    FROM ai_calls WHERE at >= now() - make_interval(days => $1) GROUP BY 1,2 ORDER BY 1 DESC,2`, [Math.min(Math.max(days, 1), 90)])).rows;
+    FROM ai_calls WHERE at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Seoul') - make_interval(days => $1 - 1)) AT TIME ZONE 'Asia/Seoul'
+    GROUP BY 1,2 ORDER BY 1 DESC,2`, [Math.min(Math.max(days, 1), 90)])).rows;
 }
 
 export const archiveAfterDays = 90, purgeAfterDays = 180;

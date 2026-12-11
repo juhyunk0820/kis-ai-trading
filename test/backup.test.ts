@@ -104,6 +104,13 @@ test('백업 → 복원, 30일 정리, 백업 시각, 디스크 단계', { skip:
       assert.deepEqual(await b.listBackups(store), ['2026-12-11']);
       assert.equal((await db.query(`SELECT count(*)::int AS n FROM app_events WHERE kind='storage.backup_done'`)).rows[0].n, 1);
 
+      // A later attempt that fails part-way leaves the day's complete backup as it was.
+      const failing = { ...store, put: async (key: string, body: Uint8Array) => { if (key.includes('/orders/')) throw new Error('network'); await store.put(key, body); } };
+      const manifestBefore = store.objects.get('paper/backups/2026-12-11/manifest.json');
+      await assert.rejects(b.runBackup(failing, new Date('2026-12-10T23:30:00Z')));
+      assert.equal(store.objects.get('paper/backups/2026-12-11/manifest.json'), manifestBefore);
+      assert.equal((await b.storageStatus(true)).lastBackup?.label, '2026-12-11', 'last success still shown after a failure');
+
       // Change things, then restore.
       await db.query(`DELETE FROM app_events WHERE id % 2 = 0`);
       await db.query(`UPDATE ai_calls SET task='changed'`);

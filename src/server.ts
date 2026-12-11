@@ -320,7 +320,8 @@ const server = http.createServer(async (req, res) => {
         try {
           if (input?.revoke !== undefined) { await revokeClient(input.revoke); return reply(res, 200, { clients: await listClients() }); }
           const created = await createClient(input?.name);
-          return reply(res, 200, { created, clients: await listClients() });
+          // The token is shown only now: answer with it even if the refreshed list cannot be read.
+          return reply(res, 200, { created, clients: await listClients().catch(() => null) });
         } catch (e) {
           if (e instanceof McpClientError) return reply(res, 400, {error:e.message});
           throw e;

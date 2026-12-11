@@ -104,7 +104,8 @@ export class ObjectStore {
     return new Uint8Array(await res.arrayBuffer());
   }
   async delete(key: string) { await this.send('DELETE', key); }
-  async list(prefix: string, max = 10_000): Promise<ListedObject[]> {
+  /** Every object under the prefix (all pages). Refuses rather than return a partial list past `max`. */
+  async list(prefix: string, max = 1_000_000): Promise<ListedObject[]> {
     const out: ListedObject[] = [];
     let token: string | undefined;
     do {
@@ -114,7 +115,8 @@ export class ObjectStore {
       const items = doc.Contents ? (Array.isArray(doc.Contents) ? doc.Contents : [doc.Contents]) : [];
       for (const c of items) out.push({ key: String(c.Key), size: Number(c.Size ?? 0), modified: String(c.LastModified ?? '') });
       token = doc.IsTruncated === 'true' && doc.NextContinuationToken ? String(doc.NextContinuationToken) : undefined;
-    } while (token && out.length < max);
+      if (token && out.length >= max) throw new StoreError('외부 저장소 목록이 너무 큽니다: ' + prefix);
+    } while (token);
     return out;
   }
 }

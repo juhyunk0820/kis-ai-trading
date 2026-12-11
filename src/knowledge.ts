@@ -45,27 +45,46 @@ export function chunk(text: string, size = 800, overlap = 100): string[] {
 }
 const termsSql = (terms: string[]) => terms.map((t) => t.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).join(' ');
 
-/** Documents of every source changed since `since` (the last indexing run). */
-async function changedDocs(since: Date, limit: number): Promise<Doc[]> {
-  const q = async (sql: string) => (await db.query(sql, [since.toISOString(), limit])).rows;
-  const docs: Doc[] = [];
-  for (const r of await q(`SELECT id,title,body,as_of FROM reports WHERE as_of > $1 ORDER BY as_of LIMIT $2`))
-    docs.push({ id: 'report:' + r.id, kind: 'report', title: r.title, body: r.body, market: null, symbol: null, knownAt: r.as_of });
-  for (const r of await q(`SELECT id,market,title,summary,greatest(as_of,received_at) AS known FROM research
-      WHERE model_allowed AND received_at > $1 ORDER BY received_at LIMIT $2`))
-    docs.push({ id: 'news:' + r.id, kind: 'news', title: r.title, body: r.title + '\n' + r.summary, market: r.market, symbol: null, knownAt: r.known });
-  for (const r of await q(`SELECT receipt_no,market,symbol,corp_name,report_name,filer,received_date,remark,category,fetched_at FROM disclosures
-      WHERE fetched_at > $1 ORDER BY fetched_at LIMIT $2`))
-    docs.push({ id: 'disclosure:' + r.receipt_no, kind: 'disclosure', title: r.corp_name + ' · ' + r.report_name, market: r.market, symbol: r.symbol, knownAt: r.fetched_at,
+type Row = Record<string, any>;
+type Source = { kind: KbKind; select: string; from: string; time: string; id: string; where: string; doc: (r: Row) => Doc };
+/**
+ * Each source is read in (time, id) order from its own checkpoint, plus everything of the last two days again
+ * (unchanged documents are skipped by hash). The second read catches rows whose content changes after they appear:
+ * a report's analysis, a journal entry stored later than its broker time.
+ */
+const sources: Source[] = [
+  { kind: 'report', select: 'id,title,body,as_of', from: 'reports', time: 'as_of', id: 'id',
+    // A pending daily report gets its analysis later; it is indexed once ready. Its analysis is written for as_of.
+    where: "analysis_status='ready'",
+    doc: (r) => ({ id: 'report:' + r.id, kind: 'report', title: r.title, body: r.body, market: null, symbol: null, knownAt: r.as_of }) },
+  { kind: 'news', select: 'id,market,title,summary,greatest(as_of,received_at) AS known', from: 'research', time: 'received_at', id: 'id', where: 'model_allowed',
+    doc: (r) => ({ id: 'news:' + r.id, kind: 'news', title: r.title, body: r.title + '\n' + r.summary, market: r.market, symbol: null, knownAt: r.known }) },
+  { kind: 'disclosure', select: 'receipt_no,market,symbol,corp_name,report_name,filer,received_date,remark,category,fetched_at', from: 'disclosures',
+    time: 'fetched_at', id: 'receipt_no', where: 'true',
+    doc: (r) => ({ id: 'disclosure:' + r.receipt_no, kind: 'disclosure', title: r.corp_name + ' · ' + r.report_name, market: r.market, symbol: r.symbol, knownAt: r.fetched_at,
       body: `${r.corp_name}(${r.symbol}) ${r.report_name}. 제출 ${r.filer}, 접수 ${new Date(r.received_date).toISOString().slice(0, 10)}.` +
-        (r.remark ? ' 비고 ' + r.remark + '.' : '') + (r.category ? ' 위험 분류 ' + r.category + '.' : '') });
-  for (const r of await q(`SELECT j.id,j.occurred_at,j.event,j.detail,o.market,o.symbol FROM journal j LEFT JOIN orders o ON o.id=j.order_id
-      WHERE j.occurred_at > $1::timestamptz - interval '2 days' ORDER BY j.occurred_at LIMIT $2`))
-    // Fills are journaled with the broker's time, which can be earlier than when they were stored: look two days back.
-    docs.push({ id: 'journal:' + r.id, kind: 'journal', title: '일지 · ' + r.event, body: r.event + ': ' + r.detail, market: r.market, symbol: r.symbol, knownAt: r.occurred_at });
-  for (const r of await q(`SELECT id,question,answer,as_of FROM chat_messages WHERE status='answered' AND as_of > $1 ORDER BY as_of LIMIT $2`))
-    docs.push({ id: 'chat:' + r.id, kind: 'chat', title: 'AX 대화 · ' + String(r.question).slice(0, 60), body: '질문: ' + r.question + '\n답: ' + r.answer, market: null, symbol: null, knownAt: r.as_of });
-  return docs;
+        (r.remark ? ' 비고 ' + r.remark + '.' : '') + (r.category ? ' 위험 분류 ' + r.category + '.' : '') }) },
+  { kind: 'journal', select: 'j.id,j.occurred_at,j.event,j.detail,o.market,o.symbol', from: 'journal j LEFT JOIN orders o ON o.id=j.order_id',
+    time: 'j.occurred_at', id: 'j.id', where: 'true',
+    doc: (r) => ({ id: 'journal:' + r.id, kind: 'journal', title: '일지 · ' + r.event, body: r.event + ': ' + r.detail, market: r.market, symbol: r.symbol, knownAt: r.occurred_at }) },
+  { kind: 'chat', select: 'id,question,answer,as_of', from: 'chat_messages', time: 'as_of', id: 'id', where: "status='answered'",
+    // as_of is when the question arrived; the answer is finished within the turn's five-minute limit, so it counts as known then.
+    doc: (r) => ({ id: 'chat:' + r.id, kind: 'chat', title: 'AX 대화 · ' + String(r.question).slice(0, 60), body: '질문: ' + r.question + '\n답: ' + r.answer,
+      market: null, symbol: null, knownAt: new Date(new Date(r.as_of).getTime() + 5 * 60_000) }) },
+];
+export type Checkpoint = { t: string; id: string };
+const epoch: Checkpoint = { t: '1970-01-01T00:00:00.000000Z', id: '' };
+async function readSource(src: Source, from: Checkpoint, limit: number) {
+  const { rows } = await db.query(`SELECT ${src.select}, to_char(${src.time} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS kb_t, ${src.id}::text AS kb_id FROM ${src.from}
+    WHERE ${src.where} AND ((${src.time}, ${src.id}::text) > ($1::timestamptz, $2::text) OR ${src.time} > now() - interval '2 days')
+    ORDER BY ${src.time}, ${src.id}::text LIMIT $3`, [from.t, from.id, limit]);
+  // Advance only through rows actually read past the checkpoint (a full page continues next run from its last row).
+  let next = from;
+  for (const r of rows) {
+    const t = r.kb_t as string; // microseconds, so the checkpoint is exact
+    if (t > next.t || (t === next.t && r.kb_id > next.id)) next = { t, id: r.kb_id };
+  }
+  return { docs: rows.map(src.doc), next, full: rows.length >= limit };
 }
 
 export async function vectorReady() {
@@ -120,18 +139,21 @@ export async function embedPending(key: ModelKey, { batch = 64, max = 512, fetch
   return done;
 }
 
-/** One indexing turn: documents changed since the last run, then embeddings when a key is registered. */
-export async function indexTick(key: ModelKey | null, fetcher: typeof fetch = fetch) {
+/** One indexing turn: each source from its checkpoint, then embeddings when a key is registered. */
+export async function indexTick(key: ModelKey | null, fetcher: typeof fetch = fetch, pageSize = 1000) {
   const state = (await db.query(`SELECT value FROM worker_state WHERE key='kb-index'`)).rows[0]?.value;
-  const since = state?.cursor ? new Date(state.cursor) : new Date(0);
-  const started = new Date();
-  // Small overlap so rows committed while the last run read are not missed; unchanged documents are skipped by hash.
-  const docs = await changedDocs(new Date(since.getTime() - 5 * 60_000), 2000);
-  const changed = await indexDocs(docs);
+  const checkpoints: Record<string, Checkpoint> = state?.checkpoints ?? {};
+  let changed = 0, behind = false;
+  for (const src of sources) {
+    const page = await readSource(src, checkpoints[src.kind] ?? epoch, pageSize);
+    changed += await indexDocs(page.docs);
+    checkpoints[src.kind] = page.next;
+    behind ||= page.full;
+  }
   const embedded = key && mode !== 'fixture' ? await embedPending(key, { fetcher }) : 0;
   await db.query(`INSERT INTO worker_state(key,value) VALUES('kb-index',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()`,
-    [JSON.stringify({ cursor: docs.length >= 2000 ? since.toISOString() : started.toISOString(), changed, embedded, at: started.toISOString() })]);
-  return { changed, embedded };
+    [JSON.stringify({ checkpoints, changed, embedded, behind, at: new Date().toISOString() })]);
+  return { changed, embedded, behind };
 }
 
 export type Hit = { ref: string; kind: KbKind; kindLabel: string; title: string; knownAt: string; market: string | null; symbol: string | null; text: string; score: number; matchedBy: string[] };

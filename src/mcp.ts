@@ -5,7 +5,7 @@
 // 인증: 오너가 앱에서 클라이언트마다 발급한 토큰(Bearer). DB에는 sha256만 둔다. 클라이언트마다 분당 120회.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { db } from './db.ts';
+import { db, transaction } from './db.ts';
 import { mode } from './config.ts';
 import { axTools, runTool, type AxContext } from './ax-registry.ts';
 import { traceSpan, withTrace } from './tracing.ts';
@@ -23,11 +23,16 @@ const hash = (token: string) => createHash('sha256').update(token).digest();
 /** Issues a client token. The token is shown once; only its hash is stored. */
 export async function createClient(name: unknown) {
   if (typeof name !== 'string' || !/^[\p{L}\p{N} ._-]{1,40}$/u.test(name.trim())) throw new McpClientError('이름은 1~40자(글자·숫자·공백·._-)입니다.');
-  if ((await db.query('SELECT count(*)::int AS n FROM mcp_clients WHERE revoked_at IS NULL')).rows[0].n >= 10) throw new McpClientError('연결은 10개까지입니다. 쓰지 않는 연결을 먼저 끊으세요.');
   const token = 'kismcp_' + randomBytes(32).toString('base64url');
-  const { rows: [row] } = await db.query(`INSERT INTO mcp_clients(name,token_hash,scope) VALUES($1,$2,'read') RETURNING id::text,name,scope,created_at AS "createdAt"`,
-    [name.trim(), hash(token)]);
-  await db.query('INSERT INTO activity(action,detail) VALUES($1,$2)', ['mcp.client.create', row.name]);
+  // One transaction under a lock: the limit check, the client and its audit line commit together or not at all.
+  const row = await transaction(async (c) => {
+    await c.query('SELECT pg_advisory_xact_lock(4172590)');
+    if ((await c.query('SELECT count(*)::int AS n FROM mcp_clients WHERE revoked_at IS NULL')).rows[0].n >= 10) throw new McpClientError('연결은 10개까지입니다. 쓰지 않는 연결을 먼저 끊으세요.');
+    const { rows: [r] } = await c.query(`INSERT INTO mcp_clients(name,token_hash,scope) VALUES($1,$2,'read') RETURNING id::text,name,scope,created_at AS "createdAt"`,
+      [name.trim(), hash(token)]);
+    await c.query('INSERT INTO activity(action,detail) VALUES($1,$2)', ['mcp.client.create', r.name]);
+    return r;
+  });
   return { ...row, token };
 }
 export async function revokeClient(id: unknown) {

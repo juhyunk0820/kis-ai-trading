@@ -72,7 +72,7 @@ test('색인·검색: 출처별 글, 시점 제한, 의미 검색 합치기, 바
     const vector = await kb.vectorReady();
     assert.equal(first.changed, 4, 'reports 2, allowed news 1, disclosure 1');
     assert.equal(first.embedded, vector ? 4 : 0);
-    assert.deepEqual(await kb.indexTick(key, fetcher), { changed: 0, embedded: 0 }, 'nothing changed');
+    assert.deepEqual(await kb.indexTick(key, fetcher), { changed: 0, embedded: 0, behind: false }, 'nothing changed');
 
     const hits = await kb.searchKnowledge({ query: '반도체 비중을 줄였나?' }, key, fetcher);
     assert.equal(hits[0].ref, 'report:R-1');
@@ -90,6 +90,17 @@ test('색인·검색: 출처별 글, 시점 제한, 의미 검색 합치기, 바
     assert.equal(now[0].ref, 'disclosure:20261208000001');
     assert.equal((await kb.searchKnowledge({ query: '비공개 리서치' }, null)).length, 0, 'model_allowed=false is never indexed');
 
+    // A daily report still waiting for its analysis is indexed once ready, even though its as_of does not move.
+    await db.query(`INSERT INTO reports(id,title,body,as_of,analysis_status) VALUES('R-3','장 마감 보고서','초안','2026-12-10T07:00Z','pending')`);
+    assert.equal((await kb.indexTick(key, fetcher)).changed, 0);
+    await db.query(`UPDATE reports SET body='원자재 가격 급등 분석', analysis_status='ready' WHERE id='R-3'`);
+    assert.equal((await kb.indexTick(key, fetcher)).changed, 1);
+    assert.ok((await kb.searchKnowledge({ query: '원자재 급등' }, null)).some((h) => h.ref === 'report:R-3'));
+    // Full pages continue from their last row instead of reading the same page again.
+    await db.query(`INSERT INTO journal(event_key,occurred_at,event,detail) SELECT 'k'||g, '2026-01-01T00:00Z'::timestamptz + g * interval '1 minute', '기록', '항목 '||g FROM generate_series(1,5) g`);
+    const p1 = await kb.indexTick(null, fetcher, 2), p2 = await kb.indexTick(null, fetcher, 2), p3 = await kb.indexTick(null, fetcher, 2);
+    assert.ok(p1.behind && p2.behind);
+    assert.equal((await db.query(`SELECT count(*)::int AS n FROM kb_docs WHERE kind='journal'`)).rows[0].n, 5, JSON.stringify([p1, p2, p3]));
     // A changed report is re-chunked (and re-embedded); the others stay.
     await db.query(`UPDATE reports SET body = body || ' 추가: 2차전지 비중도 점검합니다.', as_of = now() WHERE id='R-2'`);
     const again = await kb.indexTick(key, fetcher);
@@ -97,7 +108,7 @@ test('색인·검색: 출처별 글, 시점 제한, 의미 검색 합치기, 바
     assert.ok((await kb.searchKnowledge({ query: '2차전지' }, null)).some((h) => h.ref === 'report:R-2'));
     const status = await kb.knowledgeStatus();
     assert.equal(status.vector, vector);
-    assert.equal(status.kinds.find((k) => k.kind === 'report')!.docs, 2);
+    assert.equal(status.kinds.find((k) => k.kind === 'report')!.docs, 3);
     const calls = (await db.query(`SELECT role,task FROM ai_calls WHERE task LIKE 'kb_%' LIMIT 1`)).rows;
     if (vector) assert.deepEqual(calls[0], { role: 'knowledge', task: 'kb_embed' });
     assert.ok(embedCalls >= (vector ? 3 : 0));

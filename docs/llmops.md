@@ -35,6 +35,8 @@
 
 ## 5. 앱 전용 MCP 서버 (`src/mcp.ts`)
 
+자세한 역할, 구조, 흐름도는 [앱 전용 MCP 서버](mcp.md)에 있다.
+
 - `POST /mcp`, JSON-RPC 한 건 = 요청 한 번, JSON 응답, 세션 없음. `initialize`(버전 협상), `ping`, `tools/list`, `tools/call`, 빈 `resources/list`·`prompts/list`. 알림은 202.
 - 도구 = AX 등록부의 조회 도구 전부(읽기 전용 표시). 카드(주문·설정 변경)는 내보내지 않는다.
 - 연결 토큰은 오너가 담당 AI 탭의 "외부 AI 연결"에서 만든다(한 번만 보임, sha256만 저장, 최대 10개, 분당 120회, 즉시 끊기). 호출은 트레이스 `mcp`로 남는다.

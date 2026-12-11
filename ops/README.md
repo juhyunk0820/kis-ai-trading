@@ -63,6 +63,7 @@ npm ci --prefix desktop
 | `OpenAI` | 필수(AI 기능) | OpenAI Platform(https://platform.openai.com)의 API keys | 프로젝트에서 쓸 수 있는 모델 ID, API 키 | 장전 AI 판단, 전략 자연어 변환, AX 대화, 보고서 해설 |
 | `DART` | 선택 | OpenDART(https://opendart.fss.or.kr)에서 인증키 신청 | 40자 인증키 | 공시 보드, 위험 공시 자동 매수 제외, 국내 재무 체력, 국내 회사별 공시·재무 |
 | `SEC` | 선택 | 발급받는 키 없음. SEC는 자동 조회 프로그램에 이름과 연락처를 요구한다 | 프로그램 이름과 이메일(예: `KisAiTrading you@example.com`) | 구루 포트폴리오(13F), 미국 재무 체력, 미국 회사별 공시·재무 |
+| `R2` | 선택(권장) | Cloudflare 대시보드 → R2에서 버킷을 만들고, **R2 API 토큰**을 그 버킷 하나에 Object Read & Write로 발급 | 계정 ID(32자), 버킷 이름, Access Key ID, Secret Access Key | 밤마다 DB 백업(30일 보관), 90일 지난 AI 호출 본문 보관 |
 
 KIS 키가 없으면 서버 작업이 "KIS 자격 등록 대기"에서 멈추므로 DART·SEC 수집도 KIS 등록 뒤에 시작된다. 모의(`paper`)와 실전(`live`), 개발(`development`)과 운영(`production`)은 자격 파일이 따로라서 환경마다 등록한다. 기본값은 `-Deployment production -Mode paper`다.
 
@@ -86,6 +87,7 @@ npm ci --prefix desktop
 ./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider OpenAI
 ./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider DART   # 선택
 ./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider SEC    # 선택
+./ops/Register-Credentials.ps1 -Deployment production -Mode paper -Provider R2     # 선택(백업)
 
 # 3. 서버 시작(이미 실행 중이면 -Action reload) 후 상태 확인
 ./ops/Stack.ps1 -Action up -Deployment production -Mode paper
@@ -110,6 +112,35 @@ npm ci --prefix desktop
 - `Existing credentials do not match the selected account environment.`: 기존 파일과 `-Mode`가 다르다. 등록하려는 환경의 `-Mode`를 확인한다.
 - `Another credentials update is in progress.`: 다른 창에서 등록 중이다. 끝난 뒤 다시 실행한다.
 - `Invalid account format.`, `Invalid OpenDART key format.`: 계좌번호 8자리·상품 코드 2자리, OpenDART 키 40자를 확인한다.
+
+### 외부 저장소(R2) 백업과 디스크 경보
+
+- R2를 등록하면 매일 06:30(한국 시각) 이후 한 번, DB 전체를 한 시점 기준으로 `<모드>/backups/<날짜>/`에 올린다(표마다 5,000행씩 gzip, 마지막에 `manifest.json`). 30일 지난 백업은 서버가 지운다. 실패하면 30분 뒤 다시 시도하고 AX 알림에 "DB 백업 실패"가 뜬다. KIS 키가 없어도 돈다.
+- 디스크 경보는 R2와 상관없이 10분마다 앱 데이터 폴더가 있는 디스크의 여유를 본다. 15% 아래면 주의, 5% 아래면 위험 알림이 하루 한 번 뜬다. 상태는 `/api/storage`와 AX 질문("백업 됐어?", "용량 괜찮아?")으로 본다.
+- 복원은 앱을 멈추고 같은 이미지로 한 번 실행한다. 전부 한 트랜잭션이라 실패하면 아무것도 바뀌지 않는다.
+
+```powershell
+docker compose stop app gateway
+docker compose run --rm --no-deps app node ops/restore-backup.mjs                                  # 백업 날짜 목록
+docker compose run --rm --no-deps app node ops/restore-backup.mjs --date 2026-12-10 --confirm      # 그 날짜로 되돌림
+docker compose start app gateway
+```
+
+(`docker compose` 명령은 `./ops/Stack.ps1`이 쓰는 것과 같은 프로젝트 이름·환경 변수로 실행한다.)
+
+### 지식 저장소(RAG)와 DB 이미지
+
+- DB 컨테이너는 `pgvector/pgvector:0.8.7-pg17-bookworm`이다. 공식 `postgres:17-bookworm`에 pgvector만 더한 이미지라 데이터 형식과 정렬 규칙이 같아서 기존 `postgres-data` 볼륨을 그대로 쓴다. 이미지가 바뀌면 `docker compose up`이 DB 컨테이너만 새로 만든다(데이터 유지).
+- 서버가 30분마다 보고서, 모델 사용이 허용된 뉴스, 공시, 매매 일지, 지난 AX 대화를 조각으로 나눠 색인한다. OpenAI 키가 있으면 조각마다 `text-embedding-3-small` 임베딩을 붙인다(한 번에 최대 512조각).
+- pgvector가 없는 DB(예: 이전 이미지)에서도 앱은 그대로 돌고, 검색은 키워드(글자 두 개 묶음)만 쓴다. AX에 "지식 저장소 상태"를 물으면 의미 검색 가능 여부가 보인다.
+
+### 외부 AI 연결 (앱 전용 MCP 서버)
+
+- 앱 서버의 `/mcp`가 MCP(Streamable HTTP, JSON 응답, 세션 없음) 서버다. AX 총괄 AI가 쓰는 조회 도구를 그대로 내보내고, 주문·설정을 바꾸는 카드는 내보내지 않는다.
+- 연결은 앱의 AX 패널 → 담당 AI 탭 → "외부 AI 연결"에서 이름을 넣고 만든다. 토큰은 그때 한 번만 보이고 서버에는 해시만 남는다. 연결마다 분당 120회, 최대 10개, "끊기"로 즉시 막는다.
+- 주소는 오너 웹과 같은 tailnet 주소 뒤에 `/mcp`를 붙인다(예: `https://<tailnet 주소>:9444/mcp`). tailnet 밖(claude.ai 웹 커넥터, OpenAI 호스티드 MCP)에서는 닿지 않는다.
+- 예: `claude mcp add --transport http kis https://<tailnet 주소>:9444/mcp --header "Authorization: Bearer <토큰>"`
+- 호출은 AI 기록(트레이스 이름 `mcp`, 연결 이름)과 알림(하루 한 번 "외부 AI 연결")에 남는다.
 
 ### 실전 계좌
 

@@ -1,7 +1,7 @@
 #requires -Version 5.1
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('KIS','OpenAI','DART','SEC','Owner')][string]$Provider,
+    [Parameter(Mandatory)][ValidateSet('KIS','OpenAI','DART','SEC','R2','Owner')][string]$Provider,
     [ValidateSet('development','production')][string]$Deployment = 'production',
     [ValidateSet('paper','live')][string]$Mode = 'paper'
 )
@@ -44,6 +44,17 @@ $registration = if ($Provider -eq 'KIS') {
     $agent = (Read-Host 'SEC contact for the User-Agent header (program name and e-mail, e.g. KisAiTrading you@example.com)').Trim()
     if ($agent -notmatch '^[\x20-\x7E]{5,200}$' -or $agent -notmatch '@') { throw 'Enter a program name and an e-mail address in ASCII.' }
     @{ userAgent = $agent }
+} elseif ($Provider -eq 'R2') {
+    # Cloudflare R2 bucket for nightly DB backups and old AI call bodies. Create an R2 API token limited to this bucket
+    # with Object Read & Write; the dashboard shows the Access Key ID and Secret Access Key once.
+    $accountId = (Read-Host 'Cloudflare account ID (32 hex characters)').Trim().ToLowerInvariant()
+    $bucket = (Read-Host 'R2 bucket name').Trim()
+    if ($accountId -notmatch '^[0-9a-f]{32}$') { throw 'Invalid Cloudflare account ID.' }
+    if ($bucket -cnotmatch '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$') { throw 'Invalid R2 bucket name.' }
+    $accessKeyId = (Read-LocalSecret 'R2 Access Key ID').Trim()
+    $secretAccessKey = (Read-LocalSecret 'R2 Secret Access Key').Trim()
+    if ($accessKeyId -notmatch '^[A-Za-z0-9]{16,128}$' -or $secretAccessKey -notmatch '^[A-Za-z0-9+/=]{16,128}$') { throw 'Invalid R2 key format.' }
+    @{ accountId = $accountId; bucket = $bucket; accessKeyId = $accessKeyId; secretAccessKey = $secretAccessKey }
 } else {
     $model = (Read-Host 'OpenAI API model ID available to your project').Trim()
     if (-not $model -or $model -notmatch '^[A-Za-z0-9_.:/-]{1,200}$') { throw 'Invalid model identifier.' }
@@ -62,7 +73,7 @@ try {
         catch { throw 'Existing settings could not be parsed; no settings were changed.' }
         if ($settings -isnot [pscustomobject] -or -not $settings.PSObject.Properties['mode'] -or $settings.mode -cne $Mode) { throw 'Existing credentials do not match the selected account environment.' }
     }
-    $field = switch ($Provider) { 'KIS' { 'kis' } 'DART' { 'dart' } 'SEC' { 'sec' } default { 'openai' } }
+    $field = switch ($Provider) { 'KIS' { 'kis' } 'DART' { 'dart' } 'SEC' { 'sec' } 'R2' { 'r2' } default { 'openai' } }
     $settings | Add-Member -NotePropertyName $field -NotePropertyValue $registration -Force
     Write-PrivateText $credentialPath ($settings | ConvertTo-Json -Depth 5)
 } finally {

@@ -5,11 +5,15 @@ import { mode } from './config.ts';
 import { askModelWithTools, type ModelKey, type ModelTool } from './model.ts';
 import { axActions, runTool, toolSpecs, type AxContext } from './ax-registry.ts';
 import { draftActionCard, type ChatActionView } from './chat-actions.ts';
+import { traceSpan } from './tracing.ts';
 import './ax-tools.ts';
 import './ai-roles.ts';
 import './report-plans.ts';
 import './adoption.ts';
 import './schedule-strategy.ts';
+import './knowledge.ts';
+import './tracing.ts';
+import './backup.ts';
 
 export const cardPrefix = 'card_';
 const maxOutput = 12_000;
@@ -57,14 +61,14 @@ export async function supervise(
     if (name.startsWith(cardPrefix)) {
       if (!turn) return JSON.stringify({ error: '이 답변에서는 카드를 만들 수 없습니다.' });
       if (card) return JSON.stringify({ error: '이번 대화 차례에는 이미 카드가 있습니다: ' + card.title });
-      const made = await draftActionCard(turn, name.slice(cardPrefix.length), raw, true);
+      const made = await traceSpan('tool', name, raw, () => draftActionCard(turn, name.slice(cardPrefix.length), raw, true));
       if (typeof made === 'string') return JSON.stringify({ error: made });
       card = made;
       return JSON.stringify({ card: 'created', title: made.title, description: made.description, confirmLabel: made.confirmLabel });
     }
     const id = 'T-' + (sources.length + 1);
     let result: unknown;
-    try { result = await runTool(name, raw, ctx); } catch { result = { error: '도구를 실행하지 못했습니다: ' + name }; }
+    try { result = await traceSpan('tool', name, raw, () => runTool(name, raw, ctx)); } catch { result = { error: '도구를 실행하지 못했습니다: ' + name }; }
     sources.push({ id, label: '도구 · ' + name });
     const text = JSON.stringify({ sourceId: id, result });
     return text.length > maxOutput ? text.slice(0, maxOutput) + ' …(잘림)' : text;

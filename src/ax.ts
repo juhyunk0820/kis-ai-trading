@@ -5,6 +5,7 @@ import { credentials, mode } from './config.ts';
 import { snapshot } from './snapshot.ts';
 import { articleNotes, companyNews } from './company-news.ts';
 import { askModel, ModelRequestError, objectSchema, textField } from './model.ts';
+import { withTrace } from './tracing.ts';
 import { archiveMarkdown } from './archive-markdown.ts';
 import { listEvents } from './events.ts';
 import { AxError, presentTurns, reserveTurn } from './chat-threads.ts';
@@ -172,7 +173,11 @@ async function answer(question: string, report = false, turn?: {threadId:string;
     ...(run.card ? { action: run.card } : {}),
   };
 }
+/** One AX chat turn, recorded as one AI trace (model calls, tool steps). */
 export async function chat(question: string, owner = true, threadId?:unknown, requestId?:unknown, screenInput?: unknown) {
+  return withTrace('ax.chat', () => chatTurn(question, owner, threadId, requestId, screenInput), { meta: { owner } });
+}
+async function chatTurn(question: string, owner = true, threadId?:unknown, requestId?:unknown, screenInput?: unknown) {
   const screen = screenContext(screenInput);
   const reservation = owner ? await reserveTurn(question,threadId,requestId) : null;
   if (reservation && !reservation.fresh) return (await presentTurns([reservation.turn]))[0];
@@ -195,6 +200,9 @@ export async function chat(question: string, owner = true, threadId?:unknown, re
 const marketWord = { KR: '국내', US: '미국' } as const;
 export async function makeReport(id = 'R-' + randomUUID(), title = '포트폴리오 평가서',
   schedule?: {kind:ReportFormat; at:Date}, focus: 'portfolio' | 'KR' | 'US' = 'portfolio') {
+  return withTrace('report', () => writeReport(id, title, schedule, focus), { subject: 'report:' + id });
+}
+async function writeReport(id: string, title: string, schedule: {kind:ReportFormat; at:Date} | undefined, focus: 'portfolio' | 'KR' | 'US') {
   const policy = schedule ? await readReportPolicy() : null;
   if (schedule && policy && !allowsReport(policy, schedule.at)) return id;
   if ((await db.query('SELECT 1 FROM reports WHERE id=$1', [id])).rowCount) return id;

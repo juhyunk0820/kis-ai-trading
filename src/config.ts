@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import type { KisCredentials } from './kis/types.ts';
 
 export type Mode = 'fixture' | 'paper' | 'live';
-export type Secrets = { kis?: KisCredentials; openai?: { apiKey: string; model: string }; dart?: { apiKey: string }; sec?: { userAgent: string } };
+export type Secrets = { kis?: KisCredentials; openai?: { apiKey: string; model: string }; dart?: { apiKey: string }; sec?: { userAgent: string };
+  /** Cloudflare R2 (S3 compatible) for nightly DB backups and old AI call bodies. See src/object-store.ts. */
+  r2?: { accountId: string; accessKeyId: string; secretAccessKey: string; bucket: string } };
 const selected = process.env.APP_MODE ?? 'fixture';
 if (!['fixture', 'paper', 'live'].includes(selected)) throw new Error('Unknown APP_MODE');
 export const mode = selected as Mode;

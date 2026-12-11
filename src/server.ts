@@ -1,5 +1,9 @@
 import { listEvents } from './events.ts';
 import { roleStatus, setRoleModel, RoleError } from './ai-roles.ts';
+import { storageStatus } from './backup.ts';
+import { listPrices, listTraces, PriceError, promptVersions, readPromptVersion, readTrace, setPrice, usageByDay } from './tracing.ts';
+import { ObjectStore, r2Config } from './object-store.ts';
+import { createClient, listClients, mcpHttp, McpClientError, revokeClient } from './mcp.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
 import { listRecommended, runRecommendations } from './recommend.ts';
@@ -169,6 +173,10 @@ const server = http.createServer(async (req, res) => {
       return res.end(gzip ? asset.gzip : asset.data);
     }
     if (!sameOrigin(req)) return reply(res, 403, { error: '허용되지 않은 출처입니다.' });
+    if (path === '/mcp') {
+      // 앱 전용 MCP 서버: 오너가 발급한 연결 토큰으로 조회 도구만 (src/mcp.ts). 오너 로그인 세션과는 따로다.
+      try { return await mcpHttp(req, res); } catch { return reply(res, 500, {jsonrpc:'2.0', id:null, error:{code:-32603, message:'서버 오류'}}); }
+    }
     if (path === '/api/lab/reports') {
       if (!(await authorizedReportReader(req.headers.authorization))) return reply(res, 401, {error:'보고서 조회 인증이 필요합니다.'});
       if (method !== 'GET') return reply(res, 405, {error:'보고서 조회 전용입니다.'});
@@ -267,6 +275,66 @@ const server = http.createServer(async (req, res) => {
         return reply(res, 200, await listRecommended(market));
       }
       return reply(res, 405, {error:'지원하지 않는 요청입니다.'});
+    }
+    if (path === '/api/ai/prompts' || path?.startsWith('/api/ai/prompts/')) {
+      // 프롬프트 버전 등록부: 작업별 버전과 성적, 한 버전의 지시문 전문.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'AI 기록은 오너 로그인이 필요합니다.'});
+      if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
+      if (path === '/api/ai/prompts') {
+        const task = new URL(req.url!, 'http://localhost').searchParams.get('task') ?? '';
+        return reply(res, 200, await promptVersions(/^[a-z_]{1,40}$/.test(task) ? task : null, 50));
+      }
+      const version = await readPromptVersion(decodeURIComponent(path!.slice('/api/ai/prompts/'.length)));
+      return version ? reply(res, 200, version) : reply(res, 404, {error:'없는 버전입니다.'});
+    }
+    if (path === '/api/ai/traces' || path?.startsWith('/api/ai/traces/') || path === '/api/ai/usage' || path === '/api/ai/prices') {
+      // AI 호출 기록: 트레이스 목록·한 건(본문 포함), 날짜별 사용량, 모델 단가. 본문이 있으니 오너만.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'AI 기록은 오너 로그인이 필요합니다.'});
+      const q = new URL(req.url!, 'http://localhost').searchParams;
+      if (path === '/api/ai/prices') {
+        if (method === 'POST') {
+          const input = await body(req, 4096);
+          try { await setPrice(input?.model, input?.inputPerM ?? null, input?.cachedPerM ?? input?.inputPerM ?? null, input?.outputPerM ?? null); } catch (e) {
+            if (e instanceof PriceError) return reply(res, 400, {error:e.message});
+            throw e;
+          }
+        } else if (method !== 'GET') return reply(res, 405, {error:'조회 또는 변경만 됩니다.'});
+        return reply(res, 200, await listPrices());
+      }
+      if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
+      if (path === '/api/ai/usage') return reply(res, 200, { days: await usageByDay(Number(q.get('days') ?? 14) || 14), prices: await listPrices() });
+      if (path === '/api/ai/traces') {
+        const name = q.get('name') ?? '', role = q.get('role') ?? '';
+        return reply(res, 200, await listTraces({ limit: Number(q.get('limit') ?? 30) || 30, before: q.get('before'),
+          name: /^[a-z._]{1,40}$/.test(name) ? name : null, failed: q.get('failed') === '1', role: /^[a-z_]{1,30}$/.test(role) ? role : null }));
+      }
+      const r2 = r2Config((await credentials()).r2);
+      const trace = await readTrace(decodeURIComponent(path!.slice('/api/ai/traces/'.length)), r2 ? new ObjectStore(r2) : null);
+      return trace ? reply(res, 200, trace) : reply(res, 404, {error:'기록이 없습니다.'});
+    }
+    if (path === '/api/mcp/clients') {
+      // 외부 AI 연결 관리: 목록, 새 연결(토큰은 이 응답에서 한 번만), 끊기.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'외부 AI 연결은 오너 로그인이 필요합니다.'});
+      if (method === 'POST') {
+        const input = await body(req, 2048);
+        try {
+          if (input?.revoke !== undefined) { await revokeClient(input.revoke); return reply(res, 200, { clients: await listClients() }); }
+          const created = await createClient(input?.name);
+          // The token is shown only now: answer with it even if the refreshed list cannot be read.
+          return reply(res, 200, { created, clients: await listClients().catch(() => null) });
+        } catch (e) {
+          if (e instanceof McpClientError) return reply(res, 400, {error:e.message});
+          throw e;
+        }
+      }
+      if (method !== 'GET') return reply(res, 405, {error:'조회 또는 변경만 됩니다.'});
+      return reply(res, 200, { clients: await listClients() });
+    }
+    if (path === '/api/storage') {
+      // 저장소 관리: 디스크 여유, DB 크기, R2 등록 여부, 최근 백업. 자격 값은 돌려주지 않는다.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'저장소 상태는 오너 로그인이 필요합니다.'});
+      if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
+      return reply(res, 200, await storageStatus(r2Config((await credentials()).r2) !== null));
     }
     if (path === '/api/ai-roles') {
       // 담당 AI: 역할별 모델·상태·오늘 호출. POST {role, model|null}로 역할의 모델을 바꾼다(null이면 기본 모델).

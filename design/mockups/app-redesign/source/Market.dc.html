@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>시장</title>
+<script src="../../support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#0F1B2D;color:#E8F0F8;font-family:'Noto Sans KR',system-ui,sans-serif}
+a{color:#77E5CC;text-decoration:none}a:hover{color:#A8F0DF}
+.nav a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;color:#9FB3C8;font-size:14px;min-height:44px;box-sizing:border-box}
+.nav a.on{background:#1D3049;color:#E8F0F8;font-weight:500}
+.tick>a{display:inline-flex;gap:8px;align-items:baseline;color:#E8F0F8}
+.card{background:#16263B;border:1px solid #2C4260;border-radius:12px;padding:18px;min-width:0}
+.muted{color:#9FB3C8}.up{color:#F2616D}.dn{color:#5C9BFF}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#1D3049;font-size:12px;color:#C9D6E3}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 16px;border-radius:8px;border:1px solid #2C4260;background:#1D3049;color:#E8F0F8;font-size:14px}
+.btn.pri{background:#77E5CC;color:#0B2A24;border-color:#77E5CC;font-weight:700}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #23395A}
+h1,h2,h3,p{margin:0}
+.tick-track>a{display:inline-flex;gap:8px;align-items:baseline;color:#E8F0F8}.tick-track{display:inline-flex;gap:36px;padding-right:36px;animation:tickflow 60s linear infinite}.tick:hover .tick-track{animation-play-state:paused}@keyframes tickflow{from{transform:translateX(0)}to{transform:translateX(-50%)}}@media (prefers-reduced-motion:reduce){.tick-track{animation:none}}
+
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1000px">
+  <nav class="nav" aria-label="주 메뉴" style="flex: 1 1 200px; background: #0B1626; padding: 20px 12px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box">
+    <div style="font-weight: 700; font-size: 17px; padding: 6px 12px 18px">KIS AI Trading</div>
+    <a href="Main.dc.html">홈</a>
+    <a href="Strategy.dc.html">전략</a>
+    <a href="Signals.dc.html">시그널 <span class="chip" style="margin-left: auto; background: #77E5CC; color: #0B2A24">3</span></a>
+    <a class="on" href="Market.dc.html">시장</a>
+    <a href="Portfolio.dc.html">내 투자</a>
+    <a href="Settings.dc.html">설정</a>
+    <div style="margin-top: auto; padding: 12px; font-size: 12px" class="muted">모의계좌 · 운영<br>서버 연결됨</div>
+  </nav>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <div class="tick" style="display: flex; align-items: center; background: #0B1626; border-bottom: 1px solid #2C4260; font-size: 14px; white-space: nowrap; overflow: hidden">
+      <div style="flex: 1; min-width: 0; overflow: hidden; padding: 12px 0; mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent)">
+        <div class="tick-track"><a href="Chart.dc.html"><b>코스피</b><span class="muted" style="font-size: 12px">KS11</span><span>5,223.94</span><span class="dn">▼0.34%</span></a><a href="Chart.dc.html"><b>코스닥</b><span class="muted" style="font-size: 12px">KQ11</span><span>707.27</span><span class="dn">▼0.58%</span></a><a href="Chart.dc.html"><b>나스닥</b><span class="muted" style="font-size: 12px">IXIC</span><span>24,186.78</span><span class="dn">▼2.37%</span></a><a href="Chart.dc.html"><b>다우</b><span class="muted" style="font-size: 12px">DJI</span><span>50,760.79</span><span class="dn">▼0.77%</span></a><a href="Chart.dc.html"><b>S&amp;P 500</b><span class="muted" style="font-size: 12px">GSPC</span><span>7,297.07</span><span class="dn">▼1.47%</span></a><a href="Chart.dc.html"><b>삼성전자</b><span class="muted" style="font-size: 12px">005930</span><span>185,500</span><span class="dn">▼1.75%</span></a><a href="Chart.dc.html"><b>SK하이닉스</b><span class="muted" style="font-size: 12px">000660</span><span>1,234,000</span><span class="dn">▼1.52%</span></a><a href="Chart.dc.html"><b>Apple</b><span class="muted" style="font-size: 12px">AAPL</span><span>345.87</span><span class="dn">▼0.28%</span></a><a href="Chart.dc.html"><b>Microsoft</b><span class="muted" style="font-size: 12px">MSFT</span><span>450.00</span><span class="dn">▼3.66%</span></a><a href="Chart.dc.html"><b>원/달러</b><span class="muted" style="font-size: 12px">USDKRW</span><span>1,468.20</span><span class="up">▲0.21%</span></a><a href="Chart.dc.html"><b>미 10년물</b><span class="muted" style="font-size: 12px">US10Y</span><span>4.18%</span><span class="dn">▼0.03%</span></a><a href="Chart.dc.html"><b>코스피</b><span class="muted" style="font-size: 12px">KS11</span><span>5,223.94</span><span class="dn">▼0.34%</span></a><a href="Chart.dc.html"><b>코스닥</b><span class="muted" style="font-size: 12px">KQ11</span><span>707.27</span><span class="dn">▼0.58%</span></a><a href="Chart.dc.html"><b>나스닥</b><span class="muted" style="font-size: 12px">IXIC</span><span>24,186.78</span><span class="dn">▼2.37%</span></a><a href="Chart.dc.html"><b>다우</b><span class="muted" style="font-size: 12px">DJI</span><span>50,760.79</span><span class="dn">▼0.77%</span></a><a href="Chart.dc.html"><b>S&amp;P 500</b><span class="muted" style="font-size: 12px">GSPC</span><span>7,297.07</span><span class="dn">▼1.47%</span></a><a href="Chart.dc.html"><b>삼성전자</b><span class="muted" style="font-size: 12px">005930</span><span>185,500</span><span class="dn">▼1.75%</span></a><a href="Chart.dc.html"><b>SK하이닉스</b><span class="muted" style="font-size: 12px">000660</span><span>1,234,000</span><span class="dn">▼1.52%</span></a><a href="Chart.dc.html"><b>Apple</b><span class="muted" style="font-size: 12px">AAPL</span><span>345.87</span><span class="dn">▼0.28%</span></a><a href="Chart.dc.html"><b>Microsoft</b><span class="muted" style="font-size: 12px">MSFT</span><span>450.00</span><span class="dn">▼3.66%</span></a><a href="Chart.dc.html"><b>원/달러</b><span class="muted" style="font-size: 12px">USDKRW</span><span>1,468.20</span><span class="up">▲0.21%</span></a><a href="Chart.dc.html"><b>미 10년물</b><span class="muted" style="font-size: 12px">US10Y</span><span>4.18%</span><span class="dn">▼0.03%</span></a></div>
+      </div>
+      <span class="muted" style="font-size: 12px; padding: 0 16px; border-left: 1px solid #2C4260">마우스를 올리면 멈춰요</span>
+    </div>
+    <div style="padding: 24px; display: flex; flex-direction: column; gap: 16px; max-width: 1280px; box-sizing: border-box; width: 100%">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+        <h1 style="font-size: 24px">시장</h1>
+        <span class="chip" style="background: #E8F0F8; color: #0F1B2D">시장 시세</span><span class="chip">한눈에 보기</span><a class="chip" href="Gurus.dc.html">구루</a><span class="chip">종목 발굴</span><span class="chip">환율</span><span class="chip">금리</span><span class="chip">일정</span>
+        <span class="muted" style="font-size: 12px; margin-left: auto">12/7 종가 기준 · 예시 데이터</span>
+      </div>
+
+      <section class="card">
+        <h2 style="font-size: 16px; margin-bottom: 12px">시장 시세 <span class="muted" style="font-size: 12px; font-weight: 400">· 카드를 누르면 종목 차트로 이동</span></h2>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px">
+          <sc-for list="{{quotes}}" as="q" hint-placeholder-count="9">
+            <a href="Chart.dc.html" style="display: block; background: #1D3049; border-radius: 10px; padding: 12px; color: #E8F0F8">
+              <div style="display: flex; justify-content: space-between; font-size: 13px"><span>{{q.name}}</span><span style="{{q.col}}">{{q.chg}}</span></div>
+              <p style="font-size: 18px; font-weight: 700; margin-top: 2px">{{q.px}}</p>
+              <svg viewBox="0 0 100 28" preserveAspectRatio="none" style="width: 100%; height: 28px; margin-top: 6px"><polyline fill="none" stroke-width="1.5" points="{{q.pts}}" style="{{q.stroke}}"></polyline></svg>
+            </a>
+          </sc-for>
+        </div>
+      </section>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 16px">
+        <section class="card" style="flex: 3 1 520px">
+          <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 12px; flex-wrap: wrap">
+            <h2 style="font-size: 16px; margin-right: 8px">히트맵</h2>
+            <sc-for list="{{hmTabs}}" as="t" hint-placeholder-count="3">
+              <button type="button" class="btn" onClick="{{t.pick}}" style="{{t.style}}">{{t.label}}</button>
+            </sc-for>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(6, 1fr); grid-auto-rows: 58px; gap: 4px">
+            <sc-for list="{{tiles}}" as="t" hint-placeholder-count="12">
+              <a href="Chart.dc.html" style="{{t.style}}"><span style="font-size: 13px">{{t.name}}</span><b style="font-size: 13px">{{t.chg}}</b></a>
+            </sc-for>
+          </div>
+        </section>
+
+        <div style="flex: 2 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+          <section class="card">
+            <h2 style="font-size: 16px; margin-bottom: 4px">지수를 움직인 종목 <span class="muted" style="font-size: 12px; font-weight: 400">· 코스피 기여도</span></h2>
+            <sc-for list="{{movers}}" as="m" hint-placeholder-count="5">
+              <div class="row" style="font-size: 14px"><span>{{m.name}}</span><span style="display: flex; align-items: center; gap: 8px"><span style="{{m.bar}}"></span><b style="{{m.col}}; min-width: 52px; text-align: right">{{m.pt}}</b></span></div>
+            </sc-for>
+          </section>
+          <section class="card">
+            <h2 style="font-size: 16px; margin-bottom: 4px">업종 수익률 랭킹 <span class="muted" style="font-size: 12px; font-weight: 400">· 20일</span></h2>
+            <sc-for list="{{sectors}}" as="s" hint-placeholder-count="5">
+              <div class="row" style="font-size: 14px"><span><span class="muted">{{s.rank}}</span> {{s.name}}</span><b style="{{s.col}}">{{s.r}}</b></div>
+            </sc-for>
+            <a href="Strategy.dc.html" style="display: block; font-size: 13px; margin-top: 10px">강한 업종으로 전략 만들기 →</a>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { hm: 0 };
+  }
+  renderVals() {
+    const up = 'color:#F2616D', dn = 'color:#5C9BFF';
+    const q = [
+      ['코스피', '5,223.94', -0.34], ['코스닥', '707.27', -0.58], ['나스닥', '24,186.78', -2.37],
+      ['다우', '50,760.79', -0.77], ['S&P 500', '7,297.07', -1.47], ['삼성전자', '185,500', -1.75],
+      ['SK하이닉스', '1,234,000', -1.52], ['Apple', '345.87', -0.28], ['Microsoft', '450.00', -3.66],
+    ];
+    const quotes = q.map(([name, px, c], i) => {
+      let s = i + 3, y = 14; const pts = [];
+      for (let k = 0; k <= 20; k++) { s = (s * 9301 + 49297) % 233280; y = Math.min(26, Math.max(2, y + (s / 233280 - 0.5) * 6 - c * 0.12)); pts.push(`${k * 5},${y.toFixed(1)}`); }
+      return { name, px, chg: (c > 0 ? '▲' : '▼') + Math.abs(c).toFixed(2) + '%', col: c > 0 ? up : dn, stroke: `stroke:${c > 0 ? '#F2616D' : '#5C9BFF'}`, pts: pts.join(' ') };
+    });
+    const sets = [
+      [['삼성전자', -1.8, 2], ['SK하이닉스', -1.5, 2], ['LG에너지솔루션', 0.9, 1], ['삼성바이오', 2.1, 1], ['현대차', 0.4, 1], ['기아', -0.6, 1], ['셀트리온', 1.3, 1], ['KB금융', 0.2, 1], ['NAVER', -2.4, 1], ['한화에어로', 3.2, 1]],
+      [['반도체', -1.6, 2], ['2차전지', 0.8, 1], ['바이오', 1.7, 1], ['자동차', 0.1, 1], ['금융', 0.3, 1], ['인터넷', -2.0, 1], ['조선', 2.6, 1], ['방산', 3.0, 1], ['화학', -0.9, 1], ['유통', -0.3, 1]],
+      [['Apple', -0.3, 2], ['Microsoft', -3.7, 2], ['NVIDIA', -2.9, 1], ['Amazon', -1.1, 1], ['Alphabet', -0.8, 1], ['Meta', -1.9, 1], ['Tesla', 1.4, 1], ['Broadcom', -2.2, 1], ['Netflix', 0.6, 1], ['AMD', -3.1, 1]],
+    ];
+    const tiles = sets[this.state.hm].map(([name, c, span]) => {
+      const a = Math.min(1, Math.abs(c) / 3);
+      const bg = c >= 0 ? `rgba(242,97,109,${0.25 + a * 0.6})` : `rgba(76,141,246,${0.25 + a * 0.6})`;
+      return { name, chg: (c > 0 ? '+' : '') + c.toFixed(1) + '%', style: `grid-column:span ${span * 2 > 4 ? 3 : span + 1};grid-row:span ${span};background:${bg};border-radius:6px;padding:8px;color:#E8F0F8;display:flex;flex-direction:column;justify-content:space-between;transition:background 300ms` };
+    });
+    const hmTabs = ['국내 종목', '국내 업종', '미국 종목'].map((label, i) => ({ label, pick: () => this.setState({ hm: i }), style: i === this.state.hm ? 'background:#E8F0F8;color:#0F1B2D;border-color:#E8F0F8;font-weight:700' : '' }));
+    const movers = [['삼성전자', -9.8], ['SK하이닉스', -6.1], ['삼성바이오', 2.4], ['한화에어로', 1.9], ['NAVER', -1.5]].map(([name, p]) => ({
+      name, pt: (p > 0 ? '+' : '') + p.toFixed(1) + 'p', col: p > 0 ? up : dn,
+      bar: `display:inline-block;height:8px;border-radius:4px;width:${Math.abs(p) * 8}px;background:${p > 0 ? '#F2616D' : '#5C9BFF'}`,
+    }));
+    const sectors = [['방산', 9.8], ['조선', 7.1], ['반도체', 6.4], ['바이오', 3.2], ['인터넷', -4.6]].map(([name, r], i) => ({ rank: i === 4 ? '…' : String(i + 1), name, r: (r > 0 ? '+' : '') + r + '%', col: r > 0 ? up : dn }));
+    return { quotes, tiles, hmTabs, movers, sectors };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>전략 봇</title>
+<script src="../../support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#0F1B2D;color:#E8F0F8;font-family:'Noto Sans KR',system-ui,sans-serif}
+a{color:#77E5CC;text-decoration:none}a:hover{color:#A8F0DF}
+.nav a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;color:#9FB3C8;font-size:14px;min-height:44px;box-sizing:border-box}
+.nav a.on{background:#1D3049;color:#E8F0F8;font-weight:500}
+.tick>a{display:inline-flex;gap:8px;align-items:baseline;color:#E8F0F8}
+.card{background:#16263B;border:1px solid #2C4260;border-radius:12px;padding:18px;min-width:0}
+.muted{color:#9FB3C8}.up{color:#F2616D}.dn{color:#5C9BFF}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#1D3049;font-size:12px;color:#C9D6E3}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 16px;border-radius:8px;border:1px solid #2C4260;background:#1D3049;color:#E8F0F8;font-size:14px}
+.btn.pri{background:#77E5CC;color:#0B2A24;border-color:#77E5CC;font-weight:700}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #23395A}
+h1,h2,h3,p{margin:0}
+.tick-track>a{display:inline-flex;gap:8px;align-items:baseline;color:#E8F0F8}.tick-track{display:inline-flex;gap:36px;padding-right:36px;animation:tickflow 60s linear infinite}.tick:hover .tick-track{animation-play-state:paused}@keyframes tickflow{from{transform:translateX(0)}to{transform:translateX(-50%)}}@media (prefers-reduced-motion:reduce){.tick-track{animation:none}}
+
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1000px">
+  <nav class="nav" aria-label="주 메뉴" style="flex: 1 1 200px; background: #0B1626; padding: 20px 12px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box">
+    <div style="font-weight: 700; font-size: 17px; padding: 6px 12px 18px">KIS AI Trading</div>
+    <a href="Main.dc.html">홈</a>
+    <a href="Strategy.dc.html">전략</a>
+    <a class="on" href="Signals.dc.html">시그널 <span class="chip" style="margin-left: auto; background: #77E5CC; color: #0B2A24">3</span></a>
+    <a href="Market.dc.html">시장</a>
+    <a href="Portfolio.dc.html">내 투자</a>
+    <a href="Settings.dc.html">설정</a>
+    <div style="margin-top: auto; padding: 12px; font-size: 12px" class="muted">모의계좌 · 운영<br>서버 연결됨</div>
+  </nav>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <div class="tick" style="display: flex; align-items: center; background: #0B1626; border-bottom: 1px solid #2C4260; font-size: 14px; white-space: nowrap; overflow: hidden">
+      <div style="flex: 1; min-width: 0; overflow: hidden; padding: 12px 0; mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent)">
+        <div class="tick-track"><a href="Chart.dc.html"><b>코스피</b><span class="muted" style="font-size: 12px">KS11</span><span>5,223.94</span><span class="dn">▼0.34%</span></a><a href="Chart.dc.html"><b>코스닥</b><span class="muted" style="font-size: 12px">KQ11</span><span>707.27</span><span class="dn">▼0.58%</span></a><a href="Chart.dc.html"><b>나스닥</b><span class="muted" style="font-size: 12px">IXIC</span><span>24,186.78</span><span class="dn">▼2.37%</span></a><a href="Chart.dc.html"><b>다우</b><span class="muted" style="font-size: 12px">DJI</span><span>50,760.79</span><span class="dn">▼0.77%</span></a><a href="Chart.dc.html"><b>S&amp;P 500</b><span class="muted" style="font-size: 12px">GSPC</span><span>7,297.07</span><span class="dn">▼1.47%</span></a><a href="Chart.dc.html"><b>삼성전자</b><span class="muted" style="font-size: 12px">005930</span><span>185,500</span><span class="dn">▼1.75%</span></a><a href="Chart.dc.html"><b>SK하이닉스</b><span class="muted" style="font-size: 12px">000660</span><span>1,234,000</span><span class="dn">▼1.52%</span></a><a href="Chart.dc.html"><b>Apple</b><span class="muted" style="font-size: 12px">AAPL</span><span>345.87</span><span class="dn">▼0.28%</span></a><a href="Chart.dc.html"><b>Microsoft</b><span class="muted" style="font-size: 12px">MSFT</span><span>450.00</span><span class="dn">▼3.66%</span></a><a href="Chart.dc.html"><b>원/달러</b><span class="muted" style="font-size: 12px">USDKRW</span><span>1,468.20</span><span class="up">▲0.21%</span></a><a href="Chart.dc.html"><b>미 10년물</b><span class="muted" style="font-size: 12px">US10Y</span><span>4.18%</span><span class="dn">▼0.03%</span></a><a href="Chart.dc.html"><b>코스피</b><span class="muted" style="font-size: 12px">KS11</span><span>5,223.94</span><span class="dn">▼0.34%</span></a><a href="Chart.dc.html"><b>코스닥</b><span class="muted" style="font-size: 12px">KQ11</span><span>707.27</span><span class="dn">▼0.58%</span></a><a href="Chart.dc.html"><b>나스닥</b><span class="muted" style="font-size: 12px">IXIC</span><span>24,186.78</span><span class="dn">▼2.37%</span></a><a href="Chart.dc.html"><b>다우</b><span class="muted" style="font-size: 12px">DJI</span><span>50,760.79</span><span class="dn">▼0.77%</span></a><a href="Chart.dc.html"><b>S&amp;P 500</b><span class="muted" style="font-size: 12px">GSPC</span><span>7,297.07</span><span class="dn">▼1.47%</span></a><a href="Chart.dc.html"><b>삼성전자</b><span class="muted" style="font-size: 12px">005930</span><span>185,500</span><span class="dn">▼1.75%</span></a><a href="Chart.dc.html"><b>SK하이닉스</b><span class="muted" style="font-size: 12px">000660</span><span>1,234,000</span><span class="dn">▼1.52%</span></a><a href="Chart.dc.html"><b>Apple</b><span class="muted" style="font-size: 12px">AAPL</span><span>345.87</span><span class="dn">▼0.28%</span></a><a href="Chart.dc.html"><b>Microsoft</b><span class="muted" style="font-size: 12px">MSFT</span><span>450.00</span><span class="dn">▼3.66%</span></a><a href="Chart.dc.html"><b>원/달러</b><span class="muted" style="font-size: 12px">USDKRW</span><span>1,468.20</span><span class="up">▲0.21%</span></a><a href="Chart.dc.html"><b>미 10년물</b><span class="muted" style="font-size: 12px">US10Y</span><span>4.18%</span><span class="dn">▼0.03%</span></a></div>
+      </div>
+      <span class="muted" style="font-size: 12px; padding: 0 16px; border-left: 1px solid #2C4260">마우스를 올리면 멈춰요</span>
+    </div>
+    <div style="padding: 24px; display: flex; flex-direction: column; gap: 16px; max-width: 1280px; box-sizing: border-box; width: 100%">
+      <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px">
+        <div>
+          <p class="muted" style="font-size: 13px"><a href="Signals.dc.html">시그널</a> › 봇</p>
+          <h1 style="font-size: 24px; margin-top: 4px">전략 봇 <span class="muted" style="font-size: 14px; font-weight: 400">· 켜 둔 전략은 장중 15분마다 확인하고 규칙대로 주문해요</span></h1>
+        </div>
+        <button type="button" class="btn" onClick="{{killAll}}" style="{{killStyle}}">{{killLabel}}</button>
+      </div>
+
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid #2C4260; padding-bottom: 12px">
+        <a class="chip" href="Signals.dc.html">오늘 8</a><span class="chip">기간별 5</span><span class="chip">실행 대기 3</span><span class="chip" style="background: #E8F0F8; color: #0F1B2D; font-weight: 700">봇 {{onCount}}/5 켜짐</span>
+      </div>
+
+      <section class="card" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px">
+        <div><p class="muted" style="font-size: 12px">오늘 봇 손익</p><p class="up" style="font-size: 20px; font-weight: 700">+214,000원</p></div>
+        <div><p class="muted" style="font-size: 12px">하루 손실 한도</p><p style="font-size: 20px; font-weight: 700">−500,000원</p><div style="height: 6px; background: #23395A; border-radius: 3px; margin-top: 6px"><div style="width: 12%; height: 6px; background: #77E5CC; border-radius: 3px"></div></div><p class="muted" style="font-size: 12px; margin-top: 4px">12% 사용 · 넘으면 모든 봇 정지</p></div>
+        <div><p class="muted" style="font-size: 12px">실행 위치</p><p style="font-size: 20px; font-weight: 700">모의계좌</p><p class="muted" style="font-size: 12px">실전은 건별 승인 · <a href="Settings.dc.html">설정</a></p></div>
+        <div><p class="muted" style="font-size: 12px">다음 확인</p><p style="font-size: 20px; font-weight: 700">09:15</p><p class="muted" style="font-size: 12px">장 시작 전 · 위험 공시 필터 적용</p></div>
+      </section>
+
+      <sc-for list="{{bots}}" as="b" hint-placeholder-count="5">
+        <article class="card" style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center">
+          <div style="flex: 2 1 320px; min-width: 0">
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><b style="font-size: 16px">{{b.name}}</b><span class="chip" style="{{b.stStyle}}">{{b.status}}</span></div>
+            <p class="muted" style="font-size: 13px; margin-top: 4px">{{b.rule}}</p>
+          </div>
+          <div style="flex: 1 1 120px"><p class="muted" style="font-size: 12px">배분</p><p style="font-weight: 700">{{b.alloc}}</p></div>
+          <div style="flex: 1 1 120px"><p class="muted" style="font-size: 12px">실전 20건</p><p style="{{b.retStyle}}; font-weight: 700">{{b.ret}}</p></div>
+          <div style="flex: 1 1 140px"><p class="muted" style="font-size: 12px">최근 동작</p><p style="font-size: 13px">{{b.last}}</p></div>
+          <button type="button" class="btn" onClick="{{b.toggle}}" style="{{b.btnStyle}}">{{b.btn}}</button>
+        </article>
+      </sc-for>
+    </div>
+  </main>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { on: { ai: true, rsi: true, brk: true, gap: false, hold: true }, killed: false };
+  }
+  renderVals() {
+    const s = this.state, up = 'color:#F2616D', dn = 'color:#5C9BFF';
+    const base = [
+      { id: 'ai', name: 'AI 장전 판단 v12', rule: '장 시작 전 후보 20개 중 AI가 고른 종목을 지정가 매수 · 익절 +15% · 손절 −7%', alloc: '40%', ret: '+6.8%', last: '12/5 SK하이닉스 매수' },
+      { id: 'rsi', name: 'RSI 30 반등', rule: '20일선 위 + RSI14 30 상향 돌파 시 매수 · +8% / −4%', alloc: '25%', ret: '+3.1%', last: '12/3 삼성전자 매수' },
+      { id: 'brk', name: '55일 신고가 돌파', rule: '55일 최고가 돌파 + 거래량 2배 · 20일선 이탈 시 매도', alloc: '10%', ret: '−1.2%', last: '12/1 ○○바이오 차단(위험 공시)' },
+      { id: 'gap', name: '갭 상승 추격', rule: '시가 +3% 이상 갭 + 첫 15분 고가 돌파 · 손절 −6%', alloc: '0%', ret: '−7.9%', last: '12/4 손실 한도로 자동 정지', auto: true },
+      { id: 'hold', name: '보유 관리 (손절·익절)', rule: '모든 보유 종목에 공통 손절 −8%, 위험 공시 나오면 매도 알림', alloc: '—', ret: '회피 +5.1%', last: '12/5 ○○바이오 매도 검토 알림' },
+    ];
+    const bots = base.map(b => {
+      const on = s.on[b.id] && !s.killed;
+      const status = s.killed ? '전체 정지됨' : on ? '켜짐 · 모의계좌' : b.auto ? '자동 정지 · 재검증 필요' : '꺼짐';
+      const stStyle = on ? 'background:#2B4A3E;color:#77E5CC' : b.auto || s.killed ? 'background:#3A2430;color:#F2A0A8' : '';
+      return { ...b, status, stStyle, retStyle: b.ret.startsWith('−') ? dn : up, btn: on ? '끄기' : '켜기', btnStyle: on ? '' : 'background:#77E5CC;color:#0B2A24;border-color:#77E5CC;font-weight:700',
+        toggle: () => this.setState({ killed: false, on: { ...s.on, [b.id]: !on } }) };
+    });
+    const onCount = s.killed ? 0 : Object.values(s.on).filter(Boolean).length;
+    return { bots, onCount, killAll: () => this.setState({ killed: !s.killed }), killLabel: s.killed ? '봇 다시 켜기' : '모든 봇 즉시 정지', killStyle: s.killed ? '' : 'background:#3A2430;color:#F2A0A8;border-color:#5A3040' };
+  }
+}
+</script>
+</body>
+</html>

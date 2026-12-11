@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>AX 패널 답변 평가와 승격 카드</title>
+<script src="../../support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#0e1729}
+a{color:#8fb3ff}a:hover{color:#c3d5ff}
+.q{color:#9fb0cc}
+.chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap;background:#1b2d55;color:#8fb3ff}
+.btn{min-height:40px;padding:0 12px;border-radius:8px;border:1px solid #26385c;background:transparent;color:#e7eef9;font-size:13px}
+</style>
+</helmet>
+<div style="width:440px;height:900px;box-sizing:border-box;background:#101c32;color:#e7eef9;font-family:'Noto Sans KR',system-ui,sans-serif;display:flex;flex-direction:column;border:1px solid #26385c">
+  <div style="display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid #26385c">
+    <b style="font-size:15px">AX</b>
+    <nav style="display:flex;gap:4px;font-size:13px;margin-left:8px">
+      <span style="padding:6px 10px;border-radius:8px;background:#1b2d55">대화</span>
+      <span class="q" style="padding:6px 10px">알림 3</span>
+      <span class="q" style="padding:6px 10px">담당 AI</span>
+    </nav>
+  </div>
+  <div style="flex:1;padding:16px;display:flex;flex-direction:column;gap:14px;overflow:hidden">
+    <div style="align-self:flex-end;max-width:80%;background:#1b2d55;padding:10px 12px;border-radius:12px;font-size:14px">오늘 아침에 왜 SK하이닉스 샀어?</div>
+    <div style="background:#15223a;border:1px solid #26385c;border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.6">
+      장전 판단 v3가 08:31에 3주 매수를 골랐습니다. 근거는 HBM 공급 계약 공시와 전일 -0.4% 하락 뒤 저가 매수입니다. 같은 입력에서 그림자 v4는 근거가 하나뿐이라 건너뛰었습니다.
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><span class="chip">T-1 후보 기록</span><span class="chip">T-2 공시</span><span class="chip">T-3 트레이스</span></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:10px;border-top:1px solid #26385c;padding-top:10px">
+        <button class="btn" aria-label="좋아요">좋아요</button>
+        <button class="btn" aria-label="아쉬워요">아쉬워요</button>
+        <a href="Trace.dc.html" style="margin-left:auto;font-size:13px">이 답의 기록 보기</a>
+      </div>
+    </div>
+    <div class="q" style="font-size:12px;text-align:center">아쉬워요를 누르면 이유를 고르고, 그 대화를 평가 세트에 넣을 수 있습니다.</div>
+    <div style="background:#15223a;border:1px solid #3a5a9e;border-radius:12px;padding:14px">
+      <div style="display:flex;align-items:center;gap:8px"><span class="chip">작업 카드</span><b style="font-size:15px">장전 판단 v4 승격</b></div>
+      <div style="font-size:13px;line-height:1.7;margin-top:8px">
+        그림자 운영 20거래일 · 채점된 매수 21건<br>
+        5거래일 평균 v4 +1.3% · v3 +0.8%<br>
+        오른 비율 v4 57% · v3 51%<br>
+        오류 0건 · 호출당 비용 98%
+      </div>
+      <div class="q" style="font-size:12px;margin-top:8px;line-height:1.6">승인하면 다음 장전 판단부터 v4가 주문 후보를 정합니다. 20거래일 안에 재량 게이트가 축소·정지로 바뀌면 v3로 자동 복귀합니다.</div>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button style="flex:1;min-height:44px;border-radius:8px;border:0;background:#5fe0b5;color:#0b1a17;font-weight:700;font-size:14px">승인 · v4로 전환</button>
+        <button class="btn" style="min-height:44px">그림자 유지</button>
+      </div>
+    </div>
+  </div>
+  <div style="padding:12px 16px;border-top:1px solid #26385c">
+    <label for="ask" class="q" style="font-size:12px">AX에게 묻기</label>
+    <input id="ask" placeholder="예: 이번 주 AI 비용 얼마나 썼어?" style="display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:12px;border-radius:10px;border:1px solid #26385c;background:#0e1729;color:#e7eef9;font-size:16px">
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

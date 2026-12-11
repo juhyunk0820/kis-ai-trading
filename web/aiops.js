@@ -1,13 +1,13 @@
 "use strict";
 // 설정 › AI 운영: 담당 AI의 호출·비용·오류(개요), 호출 기록(트레이스), 프롬프트 버전, 지식 저장소(RAG),
-// 외부 AI 연결(MCP), 저장소·백업을 한 화면에서 본다. Windows 앱 desktop/src/AiOps.tsx와 같은 내용.
+// 외부 AI 연결(MCP), 데이터 지도(앱 데이터 이해 계층), 저장소·백업을 한 화면에서 본다. Windows 앱 desktop/src/AiOps.tsx와 같은 내용.
 const aiOpsView = (() => {
   const root = document.getElementById("aiops");
-  const tabs = [["overview", "개요"], ["traces", "트레이스"], ["versions", "버전"], ["knowledge", "지식 저장소"], ["mcp", "외부 AI 연결"], ["storage", "저장소·백업"]];
+  const tabs = [["overview", "개요"], ["traces", "트레이스"], ["versions", "버전"], ["knowledge", "지식 저장소"], ["mcp", "외부 AI 연결"], ["datamap", "데이터 지도"], ["storage", "저장소·백업"]];
   const traceName = { "ax.chat": "AX 대화", "preopen.plan": "장전 판단", report: "보고서", weekly_review: "주간 리뷰", strategy_rules: "전략 변환", backtest_commentary: "백테스트 해설", mcp: "외부 AI 연결" };
   const taskName = { session_candidates: "장전 판단", ax_answer: "총괄 AI (AX 대화)", portfolio_report: "보고서", weekly_review: "주간 리뷰", strategy_rules: "전략 변환", backtest_commentary: "백테스트 해설", kb_embed: "지식 색인", kb_query: "지식 검색" };
   const kbKinds = [["report", "보고서"], ["news", "뉴스"], ["disclosure", "공시"], ["journal", "매매 일지"], ["chat", "지난 AX 대화"]];
-  const fresh = () => ({ tab: "overview", roles: null, usage: null, traces: null, events: null, prompts: null, kb: null, hits: null, mcp: null, created: null, storage: null,
+  const fresh = () => ({ tab: "overview", roles: null, usage: null, traces: null, events: null, prompts: null, kb: null, hits: null, mcp: null, created: null, storage: null, catalog: null, focus: "",
     trace: null, traceId: "", failedOnly: false, task: "", version: null, versionId: "", prev: null, busy: "", error: "", query: { text: "", asOf: "", kinds: [] } });
   let st = fresh(), visit = 0, session = 0;
   const num = (n) => Number(n || 0).toLocaleString("ko-KR");
@@ -46,6 +46,10 @@ const aiOpsView = (() => {
         const r = await request("/api/mcp/clients");
         if (mine !== visit) return;
         st.mcp = r.clients;
+      } else if (what === "datamap") {
+        const c = await request("/api/semantic/catalog");
+        if (mine !== visit) return;
+        st.catalog = c;
       } else if (what === "storage") {
         const s = await request("/api/storage");
         if (mine !== visit) return;
@@ -270,7 +274,31 @@ const aiOpsView = (() => {
       "<li><b>조회만.</b> 외부 AI는 AX와 같은 조회 도구(포트폴리오, 주문, 보고서, 시그널, 지식 검색 등)만 씁니다. 주문·설정 변경 도구는 열려 있지 않습니다.</li>" +
       "<li><b>연결마다 토큰.</b> 토큰은 만들 때 한 번만 보이고, 서버에는 해시만 남습니다. 잃어버리면 차단하고 새로 만드세요.</li>" +
       "<li><b>속도 제한.</b> 연결마다 분당 120회, 요청 64KB까지 받습니다.</li>" +
+      "<li><b>데이터 지도·플레이북.</b> 외부 AI는 자료 kis://schema/entities(개체와 연결)와 kis://entity/{ref}, 프롬프트 6개(주문 경위 추적 등)도 받습니다. 데이터 지도 탭과 같은 내용입니다.</li>" +
       "<li><b>모든 호출 기록.</b> 외부 AI의 도구 호출은 트레이스 탭에 \"외부 AI 연결\"로 남습니다.</li></ul></section>";
+    return html;
+  }
+
+  // ── 데이터 지도 ─────────────────────────────────────
+  // 앱 데이터 이해 계층(src/semantic)의 개체 목록. AX·외부 AI가 읽는 것과 같은 지도다.
+  function datamap() {
+    const c = st.catalog;
+    if (!c) return note("불러오는 중입니다…");
+    const label = Object.fromEntries(c.entities.map((e) => [e.kind, e.label]));
+    let html = '<section class="panel"><div class="panel-head"><h2>기록 열기</h2><span class="meta">ref 형식: 종류:id · 예 order:O-017, candidate:D-024, stock:KR:005930, strategy:3</span></div>' +
+      '<form id="opsRefForm" class="ops-form"><label class="wide">ref<input name="ref" maxlength="100" required autocomplete="off" spellcheck="false" placeholder="order:O-017"></label>' +
+      '<button type="submit" class="primary">열기</button></form></section>';
+    html += '<section class="panel"><div class="panel-head"><h2>개체와 연결</h2><span class="meta">' + c.entities.length + "종 · 연결을 누르면 그 개체로 이동합니다</span></div>" +
+      '<div class="datamap-grid">' + c.entities.map((e) => '<article class="datamap-card" id="dm-' + esc(e.kind) + '" aria-current="' + (st.focus === e.kind) + '">' +
+        "<h3>" + esc(e.label) + " <code>" + esc(e.kind) + " · " + esc(e.table) + "</code></h3><p>" + esc(e.about) + "</p>" +
+        "<p><b>시각</b> " + esc(e.time.column) + " — " + esc(e.time.meaning) + "</p>" +
+        (e.links.length ? '<div class="datamap-links">' + e.links.map((l) => '<button type="button" data-dm-focus="' + esc(l.to) + '" title="' + esc(l.about + " · " + l.via) + '">→ ' + esc(label[l.to] || l.to) + "</button>").join("") + "</div>" : "") +
+        "<p><b>읽는 도구</b> " + esc(e.tools.join(", ")) + "</p></article>").join("") + "</div></section>";
+    html += '<section class="panel"><div class="panel-head"><h2>합성 조회</h2><span class="meta">여러 표를 한 번에 잇는 도구 · AX, 외부 AI(MCP), 이 화면이 같이 씁니다</span></div><ul class="ops-rules">' +
+      c.tools.map((t) => "<li><b>" + esc(t.name) + "</b> " + esc(t.description) + "</li>").join("") + "</ul>" +
+      note("기존 조회 도구 " + c.shapedTools.length + "개(" + c.shapedTools.join(", ") + ")의 결과 줄에는 ref와 연결이 붙어, AI가 다음 조회로 바로 이어갑니다.") + "</section>";
+    html += '<section class="panel"><div class="panel-head"><h2>플레이북</h2><span class="meta">AX 추천 질문 · MCP 프롬프트로 나갑니다</span></div><div class="ops-scroll"><table class="ops-table"><thead><tr><th>이름</th><th>MCP 프롬프트</th><th>하는 일</th><th>AX 추천 질문</th></tr></thead><tbody>' +
+      c.playbooks.map((p) => "<tr><td><b>" + esc(p.title) + "</b></td><td><code>" + esc(p.name) + "</code></td><td>" + esc(p.description) + "</td><td>" + esc(p.chip) + "</td></tr>").join("") + "</tbody></table></div></section>";
     return html;
   }
 
@@ -296,7 +324,7 @@ const aiOpsView = (() => {
   function draw() {
     if (root.hidden) return;
     let html = '<div class="controls ops-tabs" role="tablist" aria-label="AI 운영">' + tabs.map(([k, l]) => '<button type="button" role="tab" data-ops-tab="' + k + '" aria-selected="' + (k === st.tab) + '">' + l + "</button>").join("") + "</div>" + errBox();
-    html += st.tab === "overview" ? overview() : st.tab === "traces" ? traceList() : st.tab === "versions" ? versions() : st.tab === "knowledge" ? knowledge() : st.tab === "mcp" ? mcp() : storage();
+    html += st.tab === "overview" ? overview() : st.tab === "traces" ? traceList() : st.tab === "versions" ? versions() : st.tab === "knowledge" ? knowledge() : st.tab === "mcp" ? mcp() : st.tab === "datamap" ? datamap() : storage();
     root.innerHTML = html;
     root.querySelectorAll(".ops-bar[data-h]").forEach((el) => (el.style.height = Math.max(Number(el.dataset.h), 2) + "%"));
   }
@@ -313,12 +341,14 @@ const aiOpsView = (() => {
     } else if (t.dataset.task) { st.task = t.dataset.task; st.version = null; st.versionId = ""; draw(); }
     else if (t.dataset.mcpRevoke) void changeMcp({ revoke: t.dataset.mcpRevoke });
     else if (t.hasAttribute("data-mcp-hide")) { st.created = null; draw(); }
+    else if (t.dataset.dmFocus) { st.focus = t.dataset.dmFocus; draw(); byId("dm-" + st.focus)?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
   });
   root.addEventListener("change", (e) => { if (e.target.id === "opsFailed") { st.failedOnly = e.target.checked; st.traces = null; draw(); void load("traces"); } });
   root.addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target;
     if (f.id === "opsMcpForm") void changeMcp({ name: f.elements.name.value.trim() });
+    if (f.id === "opsRefForm") void lineageView.open(f.elements.ref.value.trim());
     if (f.id === "opsKbForm") {
       const kinds = [...f.querySelectorAll('input[name="kind"]:checked')].map((x) => x.value);
       st.query = { text: f.elements.query.value, asOf: f.elements.asOf.value, kinds };

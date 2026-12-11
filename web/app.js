@@ -961,6 +961,12 @@ function details(kind, id) {
         );
     }
     if (String(id).startsWith("R-")) return archiveView.detail("reports", id);
+    if (/^[a-z]+:[A-Za-z0-9._:-]+$/.test(String(id)) && s.canManageStrategy) return void lineageView.open(String(id));
+    if (/^T-\d+$/.test(String(id))) {
+      dialog("도구 근거 · " + id, note("이 답변을 만들 때 AI가 부른 조회 도구입니다. 도구와 결과는 설정 › AI 운영 › 트레이스의 이 대화 기록에서 볼 수 있습니다.") +
+        note("답변에 적힌 ref(예: order:O-017)를 누르면 그 기록을 바로 엽니다."), { kind, id });
+      return;
+    }
     dialog(
       "근거 식별자",
       row("자료 ID", "현재 조회 범위 밖에 있는 원본 기록", id),
@@ -1095,7 +1101,9 @@ function details(kind, id) {
           password(),
         "주문 대조 요청",
       );
+    if (s.canManageStrategy) html += lineageView.section("order:" + rec.id);
     dialog(rec.symbol + " 주문 상세", html, { kind, id });
+    void lineageView.fill();
   }
   if (kind === "candidate") {
     let html =
@@ -1144,7 +1152,9 @@ function details(kind, id) {
       !(rec.side === "buy" && rec.aiGate === "stopped")
     )
       html += form("approve", password(), "표시된 실전 주문 승인");
+    if (s.canManageStrategy) html += lineageView.section("candidate:" + rec.id);
     dialog(rec.name + " 장전 판단", html, { kind, id, candidate: { ...rec } });
+    void lineageView.fill();
   }
   if (kind === "news") {
     let url;

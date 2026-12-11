@@ -175,6 +175,7 @@ KIS 자격과 계좌번호는 홈 서버에만 있고, AI에는 포트폴리오 
 |---|---|
 | [구현 현황](docs/implementation.md) | 기능별 동작 규칙과 API, 단계별 검증 |
 | [주문 분류와 위임 한도](docs/order-classes.md) | 자율·지시·제안, 위임 한도, 실행 라우터 |
+| [앱 전용 MCP 서버](docs/mcp.md) | 외부 AI가 앱 데이터를 조회하는 출입구: 역할, 구조, 흐름도, 안전 장치 |
 | [AX 연결 기반](docs/ax-connection.md) | 이벤트 기록, 도구·카드 등록부, 총괄 AI, 담당 AI, 보고서 일정 |
 | [AX 채팅 주문과 평가서 개선안](docs/ax-order-report-design.md) | 대화 주문 해석과 복합 요청의 설계 기록 |
 | [AI 운영(LLMOps)](docs/llmops.md) | 트레이스, 프롬프트 버전, 지식 저장소, 앱 전용 MCP, R2 백업 |

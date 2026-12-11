@@ -165,11 +165,13 @@ KIS 자격과 계좌번호는 홈 서버에만 있고, AI에는 포트폴리오 
 |---|---|
 | [구현 현황](docs/implementation.md) | 기능별 동작 규칙과 API, 단계별 검증 |
 | [주문 분류와 위임 한도](docs/order-classes.md) | 자율·지시·제안, 위임 한도, 실행 라우터 |
+| [AI 운영(LLMOps)](docs/llmops.md) | AI 호출 기록, 프롬프트 버전, 지식 저장소, 앱 전용 MCP, 백업 |
 | [AX 연결 기반](docs/ax-connection.md) | 이벤트 기록, 도구·카드 등록부, 총괄 AI, 담당 AI, 보고서 일정 |
 | [AX 채팅 주문과 평가서 개선안](docs/ax-order-report-design.md) | 대화 주문 해석과 복합 요청의 설계 기록 |
 | [전략 설정 테스트](docs/strategy-testing.md) | 장전 AI 후보 조건과 프롬프트를 시험하는 절차 |
 | [홈 서버 운영](ops/README.md) | 실행, 키 등록, 배포, 거래소 달력 갱신 |
 | [설계 그래프](docs/design-graph.md) | 앱 흐름도, 기능 관계도와 Graphify 조회법 |
+| [설계 기록과 시안 보관함](docs/design-archive.md) | 지금까지의 설계 문서, 화면 시안(HTML·이미지), 구현 여부 |
 
 ## 출처와 라이선스 표시
 

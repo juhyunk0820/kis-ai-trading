@@ -3,6 +3,7 @@
 // 마지막에 manifest.json을 올려야 그 백업이 완성된 것으로 본다. 복원은 ops/restore-backup.mjs.
 import { statfs } from 'node:fs/promises';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import { db } from './db.ts';
 import { credentials, dataDir, mode } from './config.ts';
@@ -22,6 +23,8 @@ export const backupPrefix = (date: string) => `${mode}/backups/${date}/`;
 
 export type BackupManifest = {
   version: 1; mode: string; date: string; createdAt: string; finishedAt: string;
+  /** Folder of this attempt's parts under the date (absent in the first format: parts directly under the date). */
+  attempt?: string;
   tables: { name: string; rows: number; parts: number; bytes: number }[];
 };
 
@@ -45,9 +48,12 @@ const ident = (name: string) => '"' + name.replaceAll('"', '""') + '"';
  * 5,000 rows; manifest.json goes last. A second run the same day overwrites the same keys.
  */
 export async function runBackup(store: Store, now = new Date(), pool: pg.Pool = db): Promise<BackupManifest> {
-  const date = seoulDate(now), prefix = backupPrefix(date);
+  // Each attempt writes its parts under its own folder; the date's manifest.json is replaced only after every part
+  // is stored, so a retry never mixes with (or breaks) the last complete backup of the day.
+  const date = seoulDate(now), attempt = 'a' + Date.now().toString(36) + randomBytes(3).toString('hex');
+  const prefix = backupPrefix(date) + attempt + '/';
   const run = await startRun('backup', date);
-  const manifest: BackupManifest = { version: 1, mode, date, createdAt: now.toISOString(), finishedAt: '', tables: [] };
+  const manifest: BackupManifest = { version: 1, mode, date, createdAt: now.toISOString(), finishedAt: '', attempt, tables: [] };
   let objects = 0, bytes = 0, rows = 0;
   const c = await pool.connect();
   try {
@@ -70,7 +76,7 @@ export async function runBackup(store: Store, now = new Date(), pool: pg.Pool = 
     await c.query('COMMIT');
     manifest.finishedAt = new Date().toISOString();
     const body = new TextEncoder().encode(JSON.stringify(manifest, null, 1));
-    await store.put(prefix + 'manifest.json', body, 'application/json');
+    await store.put(backupPrefix(date) + 'manifest.json', body, 'application/json');
     objects++; bytes += body.length;
     await finishRun(run, { ok: true, objects, bytes, rows });
     await recordEvent({ kind: 'storage.backup_done', title: `DB 백업 완료 (${date})`, severity: 'info',
@@ -145,7 +151,8 @@ export async function storageStatus(registered: boolean) {
   const disk = (await db.query(`SELECT value FROM worker_state WHERE key='storage'`)).rows[0]?.value ?? null;
   const runs = (await db.query(`SELECT kind,label,started_at AS "startedAt",finished_at AS "finishedAt",ok,objects,bytes::float8,rows::float8,message
     FROM storage_runs ORDER BY started_at DESC LIMIT 10`)).rows;
-  const lastBackup = runs.find((r) => r.kind === 'backup' && r.ok) ?? null;
+  const lastBackup = (await db.query(`SELECT kind,label,started_at AS "startedAt",finished_at AS "finishedAt",ok,objects,bytes::float8,rows::float8,message
+    FROM storage_runs WHERE kind='backup' AND ok ORDER BY started_at DESC LIMIT 1`)).rows[0] ?? null;
   return { registered, keepDays: backupKeepDays, disk, lastBackup, runs };
 }
 
@@ -217,7 +224,7 @@ export async function restoreBackup(store: Store, date: string, pool: pg.Pool = 
         [ident(t.name)])).rows.map((r) => r.attname as string));
       let rows = 0;
       for (let part = 0; part < t.parts; part++) {
-        const raw = await store.get(`${backupPrefix(date)}${t.name}/${String(part).padStart(5, '0')}.ndjson.gz`);
+        const raw = await store.get(`${backupPrefix(date)}${manifest.attempt ? manifest.attempt + '/' : ''}${t.name}/${String(part).padStart(5, '0')}.ndjson.gz`);
         if (!raw) throw new Error(`${t.name} ${part}번 조각이 없습니다.`);
         const lines = gunzipSync(raw).toString('utf8').split('\n').filter(Boolean);
         if (!lines.length) continue;
@@ -236,7 +243,11 @@ export async function restoreBackup(store: Store, date: string, pool: pg.Pool = 
       FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid JOIN pg_namespace n ON n.oid=c.relnamespace
       WHERE n.nspname=current_schema() AND c.relkind='r' AND a.attnum>0 AND NOT a.attisdropped
         AND pg_get_serial_sequence(quote_ident(c.relname), a.attname) IS NOT NULL`)).rows;
-    for (const s of seqs) await c.query(`SELECT setval($1, coalesce((SELECT max(${ident(s.col)}) FROM ${ident(s.t)}), 1), (SELECT count(*)>0 FROM ${ident(s.t)}))`, [s.seq]);
+    // ALTER SEQUENCE ... RESTART is transactional (setval is not), so a failed restore leaves sequences as they were.
+    for (const s of seqs) {
+      const next = BigInt((await c.query(`SELECT coalesce(max(${ident(s.col)}), 0)::text AS m FROM ${ident(s.t)}`)).rows[0].m) + 1n;
+      await c.query(`ALTER SEQUENCE ${s.seq} RESTART WITH ${next}`);
+    }
     await c.query('COMMIT');
     return { date, tables: restored, skipped: manifest.tables.filter((t) => !present.has(t.name)).map((t) => t.name) };
   } catch (e) {

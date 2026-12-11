@@ -3,7 +3,7 @@
 const axDock = (() => {
   let started = false, owner = false, open = false, tab = "chat", events = [], error = "", loading = false, pollTimer;
   let roles = null, rolesError = "", rolesBusy = "", traces = [], storage = null, mcpClients = [], mcpCreated = null;
-  const traceDetail = new Map();
+  const traceDetail = new Map(), traceOpen = new Set();
   let seen = Number(localStorage.getItem("axAlertsSeen") || 0), current = "home";
   const severityName = { info: "알림", notice: "확인", warning: "주의", critical: "긴급" };
   const counted = (e) => e.severity !== "info" && Number(e.id) > seen;
@@ -83,7 +83,7 @@ const axDock = (() => {
     rolesBusy = "mcp"; drawRoles();
     try {
       const r = await request("/api/mcp/clients", input);
-      mcpClients = r.clients; if (r.created) mcpCreated = r.created; rolesError = "";
+      if (r.clients) mcpClients = r.clients; if (r.created) mcpCreated = r.created; rolesError = "";
     } catch (e) { rolesError = e.message; }
     rolesBusy = ""; drawRoles();
   }
@@ -94,7 +94,7 @@ const axDock = (() => {
     if (!traces.length) return '<h3 class="dock-sub">최근 AI 기록</h3>' + note("아직 기록된 AI 호출이 없습니다.");
     return '<h3 class="dock-sub">최근 AI 기록</h3><ol class="dock-traces">' + traces.map((t) => {
       const d = traceDetail.get(t.id);
-      return '<li class="dock-trace" data-ok="' + String(t.ok !== false && !t.errors) + '"><details data-trace="' + esc(t.id) + '"' + (d ? " open" : "") + "><summary><b>" +
+      return '<li class="dock-trace" data-ok="' + String(t.ok !== false && !t.errors) + '"><details data-trace="' + esc(t.id) + '"' + (traceOpen.has(t.id) ? " open" : "") + "><summary><b>" +
         esc(traceName[t.name] || t.name) + "</b><small>" + esc(clock(t.startedAt)) + " · " + (t.ok === false || t.errors ? "실패" : "성공") + " · " + (t.ms / 1000).toFixed(1) + "초 · 호출 " +
         num(t.calls) + (t.steps ? " · 도구 " + num(t.steps) : "") + " · 토큰 " + num(t.inputTokens + t.outputTokens) + " · " + esc(usd(t.costUsd)) + "</small></summary>" +
         (d === "loading" ? note("불러오는 중…") : d ? '<ul class="dock-trace-steps">' + d.calls.map((c) =>
@@ -113,6 +113,7 @@ const axDock = (() => {
       (storage.registered ? (b ? "R2 백업 " + esc(b.label) : "R2 백업 대기") : "R2 미등록 · 백업 없음") + "</p>";
   }
   async function openTrace(id) {
+    traceOpen.add(id);
     if (traceDetail.has(id)) return;
     traceDetail.set(id, "loading"); drawRoles();
     try { traceDetail.set(id, await request("/api/ai/traces/" + encodeURIComponent(id))); } catch (e) { traceDetail.delete(id); rolesError = e.message; }
@@ -124,7 +125,7 @@ const axDock = (() => {
       let mcp;
       [roles, traces, storage, mcp] = await Promise.all([request("/api/ai-roles"), request("/api/ai/traces?limit=10"), request("/api/storage"), request("/api/mcp/clients")]);
       mcpClients = mcp.clients;
-      rolesError = ""; traceDetail.clear();
+      rolesError = ""; traceDetail.clear(); traceOpen.clear();
     } catch (e) { rolesError = e.message; }
     if (open && tab === "roles") drawRoles();
   }
@@ -196,7 +197,7 @@ const axDock = (() => {
     byId("axDockRoles").addEventListener("toggle", (e) => {
       const d = e.target.closest?.("details[data-trace]");
       if (d?.open) void openTrace(d.dataset.trace);
-      else if (d) traceDetail.delete(d.dataset.trace);
+      else if (d) traceOpen.delete(d.dataset.trace);
     }, true);
     byId("axDockAlerts").onclick = (e) => {
       const b = e.target.closest("button");
@@ -217,7 +218,7 @@ const axDock = (() => {
   function reset() {
     clearInterval(pollTimer);
     started = false; owner = false; open = false; tab = "chat"; events = []; error = ""; current = "home";
-    roles = null; rolesError = ""; rolesBusy = ""; traces = []; storage = null; traceDetail.clear(); mcpClients = []; mcpCreated = null;
+    roles = null; rolesError = ""; rolesBusy = ""; traces = []; storage = null; traceDetail.clear(); traceOpen.clear(); mcpClients = []; mcpCreated = null;
     byId("axDockChat").replaceChildren();
     byId("axDock").hidden = true;
     byId("axFab").hidden = true;

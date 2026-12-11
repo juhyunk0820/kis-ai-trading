@@ -89,7 +89,7 @@ export async function startWorker(changed: () => void) {
     // 지식 저장소: new reports, news, disclosures, journal and AX turns every 30 minutes; embeddings need the OpenAI key.
     if (!kbRun && Date.now() >= kbNext) {
       kbNext = Date.now() + 30 * 60_000;
-      kbRun = indexTick(secrets.openai ?? null).then(() => {}).catch(() => { kbNext = Date.now() + 5 * 60_000; console.error('지식 저장소 색인 재시도 대기'); })
+      kbRun = indexTick(secrets.openai ?? null).then((r) => { if (r.behind) kbNext = Date.now() + 60_000; }).catch(() => { kbNext = Date.now() + 5 * 60_000; console.error('지식 저장소 색인 재시도 대기'); })
         .finally(() => { kbRun = null; });
     }
     if (!secrets.kis) {

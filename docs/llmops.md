@@ -1,6 +1,6 @@
 # AI 운영(LLMOps)·지식 저장소·외부 AI 연결
 
-설계 문서: https://claude.ai/artifact/SRM4mZaiQbHbn2pgZDbAiq. 이 문서는 그중 구현된 부분과 그 동작을 적는다.
+설계 문서: [AX에 LLMOps 적용 (보관본)](design-notes/2026-12-11-llmops.md), 화면 시안: [설계 기록과 시안 보관함](design-archive.md). 이 문서는 그중 구현된 부분과 그 동작을 적는다.
 
 ## 1. 저장소 관리 (`src/backup.ts`, `src/object-store.ts`)
 
@@ -34,6 +34,8 @@
 - AX 도구 `knowledge_search`(질문, as_of, 종류, 종목), `knowledge_status`. 임베딩 호출은 담당 AI "지식 저장소"(모델 고정)로 기록된다.
 
 ## 5. 앱 전용 MCP 서버 (`src/mcp.ts`)
+
+자세한 역할, 구조, 흐름도는 [앱 전용 MCP 서버](mcp.md)에 있다.
 
 - `POST /mcp`, JSON-RPC 한 건 = 요청 한 번, JSON 응답, 세션 없음. `initialize`(버전 협상), `ping`, `tools/list`, `tools/call`, 빈 `resources/list`·`prompts/list`. 알림은 202.
 - 도구 = AX 등록부의 조회 도구 전부(읽기 전용 표시). 카드(주문·설정 변경)는 내보내지 않는다.

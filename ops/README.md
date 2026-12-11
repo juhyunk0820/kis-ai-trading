@@ -127,6 +127,7 @@ docker compose start app gateway
 ```
 
 (`docker compose` 명령은 `./ops/Stack.ps1`이 쓰는 것과 같은 프로젝트 이름·환경 변수로 실행한다.)
+(백업 복원·교차 질문 평가 스크립트는 앱 이미지에 들어 있다: `.dockerignore`가 `ops/` 중 `gateway.mjs`, `restore-backup.mjs`, `eval-semantic.mjs`만 넣는다.)
 
 ### 지식 저장소(RAG)와 DB 이미지
 
@@ -141,6 +142,19 @@ docker compose start app gateway
 - 주소는 오너 웹과 같은 tailnet 주소 뒤에 `/mcp`를 붙인다(예: `https://<tailnet 주소>:9444/mcp`). tailnet 밖(claude.ai 웹 커넥터, OpenAI 호스티드 MCP)에서는 닿지 않는다.
 - 예: `claude mcp add --transport http kis https://<tailnet 주소>:9444/mcp --header "Authorization: Bearer <토큰>"`
 - 호출은 AI 기록(트레이스 이름 `mcp`, 연결 이름)과 알림(하루 한 번 "외부 AI 연결")에 남는다.
+- 도구 외에 자료(앱 데이터 지도 `kis://schema/entities`, 기록 한 건 `kis://entity/{ref}`)와 프롬프트 6개(주문 경위 추적 등)를 준다. 외부 AI에게는 "kis://schema/entities를 먼저 읽어"라고 시작하면 좋다. [앱 데이터 이해 계층](../docs/semantic-layer.md)
+
+### 교차 질문 평가 (앱 데이터 이해 계층)
+
+여러 표에 걸친 질문 30개(`eval/semantic-questions.json`)를 AX 총괄 AI와 같은 도구·규칙으로 물어, 기대한 도구를 불렀는지와 도구 호출·모델 왕복·토큰·시간을 잰다. 카드는 만들지 않고 조회만 한다. 질문마다 모델을 최대 6번 부르므로 30문항이면 OpenAI 비용이 든다.
+
+```powershell
+docker compose exec app node ops/eval-semantic.mjs                  # 지금 구조
+docker compose exec app node ops/eval-semantic.mjs --baseline       # 합성 도구·ref 없이(이전 구조)
+docker compose exec app node ops/eval-semantic.mjs --only Q01,Q08   # 몇 문항만
+```
+
+결과는 앱 데이터 폴더의 `eval/semantic-<날짜>-<now|baseline>.json`에 저장되고 요약(적중률, 평균 도구 호출, 평균 토큰)이 출력된다. 두 결과의 요약을 나란히 보면 이해 계층이 도구 호출과 토큰을 얼마나 줄였는지 알 수 있다.
 
 ### 실전 계좌
 

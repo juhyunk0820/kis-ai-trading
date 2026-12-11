@@ -7,9 +7,14 @@ const axDock = (() => {
   let seen = Number(localStorage.getItem("axAlertsSeen") || 0), current = "home";
   const severityName = { info: "알림", notice: "확인", warning: "주의", critical: "긴급" };
   const counted = (e) => e.severity !== "info" && Number(e.id) > seen;
+  // "왜?": 알림의 대상(주문·후보·의도·시그널·전략·종목)을 경위 서랍으로 연다(web/lineage.js).
+  const whyKinds = ["order", "candidate", "intent", "signal", "strategy", "stock"];
   const subjectButton = (e) => {
     const [kind, id] = String(e.subject || "").split(/:(.*)/s);
     if (!id) return "";
+    return (whyKinds.includes(kind) ? lineageView.refButton(e.subject, "왜?") : "") + subjectLink(kind, id);
+  };
+  const subjectLink = (kind, id) => {
     if (kind === "order") return detailButton("order", id, "주문 열기");
     if (kind === "candidate") return detailButton("candidate", id, "후보 열기");
     if (kind === "report") return '<button type="button" data-dock-report="' + esc(id) + '">보고서 열기</button>';

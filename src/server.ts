@@ -4,6 +4,9 @@ import { storageStatus } from './backup.ts';
 import { listPrices, listTraces, PriceError, promptVersions, readPromptVersion, readTrace, setPrice, usageByDay } from './tracing.ts';
 import { ObjectStore, r2Config } from './object-store.ts';
 import { createClient, listClients, mcpHttp, McpClientError, revokeClient } from './mcp.ts';
+import { decisionReplay, entities, entityGet, orderLineage, playbooks, SemanticError, strategy360, symbol360 } from './semantic/index.ts';
+import { semanticTools, guessMarket } from './semantic/tools.ts';
+import { shapedTools } from './semantic/shape.ts';
 import { kbKinds, knowledgeStatus, searchKnowledge, type KbKind } from './knowledge.ts';
 import { marketOverview } from './market-overview.ts';
 import { coverage } from './history.ts';
@@ -123,7 +126,7 @@ export class InputError extends Error {
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
-  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/aiops.js', '/aiops.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js']);
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/aiops.js', '/aiops.css', '/lineage.js', '/lineage.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js']);
 // Web files are read once: their bytes, gzip copy and ETag stay in memory until the server restarts with a new image.
 const assetCache = new Map<string, Promise<{ data: Buffer; gzip: Buffer; etag: string }>>();
 function webAsset(name: string) {
@@ -336,6 +339,29 @@ const server = http.createServer(async (req, res) => {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'저장소 상태는 오너 로그인이 필요합니다.'});
       if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
       return reply(res, 200, await storageStatus(r2Config((await credentials()).r2) !== null));
+    }
+    if (path?.startsWith('/api/semantic/')) {
+      // 앱 데이터 이해 계층(src/semantic): 화면이 AI와 같은 합성 조회를 쓴다. 경위 서랍, 판단 재현, 종목 요약, 데이터 지도.
+      if (!authorized(token, 'owner')) return reply(res, 403, {error:'오너 로그인이 필요합니다.'});
+      if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
+      const part = path.slice('/api/semantic/'.length), q = new URL(req.url!, 'http://localhost').searchParams;
+      try {
+        if (part === 'catalog') return reply(res, 200, { entities, playbooks: playbooks.map((p) => ({ name: p.name, title: p.title, description: p.description, chip: p.chip })),
+          tools: semanticTools.map((t) => ({ name: t.name, description: t.description })), shapedTools });
+        if (part === 'playbooks') return reply(res, 200, { playbooks: playbooks.map((p) => ({ name: p.name, title: p.title, chip: p.chip })) });
+        if (part === 'lineage') return reply(res, 200, await orderLineage(q.get('ref')));
+        if (part === 'entity') return reply(res, 200, await entityGet(q.get('ref')));
+        if (part === 'replay') return reply(res, 200, await decisionReplay(q.get('ref')));
+        if (part === 'strategy') return reply(res, 200, await strategy360(q.get('id') ?? ''));
+        if (part === 'symbol') {
+          const symbol = (q.get('symbol') ?? '').toUpperCase(), market = q.get('market') || guessMarket(symbol);
+          return reply(res, 200, await symbol360(market, symbol));
+        }
+      } catch (e) {
+        if (e instanceof SemanticError) return reply(res, 400, {error:e.message});
+        throw e;
+      }
+      return reply(res, 404, {error:'없는 조회입니다.'});
     }
     if (path === '/api/knowledge') {
       // 지식 저장소: GET 종류별 색인 상태, POST {query, asOf?, kinds?, symbol?} 검색 시험(AI의 knowledge_search와 같은 검색, 같은 기본 6개).

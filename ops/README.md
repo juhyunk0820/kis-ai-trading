@@ -172,6 +172,29 @@ Lab은 오너 로그인 뒤 서버에서 `GET http://host.docker.internal:18776/
 
 배포기는 선택한 저장소의 브랜치 최신 커밋, 성공한 push 실행, release manifest, 이미지 digest를 대조한다. GHCR에 직접 접근할 수 없으면 같은 비공개 실행에 첨부된 Linux 이미지 archive를 받고 SHA256과 Docker 이미지 ID를 검사한다. 새 컨테이너가 정상 기동에 실패하면 이전에 실행 중이던 앱 이미지로 되돌리며, DB 볼륨을 유지한다. 설치한 호스트의 Compose 파일이나 PowerShell 운영 스크립트에 변경이 있다면 이 작업 폴더도 해당 릴리스에 맞춰 갱신해야 한다.
 
+### 자동 배포가 멈췄을 때
+
+증상: `main`에 머지했는데 9444(운영 모의, `127.0.0.1:18776`)가 예전 화면 그대로다. 배포는 머지 뒤 보통 몇 분 안에 끝나므로 10분이 지나도 그대로면 아래를 본다.
+
+```powershell
+Get-ScheduledTask -TaskName 'KisAiTrading-*' | Get-ScheduledTaskInfo | Select-Object TaskName, LastRunTime, LastTaskResult
+(Get-ScheduledTask -TaskName 'KisAiTrading-main-paper').Actions.Execute
+Get-Content "$env:LOCALAPPDATA\KisAiTrading\production\paper\deployed.json"
+```
+
+- `deployed.json`의 커밋이 `main` 최신과 다르고 작업 결과가 0이 아니면(예: `2148734214`) 작업이 시작조차 못 한 것이다.
+- 2026-12-11에 실제로 있었던 원인: 작업이 다른 앱(Codex)에 딸린 버전 폴더 안의 `pwsh.exe`(`C:\Program Files\WindowsApps\<패키지>_<버전>_…\pwsh.exe`)를 가리키고 있었는데, 그 앱이 업데이트되며 폴더가 사라졌다. 이틀 동안 배포가 멈췄고 `main`보다 27커밋 뒤처졌다.
+- 고치기: 작업을 지우고 다시 등록한다. `Install-Delivery.ps1`은 이제 버전이 바뀌어도 경로가 그대로인 PowerShell 7(`C:\Program Files\PowerShell\7\pwsh.exe` 또는 Store 설치의 `%LOCALAPPDATA%\Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe\pwsh.exe`)만 고르고, 버전 폴더·`.cache` 안의 실행 파일은 거부한다. 없으면 `winget install Microsoft.PowerShell` 뒤 다시 실행한다.
+
+```powershell
+Unregister-ScheduledTask -TaskName KisAiTrading-main-paper -Confirm:$false
+./ops/Install-Delivery.ps1 -Repository juhyunk0820/kis-ai-trading -Branch main -Mode paper
+```
+
+- 등록 직후 작업이 시작되어 60초 안에 새 릴리스를 확인한다. DB 이미지가 바뀐 릴리스(예: pgvector)면 DB 컨테이너만 새로 만들고 볼륨은 그대로 쓴다.
+- DB 로그의 `SAVEPOINT can only be used in transaction blocks`는 문제가 아니다. `src/db.ts`의 `atomic()`이 먼저 SAVEPOINT를 시도하고, 트랜잭션 밖이면(오류 25P01) BEGIN으로 다시 연다.
+- 서버 상태 확인: 로그인 없이 `GET /health`(DB까지 확인, `{"ok":true,"mode":"paper"}`)를 본다. `/api/...`는 로그인이 필요해 401이 정상이다. 새 화면이 들어갔는지는 바뀐 웹 파일(예: `/aiops.js`)이 200인지로 본다.
+
 ## 거래소 달력 갱신
 
 기본 정규장과 특수일은 `src/sessions.json`에서 검토 일자, 공식 출처 URL, 시장별 적용 기간과 함께 관리한다. 한국 연초·수능일처럼 시각 확정 공지를 기다리는 날은 `unknown` 목록에 두며 신규 주문이 보류된다. 거래소가 임시 휴장·단축을 발표하면 해당 공지 URL과 날짜를 기록한 검토본을 배포한다. 현재 운영 중인 특정 환경에는 아래 명령으로 먼저 반영할 수 있다. 서버가 5초 안에 새 파일을 확인한다.

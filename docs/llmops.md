@@ -1,6 +1,6 @@
 # AI 운영(LLMOps)·지식 저장소·외부 AI 연결
 
-설계 문서: https://claude.ai/artifact/SRM4mZaiQbHbn2pgZDbAiq. 이 문서는 그중 구현된 부분과 그 동작을 적는다.
+설계 문서: [AX에 LLMOps 적용 (보관본)](design-notes/2026-12-11-llmops.md), 화면 시안: [설계 기록과 시안 보관함](design-archive.md). 이 문서는 그중 구현된 부분과 그 동작을 적는다.
 
 ## 1. 저장소 관리 (`src/backup.ts`, `src/object-store.ts`)
 

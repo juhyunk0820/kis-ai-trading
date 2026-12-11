@@ -173,7 +173,7 @@ test('합성 조회: 시그널부터 체결·결과까지 경위, 종목·전략
 
     const rp = await sem.decisionReplay('order:O-9') as any;
     assert.equal(rp.decision.ref, 'candidate:' + cid);
-    assert.ok(rp.knownThen.closes.every((c: any) => c.day < '2026-12-08'), 'only closes before the decision day');
+    assert.equal(rp.knownThen.closes[0].day, '2026-12-05', 'a candidate from a signal knew the signal\'s bar');
     assert.deepEqual(rp.knownThen.disclosures.map((d: any) => d.title), ['주요사항보고서'], 'a later disclosure, or one fetched after the decision, is not known then');
     assert.deepEqual(rp.knownThen.news.map((n: any) => n.ref), ['news:N-1'], 'WORLD news counts; model_allowed=false does not');
     // Scorecards: the decision's own strategy version (found through the signal), computed before the decision only.
@@ -201,7 +201,9 @@ test('합성 조회: 시그널부터 체결·결과까지 경위, 종목·전략
     const held = (await sem.orderLineage('intent:' + it2.id) as any).steps.map((x: any) => x.step);
     assert.ok(held.includes('주문 경로에서 보류') && !held.includes('주문 경로로 넘김'), held.join());
     assert.ok(held.includes('시그널 채택 후보'), 'candidate found through the signal');
-    assert.ok(rp.learnedLater.closes.every((c: any) => c.day >= '2026-12-08'));
+    assert.equal((await sem.decisionReplay('candidate:SIG-' + g2.id) as any).knownThen.closes[0].day, '2026-12-09', 'adopted after the close keeps that day\'s bar');
+    assert.equal(rp.learnedLater.closes[0].day, '2026-12-06');
+    assert.equal((await sem.decisionReplay('candidate:D-1') as any).knownThen.closes[0].day, '2026-12-08', 'a pre-open candidate excludes that day\'s close');
     assert.equal(rp.learnedLater.order.ref, 'order:O-9');
 
     const ent = await sem.entityGet('candidate:' + cid) as any;

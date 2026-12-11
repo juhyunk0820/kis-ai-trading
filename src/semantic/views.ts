@@ -258,12 +258,13 @@ export async function decisionReplay(raw: unknown) {
     const cid = r.kind === 'order' ? (await db.query('SELECT candidate_id FROM orders WHERE id=$1', [r.id])).rows[0]?.candidate_id : r.id;
     // 채택 전략 후보는 strategy_version을 비워 두므로 이어진 시그널·의도에서 전략 버전을 찾는다.
     d = (await db.query(`SELECT 'candidate:'||c.id AS ref,c.market,c.symbol,c.name,c.side,c.reason,c.created_at AS at,c.strategy_id::text AS "strategyId",c.signal_id::text AS "signalId",
-      COALESCE(c.strategy_version,(SELECT g.version FROM signals g WHERE g.id=c.signal_id),(SELECT i.version FROM strategy_intents i WHERE i.candidate_id=c.id LIMIT 1)) AS "strategyVersion",ai_gate AS "aiGate",feedback_note AS "feedbackNote",evidence,quantity,price::float8 FROM candidates c WHERE c.id=$1`, [cid ?? ''])).rows[0];
+      COALESCE(c.strategy_version,(SELECT g.version FROM signals g WHERE g.id=c.signal_id),(SELECT i.version FROM strategy_intents i WHERE i.candidate_id=c.id LIMIT 1)) AS "strategyVersion",
+      (SELECT g.bar_day::text FROM signals g WHERE g.id=c.signal_id) AS "barDay",ai_gate AS "aiGate",feedback_note AS "feedbackNote",evidence,quantity,price::float8 FROM candidates c WHERE c.id=$1`, [cid ?? ''])).rows[0];
   }
   if (!d) return { ref: formatRef(r), found: false, note: '판단을 찾지 못했습니다.' };
   const at = d.at as Date, args = [d.market, d.symbol, at];
   const before = async (sql: string, a: unknown[] = args) => (await db.query(sql, a)).rows;
-  // 일봉 경계: 시그널은 자기가 본 종가 봉(bar_day)까지 알고 있었다. 장전 후보·대화 주문은 판단한 날 전날 봉까지다.
+  // 일봉 경계: 시그널과 시그널에서 나온 후보는 그 시그널이 본 종가 봉(bar_day)까지 알고 있었다. 장전 후보·대화 주문은 판단한 날 전날 봉까지다.
   const lastKnownDay: string = d.barDay
     ?? (await db.query(`SELECT (($1::timestamptz AT TIME ZONE 'Asia/Seoul')::date - 1)::text AS day`, [at])).rows[0].day;
   const closes = await before(`SELECT day::text,close::float8 FROM daily_prices WHERE market=$1 AND symbol=$2 AND day <= $3::date ORDER BY day DESC LIMIT 5`, [d.market, d.symbol, lastKnownDay]);

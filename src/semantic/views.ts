@@ -256,8 +256,9 @@ export async function decisionReplay(raw: unknown) {
       version AS "strategyVersion",bar_day::text AS "barDay" FROM signals WHERE id=$1`, [r.id])).rows[0];
   } else {
     const cid = r.kind === 'order' ? (await db.query('SELECT candidate_id FROM orders WHERE id=$1', [r.id])).rows[0]?.candidate_id : r.id;
-    d = (await db.query(`SELECT 'candidate:'||id AS ref,market,symbol,name,side,reason,created_at AS at,strategy_id::text AS "strategyId",signal_id::text AS "signalId",
-      strategy_version AS "strategyVersion",ai_gate AS "aiGate",feedback_note AS "feedbackNote",evidence,quantity,price::float8 FROM candidates WHERE id=$1`, [cid ?? ''])).rows[0];
+    // 채택 전략 후보는 strategy_version을 비워 두므로 이어진 시그널·의도에서 전략 버전을 찾는다.
+    d = (await db.query(`SELECT 'candidate:'||c.id AS ref,c.market,c.symbol,c.name,c.side,c.reason,c.created_at AS at,c.strategy_id::text AS "strategyId",c.signal_id::text AS "signalId",
+      COALESCE(c.strategy_version,(SELECT g.version FROM signals g WHERE g.id=c.signal_id),(SELECT i.version FROM strategy_intents i WHERE i.candidate_id=c.id LIMIT 1)) AS "strategyVersion",ai_gate AS "aiGate",feedback_note AS "feedbackNote",evidence,quantity,price::float8 FROM candidates c WHERE c.id=$1`, [cid ?? ''])).rows[0];
   }
   if (!d) return { ref: formatRef(r), found: false, note: '판단을 찾지 못했습니다.' };
   const at = d.at as Date, args = [d.market, d.symbol, at];
@@ -274,8 +275,9 @@ export async function decisionReplay(raw: unknown) {
   const reports = await before(`SELECT 'report:'||id AS ref,title,as_of AS "asOf" FROM reports WHERE as_of <= $1 ORDER BY as_of DESC LIMIT 3`, [at]);
   const events = await before(`SELECT 'event:'||id AS ref,kind,title,at FROM app_events WHERE subject=$1 AND at <= $2 ORDER BY at DESC LIMIT 5`, [ref('stock', d.symbol, d.market), at]);
   // 성적표는 같은 날 다시 계산되면 덮어써진다. 판단 전에 계산된 것만 쓰고, 그 뒤에 덮어써졌으면 없다고 답한다.
-  const scorecard = d.strategyId ? (await before(`SELECT day::text,version,status FROM strategy_scorecards WHERE strategy_id=$1 AND ($3::int IS NULL OR version=$3)
-    AND computed_at <= $2 ORDER BY day DESC LIMIT 1`, [d.strategyId, at, d.strategyVersion ?? null]))[0] ?? null : null;
+  // 그 판단의 전략 버전을 모르면 다른 버전 성적표를 대신 쓰지 않고 비워 둔다.
+  const scorecard = d.strategyId && d.strategyVersion != null ? (await before(`SELECT day::text,version,status FROM strategy_scorecards WHERE strategy_id=$1 AND version=$3
+    AND computed_at <= $2 ORDER BY day DESC LIMIT 1`, [d.strategyId, at, d.strategyVersion]))[0] ?? null : null;
   const after = await before(`SELECT day::text,close::float8 FROM daily_prices WHERE market=$1 AND symbol=$2 AND day > $3::date ORDER BY day LIMIT 5`, [d.market, d.symbol, lastKnownDay]);
   const outcomes = d.signalId ? await before('SELECT horizon,return_pct::float8 AS "returnPct" FROM signal_outcomes WHERE signal_id=$1 ORDER BY horizon', [d.signalId]) : [];
   const order = d.ref.startsWith('candidate:') ? (await db.query(`SELECT 'order:'||id AS ref,status,filled,quantity FROM orders WHERE candidate_id=$1`, [d.ref.slice(10)])).rows[0] ?? null : null;

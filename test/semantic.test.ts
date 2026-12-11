@@ -176,6 +176,12 @@ test('합성 조회: 시그널부터 체결·결과까지 경위, 종목·전략
     assert.ok(rp.knownThen.closes.every((c: any) => c.day < '2026-12-08'), 'only closes before the decision day');
     assert.deepEqual(rp.knownThen.disclosures.map((d: any) => d.title), ['주요사항보고서'], 'a later disclosure, or one fetched after the decision, is not known then');
     assert.deepEqual(rp.knownThen.news.map((n: any) => n.ref), ['news:N-1'], 'WORLD news counts; model_allowed=false does not');
+    // Scorecards: the decision's own strategy version (found through the signal), computed before the decision only.
+    await db.query(`INSERT INTO strategy_versions(strategy_id,version,rules) VALUES($1,2,'{}')`, [s.id]);
+    await db.query(`INSERT INTO strategy_scorecards(strategy_id,version,day,status,data,computed_at) VALUES
+      ($1,1,'2026-12-05','ok','{}','2026-12-05T09:00Z'),($1,1,'2026-12-07','stop','{}','2026-12-08T01:00Z'),($1,2,'2026-12-06','watch','{}','2026-12-06T09:00Z')`, [s.id]);
+    assert.deepEqual((await sem.decisionReplay('order:O-9') as any).knownThen.scorecard, { day: '2026-12-05', version: 1, status: 'ok' },
+      'version 1 only, and not the one computed after the decision');
     const rs = await sem.decisionReplay('signal:' + g.id) as any;
     assert.equal(rs.knownThen.closes[0].day, '2026-12-05', 'a signal knew its own closing bar');
     assert.equal(rs.learnedLater.closes[0].day, '2026-12-06');

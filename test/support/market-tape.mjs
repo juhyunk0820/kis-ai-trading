@@ -47,7 +47,16 @@ try {
   assert.deepEqual(o.heatmap.map((s) => s.symbol), ['005930', '111111']);
   assert.deepEqual(o.contribution.KOSDAQ.up.map((s) => s.symbol), ['111111']);
   assert.deepEqual(o.sectors, [], 'one company per exchange sector is not a ranking');
-  assert.equal((await marketOverview(db, 'KR')), o, 'served from the cache');
+  // Cache the market snapshot but join holdings again on every request.
+  await db.query("UPDATE instruments SET exchange='KOSPI' WHERE symbol='111111'");
+  assert.deepEqual(await marketOverview(db, 'KR'), o, 'exchange change waits for cache refresh');
+  const fresh = await marketOverview(db, 'KR', 0);
+  assert.equal(fresh.sectors.length, 1);
+  assert.deepEqual(fresh.sectors[0].held, []);
+  await db.query(`INSERT INTO valuations(as_of,holdings) VALUES(now(),'[{"market":"KR","symbol":"005930","name":"삼성전자"}]')`);
+  const afterFill = await marketOverview(db, 'KR');
+  assert.equal(afterFill.heatmap, fresh.heatmap);
+  assert.deepEqual(afterFill.sectors[0].held, ['삼성전자']);
 } finally {
   await db.end();
 }

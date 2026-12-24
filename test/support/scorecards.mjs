@@ -24,14 +24,16 @@ try {
       for (const h of [1, 5, 20]) await db.query('INSERT INTO signal_outcomes(signal_id,horizon,day,return_pct) VALUES($1,$2,$3,$4)', [g.id, h, day, ret]);
     }
   }
+  // Match the database's rolling 7-day digest and 30-day history windows.
+  const {rows:[days]} = await db.query('SELECT (current_date-2)::text AS first, (current_date-1)::text AS second, current_date::text AS third');
   await addSignals(10, -3, 0);
-  let r = await transaction((c) => refreshScorecards(c, '2026-12-01'));
+  let r = await transaction((c) => refreshScorecards(c, days.first));
   assert.deepEqual(r, { versions: 1, paused: [] });
   let [card] = await strategyScorecards(db, s.id);
   assert.equal(card.status, 'insufficient'); assert.equal(card.data.horizon, 5); assert.equal(card.data.expected.trades, 30);
 
   await addSignals(15, -3, 20);
-  r = await transaction((c) => refreshScorecards(c, '2026-12-02'));
+  r = await transaction((c) => refreshScorecards(c, days.second));
   assert.deepEqual(r.paused, ['돌파']);
   const paused = await readStrategy(db, s.id);
   assert.equal(paused.status, 'paused'); assert.match(paused.pausedReason, /자동 정지 · v1 시그널 평균 -3%가 백테스트 기대치 하위 5%/);
@@ -42,13 +44,15 @@ try {
   // The owner switches it back on: the note clears and the next day's 'stop' does not pause it again.
   await transaction((c) => updateStrategy(c, s.id, { status: 'signal' }));
   assert.equal((await readStrategy(db, s.id)).pausedReason, null);
-  r = await transaction((c) => refreshScorecards(c, '2026-12-03'));
+  r = await transaction((c) => refreshScorecards(c, days.third));
   assert.deepEqual(r.paused, []); assert.equal((await readStrategy(db, s.id)).status, 'signal');
 
   const digest = await signalDigest(db, 'KR');
   assert.equal(digest.strategies[0].status, '정지 기준'); assert.equal(digest.strategies[0].scored, 25); assert.equal(digest.strategies[0].avgPct, -3);
   assert.deepEqual(digest.ownerRejections, [{ reason: '비싸서', pct: 100 }]);
   assert.equal(await signalDigest(db, 'US'), null);
+  await db.query('UPDATE strategy_scorecards SET day=day-7');
+  assert.deepEqual((await signalDigest(db, 'KR')).strategies, []);
 } finally {
   await db.end();
 }

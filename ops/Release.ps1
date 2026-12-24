@@ -1,3 +1,8 @@
+function Test-PaperReleaseWindow([string]$Korea, [string]$UnitedStates) {
+    # Unknown, stale and pre-open sessions are not safe replacement windows.
+    ($Korea -cin @('post','closed')) -and ($UnitedStates -cin @('post','closed'))
+}
+
 function Get-VerifiedImage($Manifest, [string]$Repository, [string]$Branch, [string]$Commit) {
     if ($Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or $Branch -cnotin @('develop','main') -or $Commit -cnotmatch '^[0-9a-f]{40}$') {
         throw 'Invalid release target.'

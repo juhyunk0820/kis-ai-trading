@@ -84,6 +84,22 @@ function Install-ReleaseImage($Manifest, [string]$DigestRef, $Artifacts, $Header
     }
 }
 
+function Test-TradingReplacement {
+    if ($Mode -ne 'paper') { return $true }
+    # A cold start must still be able to recover a stopped service.
+    if (!(Invoke-TradingCompose @('ps','--quiet','--status','running','app'))) { return $true }
+    $sql = @'
+SELECT coalesce(max(value->>'phase') FILTER (WHERE key='session-KR'),'unknown') || ',' ||
+       coalesce(max(value->>'phase') FILTER (WHERE key='session-US'),'unknown')
+FROM worker_state WHERE key IN ('session-KR','session-US') AND updated_at > now() - interval '90 seconds'
+ AND NOT EXISTS (SELECT 1 FROM orders WHERE status='sending')
+'@
+    $state = Invoke-TradingCompose @('exec','-T','db','psql','-XAt','-v','ON_ERROR_STOP=1','-U','trading','-d','trading','-c',$sql)
+    $phases = "$state".Split(',')
+    if ($phases.Count -ne 2) { return $false }
+    return Test-PaperReleaseWindow $phases[0] $phases[1]
+}
+
 function Update-TradingRelease {
     $token = Get-GitHubToken
     $headers = @{ Authorization = "Bearer $token"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
@@ -97,6 +113,7 @@ function Update-TradingRelease {
         $previous = Get-CachedImage $last
         if ($last.commit -ceq $head -and $previous) {
             $null = Set-TradingEnvironment $deployment $Mode 0 $previous
+            if (!(Test-TradingReplacement)) { return }
             Invoke-TradingCompose @('up','--no-build','--pull','never','--detach','--wait','--wait-timeout','150')
             return
         }
@@ -123,6 +140,8 @@ function Update-TradingRelease {
         } finally { $archive.Dispose() }
     } finally { if ([IO.File]::Exists($zipName)) { [IO.File]::Delete($zipName) } }
     $image = Get-VerifiedImage $manifest $Repository $Branch $head
+    $null = Set-TradingEnvironment $deployment $Mode 0 $image
+    if (!(Test-TradingReplacement)) { return }
     $runtime = Install-ReleaseImage $manifest $image $artifacts.artifacts $headers
     $null = Set-TradingEnvironment $deployment $Mode 0 $runtime
     Invoke-TradingCompose @('pull','--policy','missing','db')
@@ -135,6 +154,7 @@ function Update-TradingRelease {
             $previous = Get-CachedImage @{linuxImageId=$activeId}
         }
     }
+    if (!(Test-TradingReplacement)) { return }
     try {
         Invoke-TradingCompose @('up','--no-build','--pull','never','--detach','--wait','--wait-timeout','150')
         Write-PrivateText $stateFile ($manifest | ConvertTo-Json)

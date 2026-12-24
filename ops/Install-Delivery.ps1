@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')][string]$Repository,
     [ValidateSet('develop','main')][string]$Branch = 'develop',
-    [ValidateSet('fixture','paper','live')][string]$Mode = 'fixture'
+    [ValidateSet('fixture','paper','live')][string]$Mode = 'fixture',
+    [switch]$Repair
 )
 $ErrorActionPreference = 'Stop'
 # The task stores an absolute pwsh path and runs it at every logon. A path inside a versioned package folder
@@ -26,12 +27,29 @@ $exe = $candidates | Where-Object { Test-StablePwsh $_ } | Select-Object -First 
 if (-not $exe) { throw "No PowerShell 7 with a stable path found. Install it (winget install Microsoft.PowerShell) and run this again." }
 $script = Join-Path $PSScriptRoot 'Delivery.ps1'
 $name = "KisAiTrading-$Branch-$Mode"
-if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { throw "Scheduled task already exists: $name" }
+$existing = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
+if ($existing -and !$Repair) { throw "Scheduled task already exists: $name" }
+if (!$existing -and $Repair) { throw "No existing task to repair: $name" }
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $arguments = '-NoProfile -NoLogo -NonInteractive -WindowStyle Hidden -File "' + $script + '" -Repository ' + $Repository + ' -Branch ' + $Branch + ' -Mode ' + $Mode + ' -Watch'
 $action = New-ScheduledTaskAction -Execute $exe -Argument $arguments
 $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
+# A cancelled watch may not be treated as a failure by Task Scheduler.
+# IgnoreNew and delivery.lock prevent the recovery trigger from duplicating a healthy watch.
+$trigger = @(
+    New-ScheduledTaskTrigger -AtLogOn -User $sid
+    New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval ([TimeSpan]::FromMinutes(5))
+)
+if ($Repair) {
+    if ($existing.Principal.UserId -notin @($sid,$env:USERNAME,[Security.Principal.WindowsIdentity]::GetCurrent().Name) -or
+        $existing.Principal.LogonType -ne 'Interactive' -or $existing.Settings.MultipleInstances -ne 'IgnoreNew' -or
+        $existing.Actions.Count -ne 1 -or $existing.Actions[0].Arguments -ne $arguments -or
+        !(Test-StablePwsh $existing.Actions[0].Execute)) { throw "Unexpected owner, command or task settings: $name" }
+    Set-ScheduledTask -TaskName $name -TaskPath '\' -Trigger $trigger | Out-Null
+    if ($existing.State -ne 'Running') { Start-ScheduledTask -TaskName $name -TaskPath '\' }
+    Write-Host "$name recovery triggers installed."
+    return
+}
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval ([TimeSpan]::FromMinutes(1)) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null
 Start-ScheduledTask -TaskName $name

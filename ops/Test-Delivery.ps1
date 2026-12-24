@@ -1,5 +1,13 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Release.ps1')
+foreach ($phase in @('open','pre','unknown','','bad')) {
+    if ((Test-PaperReleaseWindow $phase 'post') -or (Test-PaperReleaseWindow 'closed' $phase)) {
+        throw 'Unsafe paper replacement window.'
+    }
+}
+if (!(Test-PaperReleaseWindow 'closed' 'post') -or !(Test-PaperReleaseWindow 'post' 'closed')) {
+    throw 'Off-hours replacement unavailable.'
+}
 $repo = 'example/kis-ai-trading'
 $sha = 'a' * 40
 $manifest = @{

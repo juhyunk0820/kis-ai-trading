@@ -74,17 +74,20 @@ const sources: Source[] = [
 ];
 export type Checkpoint = { t: string; id: string };
 const epoch: Checkpoint = { t: '1970-01-01T00:00:00.000000Z', id: '' };
-async function readSource(src: Source, from: Checkpoint, limit: number) {
+async function readSource(src: Source, from: Checkpoint, limit: number, through?: Checkpoint) {
+  // Never mix a moving lookback window into the forward cursor. A separate,
+  // bounded scan catches late edits without pinning page one on busy days.
+  const window = through
+    ? `AND ${src.time} > now() - interval '2 days' AND (${src.time}, ${src.id}::text) <= ($4::timestamptz,$5::text)`
+    : '';
   const { rows } = await db.query(`SELECT ${src.select}, to_char(${src.time} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS kb_t, ${src.id}::text AS kb_id FROM ${src.from}
-    WHERE ${src.where} AND ((${src.time}, ${src.id}::text) > ($1::timestamptz, $2::text) OR ${src.time} > now() - interval '2 days')
-    ORDER BY ${src.time}, ${src.id}::text LIMIT $3`, [from.t, from.id, limit]);
-  // Advance only through rows actually read past the checkpoint (a full page continues next run from its last row).
-  let next = from;
-  for (const r of rows) {
-    const t = r.kb_t as string; // microseconds, so the checkpoint is exact
-    if (t > next.t || (t === next.t && r.kb_id > next.id)) next = { t, id: r.kb_id };
-  }
-  return { docs: rows.map(src.doc), next, full: rows.length >= limit };
+    WHERE ${src.where} AND (${src.time}, ${src.id}::text) > ($1::timestamptz, $2::text) ${window}
+    ORDER BY ${src.time}, ${src.id}::text LIMIT $3`, [from.t, from.id, limit + 1, ...(through ? [through.t,through.id] : [])]);
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  // Use PostgreSQL's ordering (including collation and microseconds).
+  const next = last ? { t: last.kb_t as string, id: last.kb_id as string } : from;
+  return { docs: page.map(src.doc), next, full: rows.length > limit };
 }
 
 export async function vectorReady() {
@@ -97,8 +100,13 @@ export async function indexDocs(docs: Doc[]) {
   for (const d of docs) {
     const body = d.body.slice(0, 60_000);
     const hash = createHash('sha256').update(d.title + '\n' + body).digest('hex');
-    const old = (await db.query('SELECT hash FROM kb_docs WHERE id=$1', [d.id])).rows[0];
-    if (old?.hash === hash) continue;
+    const old = (await db.query('SELECT hash,market,symbol,known_at FROM kb_docs WHERE id=$1', [d.id])).rows[0];
+    if (old?.hash === hash) {
+      if (old.market !== d.market || old.symbol !== d.symbol || old.known_at.getTime() !== d.knownAt.getTime())
+        await db.query('UPDATE kb_docs SET market=$2,symbol=$3,known_at=$4 WHERE id=$1 AND hash=$5',
+          [d.id, d.market, d.symbol, d.knownAt, hash]);
+      continue;
+    }
     const client = await db.connect();
     try {
       await client.query('BEGIN');
@@ -122,6 +130,16 @@ export async function indexDocs(docs: Doc[]) {
   return changed;
 }
 
+// The index is a cache, not the authority for access. Recheck before sending
+// text to the embedding service and before returning search excerpts.
+const eligible = `CASE d.kind
+  WHEN 'news' THEN EXISTS (SELECT 1 FROM research r WHERE r.id=substr(d.id,6) AND r.model_allowed)
+  WHEN 'report' THEN EXISTS (SELECT 1 FROM reports r WHERE r.id=substr(d.id,8) AND r.analysis_status='ready')
+  WHEN 'chat' THEN EXISTS (SELECT 1 FROM chat_messages m WHERE m.id=substr(d.id,6)::bigint AND m.status='answered')
+  WHEN 'journal' THEN EXISTS (SELECT 1 FROM journal j WHERE j.id=substr(d.id,9)::bigint)
+  WHEN 'disclosure' THEN EXISTS (SELECT 1 FROM disclosures f WHERE f.receipt_no=substr(d.id,12))
+  ELSE false END`;
+
 const toVector = (v: number[]) => '[' + v.map((x) => (Number.isFinite(x) ? x : 0).toFixed(7)).join(',') + ']';
 /** Embeds chunks that have none yet, `batch` at a time, at most `max` per run (bounded cost). */
 export async function embedPending(key: ModelKey, { batch = 64, max = 512, fetcher = fetch }: { batch?: number; max?: number; fetcher?: typeof fetch } = {}) {
@@ -129,7 +147,7 @@ export async function embedPending(key: ModelKey, { batch = 64, max = 512, fetch
   let done = 0;
   while (done < max) {
     const { rows } = await db.query(`SELECT c.id::text,d.title,c.body FROM kb_chunks c JOIN kb_docs d ON d.id=c.doc_id
-      WHERE c.embedded_at IS NULL ORDER BY c.id LIMIT $1`, [Math.min(batch, max - done)]);
+      WHERE c.embedded_at IS NULL AND ${eligible} ORDER BY c.id LIMIT $1`, [Math.min(batch, max - done)]);
     if (!rows.length) break;
     const vectors = await embedTexts(key, 'kb_embed', rows.map((r) => (r.title + '\n' + r.body).slice(0, 8000)), fetcher);
     for (let i = 0; i < rows.length; i++)
@@ -143,16 +161,29 @@ export async function embedPending(key: ModelKey, { batch = 64, max = 512, fetch
 export async function indexTick(key: ModelKey | null, fetcher: typeof fetch = fetch, pageSize = 1000) {
   const state = (await db.query(`SELECT value FROM worker_state WHERE key='kb-index'`)).rows[0]?.value;
   const checkpoints: Record<string, Checkpoint> = state?.checkpoints ?? {};
+  const reviews: Record<string, { cursor: Checkpoint; through: Checkpoint }> = state?.reviews ?? {};
+  const continuing = Object.keys(reviews).length > 0;
+  await db.query(`DELETE FROM kb_docs d WHERE NOT (${eligible})`);
   let changed = 0, behind = false;
   for (const src of sources) {
-    const page = await readSource(src, checkpoints[src.kind] ?? epoch, pageSize);
+    const previous = checkpoints[src.kind] ?? epoch;
+    const page = await readSource(src, previous, pageSize);
     changed += await indexDocs(page.docs);
     checkpoints[src.kind] = page.next;
     behind ||= page.full;
+    // Don't restart a shorter scan while another source is finishing its sweep.
+    if (continuing && !reviews[src.kind]) continue;
+    const scan = reviews[src.kind] ?? { cursor: epoch, through: previous };
+    const recent = await readSource(src, scan.cursor, pageSize, scan.through);
+    changed += await indexDocs(recent.docs);
+    if (recent.full) {
+      reviews[src.kind] = { cursor: recent.next, through: scan.through };
+      behind = true;
+    } else delete reviews[src.kind];
   }
   const embedded = key && mode !== 'fixture' ? await embedPending(key, { fetcher }) : 0;
   await db.query(`INSERT INTO worker_state(key,value) VALUES('kb-index',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()`,
-    [JSON.stringify({ checkpoints, changed, embedded, behind, at: new Date().toISOString() })]);
+    [JSON.stringify({ checkpoints, reviews, changed, embedded, behind, at: new Date().toISOString() })]);
   return { changed, embedded, behind };
 }
 
@@ -165,7 +196,7 @@ export type SearchInput = { query: string; asOf?: Date | null; kinds?: KbKind[];
 export async function searchKnowledge(input: SearchInput, key: ModelKey | null = null, fetcher: typeof fetch = fetch): Promise<Hit[]> {
   const limit = Math.min(Math.max(input.limit ?? 6, 1), 20);
   const terms = bigrams(input.query).map((t) => t.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).slice(0, 60);
-  const filter = `d.known_at <= coalesce($2::timestamptz, now()) AND (cardinality($3::text[])=0 OR d.kind = ANY($3)) AND ($4::text IS NULL OR d.symbol=$4)`;
+  const filter = `d.known_at <= coalesce($2::timestamptz, now()) AND (cardinality($3::text[])=0 OR d.kind = ANY($3)) AND ($4::text IS NULL OR d.symbol=$4) AND ${eligible}`;
   const args = [input.asOf?.toISOString() ?? null, input.kinds ?? [], input.symbol ?? null];
   const lists: { by: string; ids: string[] }[] = [];
   if (terms.length) {
@@ -175,11 +206,17 @@ export async function searchKnowledge(input: SearchInput, key: ModelKey | null =
     lists.push({ by: '키워드', ids: rows.map((r) => r.id) });
   }
   if (key && (await vectorReady()) && (await db.query('SELECT 1 FROM kb_chunks WHERE embedded_at IS NOT NULL LIMIT 1')).rowCount) {
-    const [v] = await embedTexts(key, 'kb_query', [input.query.slice(0, 2000)], fetcher);
-    const { rows } = await db.query(`SELECT c.id::text FROM kb_chunks c JOIN kb_docs d ON d.id=c.doc_id
-      WHERE c.embedding IS NOT NULL AND ${filter}
-      ORDER BY c.embedding OPERATOR(public.<=>) $1::public.vector LIMIT 30`, [toVector(v), ...args]);
-    lists.push({ by: '의미', ids: rows.map((r) => r.id) });
+    const [v] = await embedTexts(key, 'kb_query', [input.query.slice(0, 2000)], fetcher).catch(error => {
+      // The model call records the failure. Never claim an empty search if no fallback matched.
+      if (!lists.some(list => list.ids.length)) throw error;
+      return [];
+    });
+    if (v) {
+      const { rows } = await db.query(`SELECT c.id::text FROM kb_chunks c JOIN kb_docs d ON d.id=c.doc_id
+        WHERE c.embedding IS NOT NULL AND ${filter}
+        ORDER BY c.embedding OPERATOR(public.<=>) $1::public.vector LIMIT 30`, [toVector(v), ...args]);
+      lists.push({ by: '의미', ids: rows.map((r) => r.id) });
+    }
   }
   const scores = new Map<string, { score: number; by: Set<string> }>();
   for (const l of lists) l.ids.forEach((id, rank) => {
@@ -188,8 +225,8 @@ export async function searchKnowledge(input: SearchInput, key: ModelKey | null =
   });
   const top = [...scores].sort((a, b) => b[1].score - a[1].score).slice(0, limit);
   if (!top.length) return [];
-  const { rows } = await db.query(`SELECT c.id::text,c.body,d.id AS doc,d.kind,d.title,d.known_at,d.market,d.symbol FROM kb_chunks c JOIN kb_docs d ON d.id=c.doc_id WHERE c.id = ANY($1::bigint[])`,
-    [top.map(([id]) => id)]);
+  const { rows } = await db.query(`SELECT c.id::text,c.body,d.id AS doc,d.kind,d.title,d.known_at,d.market,d.symbol FROM kb_chunks c JOIN kb_docs d ON d.id=c.doc_id WHERE c.id = ANY($1::bigint[]) AND ${filter}`,
+    [top.map(([id]) => id), ...args]);
   const byId = new Map(rows.map((r) => [r.id, r]));
   return top.flatMap(([id, s]) => {
     const r = byId.get(id);

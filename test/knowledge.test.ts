@@ -33,7 +33,7 @@ test('조각: 800자 안팎, 문장 경계, 100자 겹침', () => {
   assert.deepEqual(kb.chunk('  '), []);
 });
 
-test('색인·검색: 출처별 글, 시점 제한, 의미 검색 합치기, 바뀐 글만 다시', { skip: !connection }, async () => {
+test('색인·검색: 출처별 글, 시점 제한, 의미 검색 합치기, 바뀐 글만 다시', { skip: !connection }, async (t) => {
   const pool = new pg.Pool({ connectionString: connection });
   const dir = await mkdtemp(join(tmpdir(), 'kb-'));
   await writeFile(join(dir, 'owner'), 'pw');
@@ -112,6 +112,49 @@ test('색인·검색: 출처별 글, 시점 제한, 의미 검색 합치기, 바
     const calls = (await db.query(`SELECT role,task FROM ai_calls WHERE task LIKE 'kb_%' LIMIT 1`)).rows;
     if (vector) assert.deepEqual(calls[0], { role: 'knowledge', task: 'kb_embed' });
     assert.ok(embedCalls >= (vector ? 3 : 0));
+    await t.test('임베딩 장애 때는 실제 키워드 일치만 반환하고, 검색하지 못한 경우는 실패로 구분한다', {skip:!vector}, async () => {
+      const unavailable = async () => new Response(null, {status:503});
+      const found = await kb.searchKnowledge({query:'반도체'}, key, unavailable);
+      assert.equal(found[0].ref, 'report:R-1');
+      assert.deepEqual(found[0].matchedBy, ['키워드']);
+      await assert.rejects(kb.searchKnowledge({query:'unmatchedterm'}, key, unavailable));
+    });
+    await t.test('최근 2일 안에 같은 시각으로 등록된 자료도 끝까지 읽고 재확인을 마친다', async () => {
+      await db.query(`INSERT INTO journal(event_key,occurred_at,event,detail)
+        SELECT 'recent'||g, now() - interval '1 hour', '최근', '항목 '||g FROM generate_series(1,5) g`);
+      for (let i = 0; i < 8; i++) {
+        if (!(await kb.indexTick(null, fetcher, 2)).behind) break;
+        assert.ok(i < 7, 'recent pages never drained');
+      }
+      assert.equal((await db.query("SELECT count(*)::int AS n FROM kb_docs WHERE kind='journal'")).rows[0].n, 10);
+      await db.query("UPDATE journal SET detail='변경검증' WHERE event_key='recent5'");
+      for (let i = 0; i < 6; i++) if (!(await kb.indexTick(null, fetcher, 2)).behind) break;
+      assert.ok((await kb.searchKnowledge({query:'변경검증'}, null)).some(h=>h.text.includes('변경검증')));
+      await db.query(`INSERT INTO reports(id,title,body,as_of)
+        SELECT 'batch'||g, '보고', '대조 '||g, now() - interval '1 hour' FROM generate_series(1,4) g`);
+      for (let i=0; i<8; i++) {
+        if (!(await kb.indexTick(null,fetcher,2)).behind) break;
+        assert.ok(i < 7, 'overlapping recent sweeps never drained');
+      }
+      assert.equal((await db.query("SELECT 1 FROM kb_docs WHERE id LIKE 'report:batch%'")).rowCount,4);
+    });
+    await t.test('모델 사용 철회와 삭제는 검색·임베딩에서 즉시 제외한다', async () => {
+      await db.query("UPDATE research SET model_allowed=false WHERE id='N-1'");
+      await db.query("DELETE FROM reports WHERE id='R-1'");
+      await db.query("UPDATE reports SET analysis_status='pending' WHERE id='R-3'");
+      const removed = ['news:N-1','report:R-1','report:R-3'];
+      for (const k of [null, key]) {
+        const result = await kb.searchKnowledge({query:'반도체 금리 원자재',limit:20}, k, fetcher);
+        assert.ok(!result.some(h => removed.includes(h.ref)));
+      }
+      if (vector) {
+        await db.query('UPDATE kb_chunks SET embedded_at=NULL WHERE doc_id=ANY($1)',[removed]);
+        await kb.embedPending(key, {fetcher});
+        assert.equal((await db.query('SELECT 1 FROM kb_chunks WHERE doc_id=ANY($1) AND embedded_at IS NOT NULL',[removed])).rowCount,0);
+      }
+      await kb.indexTick(null,fetcher);
+      assert.equal((await db.query('SELECT 1 FROM kb_docs WHERE id=ANY($1)',[removed])).rowCount,0);
+    });
   } finally {
     await db.end();
     await pool.query('DROP SCHEMA IF EXISTS ' + namespace + ' CASCADE');

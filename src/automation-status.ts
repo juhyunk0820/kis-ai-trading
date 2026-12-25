@@ -3,6 +3,7 @@ import type { Mode } from './config.ts';
 import { fixtureAt } from './fixture.ts';
 import { marketClock, type Session } from './market-calendar.ts';
 import type { Market } from './kis/types.ts';
+import { powerPanel,powerStateKey } from './us-power.ts';
 
 type Controls = { running: boolean; liveEnabled: boolean; halted?: boolean; mode: Mode };
 type StateRow = pg.QueryResultRow;
@@ -78,6 +79,11 @@ export function presentMarketAutomation(
   if (typeof marker?.value?.shortlist === 'number')
     details.push('1차 검토 ' + marker.value.shortlist + '종목 · GPT 최종 선정 ' + pickCount + '종목');
   const reasons = marker?.value?.holdReasons;
+  const review=marker?.value?.powerReview;
+  if(market==='US' && review?.blocked>0){
+    const counts=review.excluded;
+    details.push('매수 제외 '+review.blocked+'건 · 미확인 '+counts.unknown+' · 수량 부족 '+counts.quantity+' · 공통 예산 초과 '+counts.budget);
+  }
   if (market === 'US' && pickCount === 0 && reasons) {
     for (const [side, label] of [['buy','매수'], ['sell','매도']]) {
       const reason = typeof reasons[side] === 'string' ? reasons[side].trim() : '';
@@ -100,7 +106,8 @@ export function presentMarketAutomation(
   };
 }
 
-export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, state:StateRow[], reference?:Date) {
+export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, state:StateRow[], reference?:Date,
+  balance?:{cash?:{USD?:number;KRW?:number};exchangeRateUsdKrw?:number}) {
   const now = reference ?? (controls.mode === 'fixture' ? new Date(fixtureAt) : new Date());
   const sessions = {KR:automationSession('KR',now), US:automationSession('US',now)};
   const facts = await c.query<Facts>(`
@@ -135,6 +142,12 @@ export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, 
   if (controls.mode === 'fixture') permission = '합성 계좌 재생';
   const heartbeat = controls.mode === 'fixture' ? '합성 기록 기준 ' + timestamp(now) :
     worker?.updatedAt ? '서버 작업 마지막 확인 ' + timestamp(worker.updatedAt) : '서버 작업 기록 대기';
-  return {permission,heartbeat,markets:markets.map(m =>
+  const scan=state.find(s=>s.key===powerStateKey)?.value;
+  const day=scan&&scan.day===sessions.US.nextOpen?.slice(0,10)&&marketClock('US',now).phase==='post'
+    ? scan.day : sessions.US.day;
+  const review=state.find(s=>s.key==='plan-US-'+day)?.value?.powerReview;
+  return {permission,heartbeat,...(controls.mode==='paper'?{usBuyingPower:powerPanel(scan,day,review,now,{
+    cashKrw:balance?.cash?.KRW??null,cashUsd:balance?.cash?.USD??null,exchangeRate:balance?.exchangeRateUsdKrw??null,
+  })}:{}),markets:markets.map(m =>
     presentMarketAutomation(facts.rows.find(r=>r.market===m)!,sessions[m],state,now))};
 }

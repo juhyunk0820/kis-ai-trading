@@ -167,14 +167,22 @@ const strategyEditor = (() => {
   function previewHtml(p) {
     const inputs = p.input.inputs;
     const weighted = !!p.input.selection;
+    const power = p.input.buyingPower;
+    const shares = n => n == null ? "미확인" : fmt(n) + "주";
+    function buyingPowerCell(x) {
+      if (p.market !== "US") return esc(fmt(x.estimatedCashShares));
+      return "<strong>" + shares(x.brokerBuyableShares) + "</strong>" +
+        "<small>환전 후 참고 " + shares(x.afterExchangeShares) + " · 달러만 " + shares(x.estimatedCashShares) + "</small>" +
+        (x.buyingPowerCheckedAt ? "<small>" + esc(clock(x.buyingPowerCheckedAt)) + "</small>" : "");
+    }
     const values = inputs.length ? dataRows(
-      ["순위", "종목", ...(weighted ? ["종합 점수"] : []), "등락률", "거래량", "보유 수량", p.market === "US" ? "달러 예수금 기준(주)" : "추정 매수 가능"],
+      ["순위", "종목", ...(weighted ? ["종합 점수"] : []), "등락률", "거래량", "보유 수량", p.market === "US" ? "KIS 매수 가능" : "추정 매수 가능"],
       inputs.map((item, i) => [
         String(i + 1),
         esc(item.company) + " · " + esc(item.symbol) + (item.closeDay ? " · 종가 " + esc(item.closeDay) : "") +
           (item.risk ? " · 매수 제외(" + esc(item.risk.join(", ")) + ")" : ""),
         ...(weighted ? [scoreDetails(item.selection)] : []), esc(percent(item.changePct)),
-        esc(fmt(item.volume)), esc(fmt(item.held)), esc(fmt(item.estimatedCashShares)),
+        esc(fmt(item.volume)), esc(fmt(item.held)), buyingPowerCell(item),
       ]),
     ) : note("조건을 충족한 후보가 없습니다.");
     const provenance = p.fixture ? "검증용 합성 계좌" : "저장된 계좌·시장 자료";
@@ -183,7 +191,10 @@ const strategyEditor = (() => {
       '<details><summary>입력 원문 (JSON)</summary><pre>' + esc(JSON.stringify(p.input, null, 2)) + '</pre></details></details>';
     return panel(marketName(p.market) + " 후보 미리보기 · " + inputs.length + "종목",
       note("대상 거래일 " + p.day + " · " + provenance + " · 조회 " + clock(p.asOf)) +
-      (p.market === "US" ? note("달러 예수금 기준 수량은 원화 자동환전을 제외한 참고값입니다. KIS 주문가능수량은 주문 직전에 확인합니다.") : "") +
+      (p.market === "US" ? note("달러만으로 0주여도 원화 자동환전으로 매수할 수 있습니다. 종목별 수량은 합산하지 않으며 주문 직전에 다시 확인합니다.") +
+        (power?.verified != null ? note("KIS 확인 " + fmt(power.verified) + " / " + fmt(power.total) +
+          "종목 · 매수 공통 예산 " + (power.budgetUsd == null ? "미확인" : fmt(power.budgetUsd) + " USD")) :
+          snapshot.mode === "paper" ? note("운용 데스크에서 미국 구매력 조회를 마친 뒤 다시 미리보세요. 저장한 전략과 종목·거래일·기준가가 일치해야 수량이 표시됩니다.") : "") : "") +
       note("입력 자료 점검 · " + (p.eligibleForModel ? "준비됨" : "자료 대기") + " · 미리보기에서는 AI 호출과 주문이 발생하지 않습니다.") +
       (p.notice ? note(p.notice) : "") + note(feedbackLine(p.input.feedback)) +
       (p.riskRule ? note("위험 공시·거래소 지정으로 매수 제외 " + p.riskRule.heldSymbols + "종목 · 공시 수집 " +
@@ -194,6 +205,8 @@ const strategyEditor = (() => {
     const title = marketName(t.market) + (t.simulated ? " 합성 판단 테스트" : " GPT 판단 테스트");
     const prices = (n) => fmt(n) + (t.market === "KR" ? "원" : " USD");
     return panel(title, note("대상 거래일 " + t.day + " · " + t.model + " · 선택 " + t.picks.length + "종목") +
+      (t.blocked && t.excluded ? note("구매력으로 보류 " + fmt(t.blocked) + "건 · 미확인 " + fmt(t.excluded.unknown) +
+        " · 수량 초과 " + fmt(t.excluded.quantity) + " · 예산 초과 " + fmt(t.excluded.budget)) : "") +
       (t.feedbackUsed ? note("반영한 피드백 · " + t.feedbackUsed) : "") +
       (t.holdReasons && !t.picks.length ? note("매수 보류 · " + (t.holdReasons.buy || "모델 사유 미제공")) +
         note("매도 보류 · " + (t.holdReasons.sell || "모델 사유 미제공")) : "") +
@@ -202,7 +215,7 @@ const strategyEditor = (() => {
         t.picks.map((item) => [
           esc(item.company) + " · " + esc(item.symbol), esc(marketName(item.side)),
           esc(fmt(item.quantity)) + (item.gate === "stopped" ? " (정지 · 주문 안 함)" : item.gate === "reduced" ? " (절반 적용)" : ""), esc(prices(item.price)) + " (" + esc(percent(item.limitPct)) + ")", esc(item.reason),
-        ])) : note("이번 테스트에서는 매수·매도할 종목을 선택하지 않았습니다.")));
+        ])) : note(t.blocked ? "구매력 검사를 통과한 제안이 없습니다." : "이번 테스트에서는 매수·매도할 종목을 선택하지 않았습니다.")));
   }
   function status(s) {
     version.textContent = s.saved

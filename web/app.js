@@ -587,7 +587,7 @@ function recentOrders(s, n) {
 function home(s) {
   const latest = s.orders[0];
   return (
-    automationPanel(s.automation) +
+    automationPanel(s.automation, s.mode === "paper" && s.canManageStrategy === true) +
     '<div class="home-grid">' +
     '<div class="home-value">' + homeValueCard(s) + "</div>" +
     '<div class="home-order">' +
@@ -781,11 +781,14 @@ function drawData() {
     return;
   }
   const views = { home, portfolio, assets:s=>panel("자산 구성",allocationContent(s,false),go("portfolio","포트폴리오")), journal, ax: reports, account };
+  const powerTable = byId("usPowerDetails")?.querySelector(".tablewrap");
+  const powerScroll = powerTable && [powerTable.scrollLeft, powerTable.scrollTop];
   byId("data").innerHTML =
     (s.ready
       ? ""
       : '<p class="status-note">계좌 연결 대기 · 홈 서버의 자격 등록을 확인하세요.</p>') +
     views[page](s);
+  if (powerScroll) byId("usPowerDetails")?.querySelector(".tablewrap")?.scrollTo(...powerScroll);
   if (page === "ax") chatView.sync(s);
 }
 function drawActions() {
@@ -1328,7 +1331,8 @@ document.addEventListener("submit", submitAction);
 document.addEventListener("click", (event) => {
   const el = event.target.closest("button");
   if (!el) return;
-  if (el.dataset.assetCurrency) {
+  if (el.id === "checkUsPower") void checkUsPower(el);
+  else if (el.dataset.assetCurrency) {
     assetCurrency=el.dataset.assetCurrency;
     drawData();
     document.querySelector('button[data-asset-currency][aria-pressed="true"]')?.focus({preventScroll:true});

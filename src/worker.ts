@@ -17,7 +17,7 @@ import { computeBreadth } from './market-temperature.ts';
 import { routeIntents } from './intent-router.ts';
 import { refreshScorecards } from './scorecards.ts';
 import { weeklyReview } from './weekly-review.ts';
-import { planSession } from './strategy.ts';
+import { planSession,refreshUsPower } from './strategy.ts';
 import { collectDisclosures } from './dart.ts';
 import { financialCollector } from './financial-backfill.ts';
 import { collectGurus, mapCusips } from './gurus.ts';
@@ -29,10 +29,25 @@ import { indexTick } from './knowledge.ts';
 import { ObjectStore, r2Config } from './object-store.ts';
 
 let current: KisClient | null = null;
+let manualPower:Promise<void>|null=null;
+let usPlan:Promise<void>|null=null;
+let nextManual=0;
+let stopping=false;
+export function requestUsPower(changed:()=>void){
+  const gateway=current;
+  if(stopping||mode!=='paper'||!gateway||manualPower||usPlan||Date.now()<nextManual)return false;
+  nextManual=Date.now()+60_000;
+  manualPower=refreshUsPower(gateway,()=>!stopping&&current===gateway&&!usPlan,changed)
+    .then(()=>{},()=>{console.error('미국 구매력 조회 중단 또는 재시도 대기');})
+    .finally(()=>{manualPower=null;changed();});
+  return true;
+}
 export function currentBroker() {
   return current;
 }
 export async function startWorker(changed: () => void) {
+  stopping=false;
+  let usCompleted='';
   if (mode === 'fixture') await seedFixture();
   const sbh = createSbhPoller();
   let leader: pg.PoolClient | null = null;
@@ -123,25 +138,35 @@ export async function startWorker(changed: () => void) {
       const session = marketClock(market, now);
       if (controls.running && isPlanningWindow(session, now, mode === 'paper') &&
           (planRetry.get(market) ?? 0) <= Date.now()) {
-        try {
-          if (secrets.openai) {
-            const plan = await planSession(secrets.openai, market, session.date);
-            if (plan && 'waiting' in plan) {
-              await observe('decision-' + market, {day:session.date, ok:false, message:plan.waiting});
-            } else if (plan) {
-              await observe('trading-' + market, {ok:true, message:(session.phase === 'pre' ? '장전' : '개장 후 복구') +
-                ' 판단 완료 · 선정 ' + plan.picks + '건', day:session.date});
+        const decide=async()=>{
+          try {
+            if (secrets.openai) {
+              const plan = await planSession(secrets.openai, market, session.date,fetch,gateway,
+                ()=>!closed && leader===owner && current===gateway,changed);
+              if (plan && 'waiting' in plan) {
+                await observe('decision-' + market, {day:session.date, ok:false, message:plan.waiting});
+              } else {
+                if(market==='US' && (plan || (await db.query('SELECT 1 FROM worker_state WHERE key=$1',['plan-US-'+session.date])).rowCount))
+                  usCompleted=session.date;
+                if(plan)await observe('trading-' + market, {ok:true, message:(session.phase === 'pre' ? '장전' : '개장 후 복구') +
+                  ' 판단 완료 · 선정 ' + plan.picks + '건', day:session.date});
+              }
+            } else {
+              await observe('decision-' + market, {day:session.date, ok:false, message:'OpenAI 모델과 키 등록 대기'});
             }
-          } else {
-            await observe('decision-' + market, {day:session.date, ok:false, message:'OpenAI 모델과 키 등록 대기'});
+          } catch (error) {
+            planRetry.set(market, Date.now() + 1000 * (error instanceof ModelRequestError ? error.retrySeconds : 30));
+            const message = error instanceof ModelRequestError ? error.message : 'AI 판단 결과 확인 대기';
+            const state = {day:session.date, ok:false, stage:'decision', message};
+            await observe('decision-' + market, state);
+            await observe('trading-' + market, state);
           }
-        } catch (error) {
-          planRetry.set(market, Date.now() + 1000 * (error instanceof ModelRequestError ? error.retrySeconds : 30));
-          const message = error instanceof ModelRequestError ? error.message : 'AI 판단 결과 확인 대기';
-          const state = {day:session.date, ok:false, stage:'decision', message};
-          await observe('decision-' + market, state);
-          await observe('trading-' + market, state);
-        }
+        };
+        // Sequential KIS reads may take minutes. Do not block reconciliation,
+        // account refresh or owner orders while a US shortlist is checked.
+        if(market==='US'&&mode==='paper'){
+          if(!usPlan&&usCompleted!==session.date)usPlan=decide().finally(()=>{usPlan=null;});
+        }else await decide();
       }
       if (closed || leader !== owner) return;
       // Adopted strategies' intents become candidates on their trading day, before the session sends them.
@@ -242,9 +267,12 @@ export async function startWorker(changed: () => void) {
   schedule(0);
   return async () => {
     closed = true;
+    stopping=true;
     financialStop?.abort();
     if (timer) clearTimeout(timer);
     await working;
+    await usPlan;
+    await manualPower;
     await guruRun;
     await financialRun;
     await storageRun;

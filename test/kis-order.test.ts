@@ -51,7 +51,7 @@ test('주문 응답 유실, 토큰 만료, 호출 한도에도 재전송 금지'
     await assert.rejects(client.order(us)); assert.equal(attempts,1);
   }
 });
-test('한국 미수 없는 매수수량과 미국 외화 기준 수량',async () => {
+test('한국 미수 없는 매수수량과 미국 최대주문가능수량',async () => {
   const client=replay('paper',(url,init,id) => {
     assert.equal(init.method,'GET');
     if (id === 'VTTC8908R') {
@@ -62,6 +62,47 @@ test('한국 미수 없는 매수수량과 미국 외화 기준 수량',async ()
   });
   assert.equal(await client.buyableQuantity(kr),3); assert.equal(await client.buyableQuantity(us),12);
   await assert.rejects(client.order({...kr,quantity:0}));
+});
+test('미국 장전 구매력은 환전 관련 수량을 구분하고 주문 직전 지정가로 다시 조회한다', async () => {
+  for (const mode of ['paper','live'] as const) {
+    const prices:string[]=[];
+    const client=replay(mode,(url,init,id)=>{
+      assert.equal(id,mode==='paper'?'VTTS3007R':'TTTS3007R');
+      assert.equal(init.method,'GET');
+      assert.equal(url.pathname,'/uapi/overseas-stock/v1/trading/inquire-psamount');
+      assert.equal(url.searchParams.get('ITEM_CD'),us.symbol);
+      assert.equal(url.searchParams.get('OVRS_EXCG_CD'),us.exchange);
+      prices.push(url.searchParams.get('OVRS_ORD_UNPR')!);
+      return ok({output:{tr_crcy_cd:'USD',max_ord_psbl_qty:prices.length===1?'7.99999999999999999':'0',
+        echm_af_ord_psbl_qty:'10.9',ovrs_max_ord_psbl_qty:'15',ovrs_ord_psbl_amt:'1750.25',exrt:'1450.5'}});
+    });
+    const {checkedAt,...power}=await client.usBuyingPower(us);
+    assert.equal(new Date(checkedAt).toISOString(),checkedAt);
+    assert.deepEqual(power,{quantity:7,afterExchangeQuantity:10,overseasQuantity:15,amountUsd:1750.25,exchangeRate:1450.5});
+    assert.equal(await client.buyableQuantity({...us,price:229}),0);
+    assert.deepEqual(prices,['225.81','229']);
+  }
+});
+test('미국 구매력 누락·오류를 0이나 환전 이후 수량으로 대체하지 않는다', async () => {
+  for(const invalid of [null,undefined,'',' ',false,'-2','2e3','0x10','1,000','9007199254740992']){
+    const client=replay('paper',()=>ok({output:{tr_crcy_cd:'USD',max_ord_psbl_qty:invalid,
+      ovrs_max_ord_psbl_qty:'100',echm_af_ord_psbl_qty:'90',ord_psbl_qty:'80',ovrs_ord_psbl_amt:invalid,exrt:invalid}}));
+    const power=await client.usBuyingPower(us);
+    assert.equal(power.quantity,null);
+    assert.equal(power.amountUsd,null);
+    assert.equal(power.exchangeRate,null);
+    assert.equal(await client.buyableQuantity(us),null);
+  }
+  const client=replay('paper',()=>ok({output:{tr_crcy_cd:'KRW',ovrs_ord_psbl_amt:1000,exrt:0}}));
+  const {checkedAt,...power}=await client.usBuyingPower(us);
+  assert.deepEqual(power,{quantity:null,afterExchangeQuantity:null,overseasQuantity:null,amountUsd:null,exchangeRate:null});
+  const fractional=replay('paper',()=>ok({output:{tr_crcy_cd:'USD',ovrs_ord_psbl_amt:'0',max_ord_psbl_qty:'+.5'}}));
+  const partial=await fractional.usBuyingPower(us);
+  assert.equal(partial.amountUsd,0);
+  assert.equal(partial.quantity,0);
+  await assert.rejects(client.usBuyingPower(kr));
+  await assert.rejects(client.usBuyingPower({...us,side:'sell'}));
+  await assert.rejects(client.usBuyingPower({...us,price:0}));
 });
 test('명시적 업무 거절만 분류하고 미확인·충돌 응답은 대사 대상으로 유지',async () => {
   const cases = [

@@ -30,6 +30,7 @@ import { credentials, demoEnabled, mode, port, secAgentOf } from './config.ts';
 import { audit } from './snapshot.ts';
 import { dropSharedSnapshot, resetFingerprint, sharedSnapshot, snapshotChanged } from './snapshot-feed.ts';
 import { runAction, startWorker } from './service.ts';
+import { requestUsPower } from './worker.ts';
 import { publishedLabReports } from './report-store.ts';
 import { labDesk } from './lab-desk.ts';
 import { startReportWorker } from './report-worker.ts';
@@ -609,6 +610,12 @@ const server = http.createServer(async (req, res) => {
       const saved = await saveReportPolicy(await body(req, 128 * 1024));
       changed();
       return reply(res, 200, {...saved, formats:reportFormats, maxLength:reportPromptLimit});
+    }
+    if(path==='/api/strategy/US/power'){
+      if(!authorized(token,'owner')||mode!=='paper')return reply(res,403,{error:'모의계좌 오너만 사용할 수 있습니다.'});
+      if(method!=='POST')return reply(res,405,{error:'지원하지 않는 요청 방식입니다.'});
+      await body(req,1024);
+      return reply(res,200,{started:requestUsPower(changed)});
     }
     const strategyRoute = /^\/api\/strategy\/(KR|US)(?:\/(preview|test))?$/.exec(path ?? '');
     if (strategyRoute) {

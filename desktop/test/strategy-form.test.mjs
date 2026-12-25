@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {toForm, parseForm, scoringForm, defaultScoring} from "../src/strategy-form.ts";
+import {toForm, parseForm, scoringForm, defaultScoring, usSharesLine} from "../src/strategy-form.ts";
+
+test("USD 0, KIS 확인 수량과 환전 후 참고 수량을 구분하고 누락은 0주로 표시하지 않는다", () => {
+  assert.equal(usSharesLine({estimatedCashShares:0,brokerBuyableShares:3,afterExchangeShares:7}),
+    "KIS 매수 가능 3주 · 환전 후 참고 7주 · 달러만 0주");
+  assert.equal(usSharesLine({estimatedCashShares:0}), "KIS 매수 가능 미확인 · 환전 후 참고 미확인 · 달러만 0주");
+  assert.equal(usSharesLine({estimatedCashShares:null,brokerBuyableShares:0,afterExchangeShares:4}),
+    "KIS 매수 가능 0주 · 환전 후 참고 4주 · 달러만 미확인");
+});
 
 const saved = {
   limit: 40, ranking: "abs_change", preferHeld: true, maxAgeDays: 8, minChangePct: null, maxChangePct: null, minVolume: null,

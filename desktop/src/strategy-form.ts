@@ -54,8 +54,10 @@ export type Preview = {
   input: {
     market: StrategyMarket; day: string; coverage: {recent: number; total: number};
     selection?: Scoring<number> & {eligible: number; coverage: Record<Factor, number>};
+    buyingPower?: {verified?: number; total?: number; budgetUsd?: number | null};
     inputs: {ref: string; symbol: string; company: string; changePct: number; volume: number | null; held: number | null;
       selection?: {score: number; factors: Record<Factor, number | null>};
+      brokerBuyableShares?: number | null; afterExchangeShares?: number | null; buyingPowerCheckedAt?: string | null;
       estimatedCashShares: number | null; closeDay?: string; buyAllowed?: false; risk?: string[]}[];
     news: {id: string; title: string}[];
     feedback?: FeedbackSummary;
@@ -63,6 +65,11 @@ export type Preview = {
   riskRule?: {heldSymbols: number; disclosuresFetchedAt: string | null} | null;
 };
 export type FeedbackStats = {count: number; fillRate: number | null; avg1dPct?: number | null; avg5dPct?: number | null; avg20dPct?: number | null; hit5dPct?: number | null};
+export const shares = (n: number | null | undefined) => n == null ? "미확인" : n.toLocaleString("ko-KR") + "주";
+export function usSharesLine(c: Preview["input"]["inputs"][number]) {
+  return "KIS 매수 가능 " + shares(c.brokerBuyableShares) + " · 환전 후 참고 " + shares(c.afterExchangeShares) +
+    " · 달러만 " + shares(c.estimatedCashShares);
+}
 export type FeedbackSummary = {windowDays: number; all: FeedbackStats; buy: FeedbackStats; sell: FeedbackStats};
 /** One line for the owner: how the last 90 days of pre-open decisions turned out. */
 export function feedbackLine(f: FeedbackSummary | undefined): string {
@@ -72,6 +79,7 @@ export function feedbackLine(f: FeedbackSummary | undefined): string {
     " · 5거래일 평균 " + pct(f.all.avg5dPct) + " · 5거래일 적중 " + pct(f.all.hit5dPct).replace("+", "");
 }
 export type DecisionTest = {
+  blocked?: number; excluded?: {unknown: number; quantity: number; budget: number};
   market: StrategyMarket; day: string; model: string; simulated: boolean; feedbackUsed?: string;
   holdReasons?: { buy: string; sell: string };
   aiGate?: { status: "insufficient" | "ok" | "reduced" | "stopped"; reason: string };

@@ -407,9 +407,10 @@ function Dashboard({
     setError("");
     setNotice("");
     try {
-      await request(session.base, path, session.token, payload);
+      const response = await request<{started?: boolean} | undefined>(session.base, path, session.token, payload);
       if (path === "/api/report") setArchiveRevision((v) => v + 1);
-      setNotice(message);
+      setNotice(path === "/api/strategy/US/power" && !response?.started ?
+        "이미 조회 중이거나 KIS 연결 대기 중입니다. 1분 후 다시 시도하세요." : message);
       watcher.current?.refresh();
     } catch (e) {
       failure(e);
@@ -530,7 +531,11 @@ function Dashboard({
     performance.filter((point) => point.valueKrw != null).length >= 2;
   const home = data && (
     <>
-      <AutomationStatus status={data.automation} />
+      <AutomationStatus status={data.automation}
+        powerAction={data.mode === "paper" && data.canManageStrategy === true ? {
+          busy,
+          onCheck: () => { void mutate("/api/strategy/US/power", {}, "미국 후보의 KIS 매수 가능 수량을 조회합니다."); },
+        } : undefined} />
       <View style={[s.duo, compact && s.stacked]}>
         <View style={[s.feature, s.flex]}>
           <Text style={s.peek}>원화 환산 평가액</Text>

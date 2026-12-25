@@ -9,6 +9,26 @@ const US_PRICE = '/uapi/overseas-price/v1/quotations/';
 const codes = { NASD:'NAS', NYSE:'NYS', AMEX:'AMS' } as const;
 const indexCodes = { KOSPI:'0001', KOSDAQ:'1001', NASDAQ:'COMP', DOW:'.DJI', SP500:'SPX' };
 export type IndexSymbol = keyof typeof indexCodes;
+export type UsBuyingPower = {
+  quantity: number|null;
+  afterExchangeQuantity: number|null;
+  overseasQuantity: number|null;
+  amountUsd: number|null;
+  exchangeRate: number|null;
+  checkedAt: string;
+};
+
+function nonnegative(value: unknown): number|null {
+  const n = number(value);
+  return n !== null && n >= 0 && n <= Number.MAX_SAFE_INTEGER ? n : null;
+}
+function wholeShares(value: unknown): number|null {
+  const n = nonnegative(value);
+  if (n === null) return null;
+  if (n < 1) return 0;
+  // Truncate decimal strings before floating-point rounding can add a share.
+  return typeof value === 'string' ? Number(value.trim().split('.')[0]) : Math.floor(n);
+}
 
 export function exchangeCode(exchange?: string): UsExchange {
   if (!exchange || !Object.hasOwn(codes, exchange)) throw new Error('미국 거래소 코드 확인 필요');
@@ -152,16 +172,34 @@ export class KisClient implements BrokerGateway {
   stream(items: Instrument[], onQuote:(quote:Quote)=>void, signal:AbortSignal) {
     return streamTrades(this.http, items, onQuote, signal);
   }
-  async buyableQuantity(req: OrderRequest): Promise<number|null> {
+  async usBuyingPower(req: OrderRequest): Promise<UsBuyingPower> {
     validateOrder(req);
-    if (req.side !== 'buy') throw new Error('매수 주문 기준 조회 필요');
-    const h = this.http, kr = req.market === 'KR';
-    const {body} = kr ? await h.request(KR+'trading/inquire-psbl-order',h.id('TTTC8908R','VTTC8908R'),{
-      ...h.account,PDNO:req.symbol,ORD_UNPR:String(req.price),ORD_DVSN:'00',CMA_EVLU_AMT_ICLD_YN:'N',OVRS_ICLD_YN:'N',
-    }) : await h.request(US+'trading/inquire-psamount',h.id('TTTS3007R','VTTS3007R'),{
+    if (req.market !== 'US' || req.side !== 'buy') throw new Error('미국 매수 주문 기준 조회 필요');
+    const h = this.http;
+    const {body} = await h.request(US+'trading/inquire-psamount',h.id('TTTS3007R','VTTS3007R'),{
       ...h.account,OVRS_EXCG_CD:exchangeCode(req.exchange),OVRS_ORD_UNPR:String(req.price),ITEM_CD:req.symbol,
     });
-    const amount = number(object(body.output)[kr ? 'nrcvb_buy_qty':'max_ord_psbl_qty']);
+    const row = object(body.output);
+    const rate = nonnegative(row.exrt);
+    return {
+      quantity:wholeShares(row.max_ord_psbl_qty),
+      afterExchangeQuantity:wholeShares(row.echm_af_ord_psbl_qty),
+      overseasQuantity:wholeShares(row.ovrs_max_ord_psbl_qty),
+      amountUsd:string(row.tr_crcy_cd) === 'USD' ? nonnegative(row.ovrs_ord_psbl_amt) : null,
+      exchangeRate:rate !== null && rate > 0 ? rate : null,
+      checkedAt:new Date().toISOString(),
+    };
+  }
+  async buyableQuantity(req: OrderRequest): Promise<number|null> {
+    // Never reuse a planning snapshot or substitute an indicative FX quantity.
+    if (req.market === 'US') return (await this.usBuyingPower(req)).quantity;
+    validateOrder(req);
+    if (req.side !== 'buy') throw new Error('매수 주문 기준 조회 필요');
+    const h = this.http;
+    const {body} = await h.request(KR+'trading/inquire-psbl-order',h.id('TTTC8908R','VTTC8908R'),{
+      ...h.account,PDNO:req.symbol,ORD_UNPR:String(req.price),ORD_DVSN:'00',CMA_EVLU_AMT_ICLD_YN:'N',OVRS_ICLD_YN:'N',
+    });
+    const amount = number(object(body.output).nrcvb_buy_qty);
     return amount !== null && amount >= 0 && Number.isSafeInteger(Math.floor(amount)) ? Math.floor(amount) : null;
   }
   async order(req: OrderRequest): Promise<OrderReceipt> {

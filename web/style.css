@@ -755,6 +755,7 @@ dialog::backdrop {
   max-height: 24rem;
   margin: 10px 0;
 }
+#strategyPreview td small { display:block; margin-top:3px; font-size:12px; }
 #strategyPreview details {
   margin-top: 16px;
 }

@@ -189,7 +189,7 @@ function start(){
     '<div class="line row"><span class="sub" id="changes">측정 중 · 정정 0회</span><button class="primary">제출하고 시간 기록</button></div></form></div>');
   const opened=new Set();
   active={q,m,started:performance.now(),corrections:0,hidden:false,opened};
-  for(const section of app.querySelectorAll('details')){
+  for(const section of app.querySelectorAll('details[data-refs],details[data-ax]')){
     section.ontoggle=()=>{
       if(!section.open)return;
       const revealed=section.hasAttribute('data-refs')?section.dataset.refs.split(',').map(i=>refs[i]):

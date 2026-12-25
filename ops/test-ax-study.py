@@ -51,6 +51,8 @@ def check(browser, mobile):
     mode = 'ax' if mobile else 'manual'
     page.select_option('#order', mode)
     rows = [r.copy() for r in ROWS]
+    rows[0]['evidence'] = [dict(id='T-1', refs=['order:O-9'],
+        summary=json.dumps(dict(steps=[dict(step='주문', ref='order:O-9', summary='체결')])))]
     if mobile:
         rows[1].update(error='failed', answer='')
     upload(page, rows)

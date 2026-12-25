@@ -4,6 +4,11 @@ import { compareVersions, windowsOffer } from "./release-info";
 
 interface Updater extends TurboModule {
   launch(version: string, commit: string): boolean;
+  isRunning(): boolean;
+}
+
+export function updateRunning() {
+  return TurboModuleRegistry.get<Updater>("TradingDeskUpdater")?.isRunning() ?? false;
 }
 
 export async function checkUpdate() {

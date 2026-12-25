@@ -1,11 +1,10 @@
 import type pg from 'pg';
-import type { Mode } from './config.ts';
+import { automationProgress, type Controls, type OrderPath } from './automation-progress.ts';
 import { fixtureAt } from './fixture.ts';
 import { marketClock, type Session } from './market-calendar.ts';
 import type { Market } from './kis/types.ts';
 import { powerPanel,powerStateKey } from './us-power.ts';
 
-type Controls = { running: boolean; liveEnabled: boolean; halted?: boolean; mode: Mode };
 type StateRow = pg.QueryResultRow;
 type Facts = {
   market: Market; candidates: number; accepted: number; openOrders: number; unresolved: number;
@@ -30,7 +29,8 @@ export function automationSession(market: Market, now: Date) {
     }
   }
   // After the prior US close, the next US session may already be today's event in Korea.
-  const upcomingToday = current.phase === 'post' && nextOpen?.open &&
+  // Keep the just-closed US session visible through the post-close reconciliation.
+  const upcomingToday = current.phase === 'post' && current.close && +now >= Date.parse(current.close)+2*3600_000 && nextOpen?.open &&
     koDate.format(new Date(nextOpen.open)) === koDate.format(now);
   const useNext = nextOpen && ((!current.open && current.phase === 'closed') || upcomingToday);
   const session = useNext ? nextOpen! : current;
@@ -110,22 +110,33 @@ export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, 
   balance?:{cash?:{USD?:number;KRW?:number};exchangeRateUsdKrw?:number}) {
   const now = reference ?? (controls.mode === 'fixture' ? new Date(fixtureAt) : new Date());
   const sessions = {KR:automationSession('KR',now), US:automationSession('US',now)};
-  const facts = await c.query<Facts>(`
-    SELECT s.market,c.candidates,o.*,e.external,e.unclassified,r.strategy_version AS "strategyVersion"
+  const facts = await c.query<Facts & {paths:OrderPath[]}>(`
+    SELECT s.market,o.*,e.external,e.unclassified,r.strategy_version AS "strategyVersion"
     FROM (VALUES ('KR',$1::date),('US',$2::date)) AS s(market,day)
     LEFT JOIN strategy_sessions r ON r.market=s.market AND r.trading_date=s.day
-    CROSS JOIN LATERAL (SELECT count(*)::int AS candidates FROM candidates x
-      WHERE x.origin='strategy' AND x.source IS DISTINCT FROM 'adopted' AND x.market=s.market AND x.trading_date=s.day) c
     CROSS JOIN LATERAL (
-      SELECT count(*) FILTER (WHERE broker_id IS NOT NULL)::int AS accepted,
-        count(*) FILTER (WHERE status IN ('open','partial'))::int AS "openOrders",
-        count(*) FILTER (WHERE status IN ('sending','uncertain','unknown'))::int AS unresolved,
-        count(*) FILTER (WHERE status='rejected')::int AS rejected,
-        count(*) FILTER (WHERE status='not_sent')::int AS "notSent",
-        coalesce(sum(filled) FILTER (WHERE side='buy'),0)::float8 AS "buyShares",
-        coalesce(sum(filled) FILTER (WHERE side='sell'),0)::float8 AS "sellShares"
-      FROM orders x WHERE x.market=s.market AND x.trading_date=s.day
-        AND NOT EXISTS (SELECT 1 FROM candidates p WHERE p.id=x.candidate_id AND p.origin='owner_chat')
+      SELECT count(*)::int AS candidates,
+        count(x.broker_id)::int AS accepted,
+        count(*) FILTER (WHERE x.status IN ('open','partial'))::int AS "openOrders",
+        count(*) FILTER (WHERE x.status IN ('sending','uncertain','unknown'))::int AS unresolved,
+        count(*) FILTER (WHERE x.status='rejected')::int AS rejected,
+        count(*) FILTER (WHERE x.status='not_sent')::int AS "notSent",
+        coalesce(sum(x.filled) FILTER (WHERE x.side='buy'),0)::float8 AS "buyShares",
+        coalesce(sum(x.filled) FILTER (WHERE x.side='sell'),0)::float8 AS "sellShares",
+        coalesce(jsonb_agg(jsonb_build_object('id',a.id,'symbol',a.symbol,'side',a.side,'quantity',a.quantity,'gate',a.ai_gate,
+          'directed',coalesce(p.status='accepted',false) OR (x.id IS NULL AND (EXISTS(
+            SELECT 1 FROM orders d WHERE d.candidate_id=a.id AND d.owner_approved_at IS NOT NULL)
+            OR EXISTS(SELECT 1 FROM live_approvals l WHERE l.candidate_id=a.id AND l.expires_at>$3::timestamptz))),
+          'proposal',p.status,'reason',p.reason,'status',x.status,'receipt',x.broker_id IS NOT NULL,
+          'filled',coalesce(x.filled,0),'sentAt',x.created_at,'updatedAt',x.updated_at,
+          'failure',CASE WHEN x.status IN ('rejected','not_sent') THEN (
+            SELECT left(j.detail,120) FROM journal j WHERE j.order_id=x.id AND j.event IN ('거절','미전송')
+            ORDER BY j.occurred_at DESC,j.id DESC LIMIT 1) END
+        ) ORDER BY a.symbol,a.id),'[]'::jsonb) AS paths
+      FROM candidates a LEFT JOIN order_proposals p ON p.candidate_id=a.id
+      LEFT JOIN orders x ON x.candidate_id=a.id AND x.market=s.market AND x.trading_date=s.day
+        AND x.owner_approved_at IS NULL AND p.status IS DISTINCT FROM 'accepted'
+      WHERE a.market=s.market AND a.trading_date=s.day AND a.origin='strategy' AND a.source='preopen'
     ) o CROSS JOIN LATERAL (
       SELECT count(*) FILTER (WHERE classification='external')::int AS external,
         count(*) FILTER (WHERE classification='unresolved')::int AS unclassified
@@ -134,20 +145,24 @@ export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, 
         AND kis_broker_key(a.broker_id)=kis_broker_key(x.broker_id) AND a.symbol=x.symbol AND a.side=x.side AND a.quantity=x.quantity
         AND (x.limit_price IS NULL OR a.price=x.limit_price)
         AND (kis_broker_key(a.branch)=kis_broker_key(x.branch) OR a.branch IS NULL OR x.branch IS NULL))
-    ) e ORDER BY s.market`, [sessions.KR.day,sessions.US.day]);
+    ) e ORDER BY s.market`, [sessions.KR.day,sessions.US.day,now]);
   const worker = state.find(s => s.key === 'worker');
   let permission = controls.running ? '자율 주문 허용' : '자율 주문 일시중지 · 지시 주문 허용';
   if (controls.halted) permission = '비상 정지 · 모든 신규 주문 중지';
   if (controls.mode === 'live' && !controls.liveEnabled) permission = '실전 주문 비활성';
   if (controls.mode === 'fixture') permission = '합성 계좌 재생';
   const heartbeat = controls.mode === 'fixture' ? '합성 기록 기준 ' + timestamp(now) :
-    worker?.updatedAt ? '서버 작업 마지막 확인 ' + timestamp(worker.updatedAt) : '서버 작업 기록 대기';
+    worker?.updatedAt ? (+now-+new Date(worker.updatedAt)>3*60_000?'서버 작업 갱신 지연 · 마지막 확인 ':'서버 작업 마지막 확인 ')+
+      timestamp(worker.updatedAt) : '서버 작업 기록 대기';
   const scan=state.find(s=>s.key===powerStateKey)?.value;
   const day=scan&&scan.day===sessions.US.nextOpen?.slice(0,10)&&marketClock('US',now).phase==='post'
     ? scan.day : sessions.US.day;
   const review=state.find(s=>s.key==='plan-US-'+day)?.value?.powerReview;
   return {permission,heartbeat,...(controls.mode==='paper'?{usBuyingPower:powerPanel(scan,day,review,now,{
     cashKrw:balance?.cash?.KRW??null,cashUsd:balance?.cash?.USD??null,exchangeRate:balance?.exchangeRateUsdKrw??null,
-  })}:{}),markets:markets.map(m =>
-    presentMarketAutomation(facts.rows.find(r=>r.market===m)!,sessions[m],state,now))};
+  })}:{}),markets:markets.map(m => {
+    const row = facts.rows.find(r=>r.market===m)!;
+    return {...presentMarketAutomation(row,sessions[m],state,now),
+      progress:automationProgress(m,sessions[m],controls,state,row.paths,now)};
+  })};
 }

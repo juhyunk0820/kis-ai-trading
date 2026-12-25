@@ -61,6 +61,7 @@ export async function startWorker(changed: () => void) {
     try {
       await setState(key, value);
       observations.set(key, fingerprint);
+      if (key.startsWith('execution-') || key.startsWith('decision-') || key.startsWith('trading-')) changed();
     } catch {
       // An unavailable status display must not interrupt an order or change its retry policy.
       console.error('자동매매 상태 기록 대기');
@@ -180,10 +181,10 @@ export async function startWorker(changed: () => void) {
       try {
         // Directed orders (adopted signals, accepted proposals) still go out while only 자율 주문 is paused; 비상 정지 stops all.
         if (session.phase === 'open' && !controls.halted) {
-          await reconcile(gateway, market, session.date);
+          await reconcile(gateway, market, session.date, changed);
           if (!closed && leader === owner) {
             stage = 'execution';
-            const holds = await tradeSession(gateway, mode, market, session.date);
+            const holds = await tradeSession(gateway, mode, market, session.date, undefined, changed);
             await observe('execution-' + market, { day: session.date, ok: true, holds });
           }
         }
@@ -198,7 +199,7 @@ export async function startWorker(changed: () => void) {
                 )
               ).rowCount
             )
-              await reconcile(gateway, market, session.date);
+              await reconcile(gateway, market, session.date, changed);
           });
         }
       } catch {

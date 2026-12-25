@@ -15,6 +15,7 @@ const day = '2026-12-03';
 const beforeOpen = new Date(day + 'T14:00:00Z');
 const symbols = ['MISS', 'ZERO', 'OVER', 'FIRST', 'BATCH', 'PRICE', 'EXIT'];
 const key = { model: 'synthetic', apiKey: 'synthetic' };
+const state = async name => (await db.query('SELECT value FROM worker_state WHERE key=$1', [name])).rows[0]?.value;
 const holding = { market: 'US', symbol: 'EXIT', quantity: 1, availableQuantity: 1, averagePrice: 90 };
 const checked = [];
 const broker = {
@@ -30,6 +31,12 @@ const broker = {
 };
 
 async function model(_url, init) {
+  const progress = await state('planning-US');
+  assert.equal(progress.day, day);
+  assert.equal(progress.stage, 'model');
+  assert.equal(progress.shortlist, 7);
+  assert.deepEqual(progress.power, {total:7, checked:7, verified:5, buyable:4, checkedAt:beforeOpen.toISOString()});
+  assert.equal(await state('plan-US-' + day), undefined, 'the model has not responded yet');
   const input = JSON.parse(JSON.parse(init.body).input);
   const rows = Object.fromEntries(input.inputs.map(x => [x.symbol, x]));
   assert.equal(input.buyingPower.cashUsd, 0);
@@ -78,11 +85,27 @@ try {
   assert.equal(preview.input.buyingPower.budgetUsd,300);
   assert.equal(preview.input.inputs.find(x=>x.symbol==='FIRST').brokerBuyableShares,2);
   assert.equal((await snapshot()).automation.usBuyingPower.reviewed,false);
+  assert.equal(await state('planning-US'), undefined, 'desk scans and previews are not automatic progress');
   for(const table of ['orders','candidates','strategy_sessions','ai_calls'])
     assert.equal((await db.query('SELECT 1 FROM '+table)).rowCount,0);
   checked.length=0;
-  const plan = await planSession(key, 'US', day, model, broker);
+  const batches = [];
+  const plan = await planSession(key, 'US', day, model, {
+    async usBuyingPower(req) {
+      const step = await state('planning-US');
+      batches.push([step.stage, step.power.checked]);
+      return broker.usBuyingPower(req);
+    }
+  });
   assert.equal(plan.picks, 2);
+  assert.deepEqual(batches, symbols.map((_, i) => ['power', i < 5 ? 0 : 5]));
+  const committed = await state('plan-US-' + day);
+  assert.deepEqual([committed.proposedBuys, committed.proposedSells, committed.picks], [6, 1, 2]);
+  assert.deepEqual(committed.power, (await state('planning-US')).power);
+  assert.equal(committed.holdReasons, undefined);
+  assert.equal(committed.powerReview.blocked, 5);
+  for (const t of [committed.startedAt, committed.selectedAt, committed.modelStartedAt])
+    assert.equal(t, beforeOpen.toISOString());
   assert.deepEqual(checked.sort(), symbols.map(s => [s, 100]).sort());
   const candidates = await db.query(`SELECT symbol,side,quantity,price::float8 FROM candidates
     WHERE origin='strategy' AND source='preopen' ORDER BY symbol`);
@@ -92,9 +115,20 @@ try {
   ]);
   assert.equal((await db.query('SELECT 1 FROM orders')).rowCount, 0);
   const desk = (await snapshot()).automation.usBuyingPower;
+  const progress = async () => (await snapshot()).automation.markets.find(x=>x.market==='US').progress;
+  const staged = await progress();
+  assert.equal(staged.headline, '개장 대기');
+  assert.deepEqual(staged.steps.map(x=>x.key), ['selection','power','model','order','fill']);
+  assert.match(staged.steps[2].detail, /매수 6건 · 매도 1건/);
+  assert.match(staged.notes.join(' '), /서버 매수 제외 5건/);
   assert.equal(desk.blocked, 5);
   assert.equal(desk.selectedBuys, 1);
   assert.equal(desk.selectedSells, 1);
+  const manual = await refreshUsPower({async usBuyingPower() {throw Error('Manual scan unavailable');}});
+  assert.equal(manual.verified, 0);
+  assert.deepEqual(await progress(),staged);
+  assert.deepEqual((await state('plan-US-' + day)).power, committed.power);
+  assert.deepEqual((await state('planning-US')).power, committed.power);
 
   mock.timers.setTime(Date.parse(day + 'T14:31:00Z'));
   const rechecks = [], sent = [];
@@ -118,6 +152,7 @@ try {
   const purchase = async () => (await db.query("SELECT status,filled FROM orders WHERE side='buy'")).rows;
   assert.equal((await run()).power, 1);
   assert.deepEqual(sent, ['EXIT']);
+  assert.match((await progress()).notes.join(' '), /FIRST 매수 · 매수 가능 수량 부족/);
   assert.deepEqual(await purchase(), []);
   available = 2;
   await run();
@@ -128,6 +163,8 @@ try {
   await reconcile(gateway, 'US', day);
   await reconcile(gateway, 'US', day);
   assert.deepEqual(await purchase(), [{ status: 'filled', filled: 2 }]);
+  assert.match((await progress()).steps.at(-1).detail,/매수 2주 · 매도 0주/);
+  assert.match((await progress()).notes.join(' '),/FIRST 매수 · 2\/2주 체결/);
 } finally {
   mock.timers.reset();
   await db.end();

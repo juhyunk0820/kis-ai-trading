@@ -62,7 +62,8 @@ export async function snapshot() {
        ) ORDER BY j.occurred_at DESC,j.id DESC LIMIT 100`,
     );
     const state = await q('SELECT key,value,updated_at AS "updatedAt" FROM worker_state ORDER BY key');
-    const automation = await readAutomationStatus(c, {running:settings.running, liveEnabled:settings.live_enabled, halted:settings.halted, mode}, state,undefined,v?.account_details);
+    const automation = await readAutomationStatus(c, {running:settings.running, liveEnabled:settings.live_enabled,
+      autonomousLive:settings.autonomous_live, halted:settings.halted, mode}, state,undefined,v?.account_details);
     const mandate = await readMandate(c);
     const reportDelays = await q(`SELECT j.kind,j.period_date::text AS day,j.last_error AS message
       FROM daily_report_jobs j LEFT JOIN reports r ON r.id=j.id CROSS JOIN report_policy p

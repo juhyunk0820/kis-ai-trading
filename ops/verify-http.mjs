@@ -45,6 +45,11 @@ if (stage === 'production') {
   assert.equal((await endpoint('/api/report-settings',{headers})).status,403);
   assert.equal((await endpoint('/api/report-settings',{method:'POST',headers:{...headers,'content-type':'application/json'},body:'{}'})).status,403);
   assert.deepEqual(account.automation.markets.map(m => m.market), ['KR','US']);
+  const kr = account.automation.markets[0].progress;
+  assert.deepEqual(kr.steps.map(s=>s.key),['selection','model','power','order','fill']);
+  assert.equal(kr.steps[4].status,'부분 체결');
+  assert.match(kr.steps[4].detail,/매수 6주.*미체결 4주/);
+  assert.doesNotMatch(JSON.stringify(kr),/SIM-017/);
   assert.equal((await endpoint('/api/archive/questions',{headers})).status, 403);
   const archive = await (await endpoint('/api/archive/reports',{headers})).json();
   assert.ok(archive.categories.length && Array.isArray(archive.items));

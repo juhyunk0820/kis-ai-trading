@@ -37,7 +37,7 @@ try {
     cashCurrency: 'USD', includesKrwConversion: false, brokerQuantity: 'unverified',
   });
   assert.match(preview.instructions, /USD 예수금/);
-  assert.match(preview.instructions, /holdReasons/);
+  assert.match(preview.instructions, /holdReasons\.buy.+holdReasons\.sell/);
   assert.deepEqual(preview.input.articles.map(a => [a.id,a.source,a.symbols]), [['SBH-older','SBHNews',['TEST']]]);
   const key = { model: 'local-model', apiKey: 'local-synthetic' };
   const expectedPick = { ref: 'S1', side: 'buy', quantity: 1, limitPct: 0, reason: '합성 판정' };
@@ -180,6 +180,16 @@ try {
   const filtered=await previewStrategy('US',{...liquid,rules:[{field:'close',op:'lt',value:120}]});
   assert.equal(filtered.input.inputs[0].symbol,'TEST');
   assert.equal(filtered.input.selection.eligible,1);
+  // A sell-only decision still explains why buying was skipped, regardless of stray model text on the sell side.
+  mock.timers.setTime(+new Date('2026-12-04T12:00Z'));
+  await db.query("INSERT INTO valuations(as_of,holdings,account_details) VALUES ('2026-12-04T11:59Z',$1,$2)",
+    [JSON.stringify([{market:'US',symbol:'ZZZ',quantity:1}]), JSON.stringify({cash:{USD:0}})]);
+  const next = await previewStrategy('US', revised.settings);
+  const sale = {...expectedPick, side:'sell'};
+  assert.deepEqual(await planSession(key, 'US', next.day, reply([sale], '', reasons, next)), {picks:1});
+  const salePlan = (await db.query('SELECT value FROM worker_state WHERE key=$1', ['plan-US-' + next.day])).rows[0].value;
+  assert.deepEqual([salePlan.proposedBuys, salePlan.proposedSells], [0,1]);
+  assert.deepEqual(salePlan.holdReasons, {buy:reasons.buy, sell:''});
 } finally {
   mock.timers.reset();
   await db.end();

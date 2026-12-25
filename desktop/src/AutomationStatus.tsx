@@ -69,6 +69,52 @@ function PowerPanel({p, action}: {p: UsBuyingPower; action: CheckAction}) {
   </View>;
 }
 
+const tones = {
+  waiting: theme.muted, running: theme.mint, done: theme.mint, held: theme.focus, attention: theme.danger,
+};
+type Progress = {
+  headline: string;
+  tone: keyof typeof tones;
+  steps: {key: string; label: string; status: string; tone: keyof typeof tones; detail: string; at: string | null}[];
+  notes: string[];
+};
+// The US trading day can span two Korean calendar dates.
+const stepTime = new Intl.DateTimeFormat("ko-KR", {
+  month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false, timeZone:"Asia/Seoul",
+});
+
+function Timeline({progress}: {progress: Progress}) {
+  return <>
+    <Text style={[s.decision, {color: tones[progress.tone]}]}>{progress.headline}</Text>
+    <View>
+      {progress.steps.map((step, i) => {
+        const color = tones[step.tone];
+        const last = i === progress.steps.length - 1;
+        return <View key={step.key} style={s.step}>
+          <View style={s.rail}>
+            <View style={[s.stem, {height:5}, i === 0 && {backgroundColor:"transparent"}]} />
+            <View style={[s.dot, {borderColor:color},
+              step.tone !== "waiting" && step.tone !== "running" && {backgroundColor:color}]}>
+              {step.tone === "running" && <View style={s.runningDot} />}
+            </View>
+            {!last && <View style={[s.stem, {flexGrow:1}]} />}
+          </View>
+          <View style={[s.stepBody, !last && {paddingBottom:10}]}>
+            <View style={s.stepHead}>
+              <Text style={s.stepName}>{step.label}</Text>
+              <Text style={[s.stepStatus, {color}]}>{step.status}</Text>
+              {step.at && Number.isFinite(Date.parse(step.at)) ?
+                <Text style={s.stepAt}>{stepTime.format(new Date(step.at))} KST</Text> : null}
+            </View>
+            {step.detail ? <Text selectable style={s.stepDetail}>{step.detail}</Text> : null}
+          </View>
+        </View>;
+      })}
+    </View>
+    {progress.notes.map((line,i) => <Text selectable key={i} style={s.metric}>{line}</Text>)}
+  </>;
+}
+
 export type AutomationView = {
   usBuyingPower?: UsBuyingPower | null;
   permission: string;
@@ -84,6 +130,7 @@ export type AutomationView = {
     sellShares: number;
     schedule: string;
     details: string[];
+    progress?: Progress;
   }[];
 };
 
@@ -94,13 +141,15 @@ export function AutomationStatus({status, powerAction}:{status?: AutomationView;
     <View style={s.markets}>{status.markets.map(m => <View key={m.market} style={s.card}>
       <View style={s.head}><Text style={[s.heading, s.marketName]}>{m.market === "KR" ? "국내" : "미국"}</Text>
         <Text style={s.note}>{m.day} · {m.phase}</Text></View>
-      <Text style={s.decision}>{m.decision}</Text>
-      <View style={s.head}><Text style={s.metric}>선정 후보 {m.candidates}종목</Text>
-        <Text style={s.metric}>자동 주문 접수 {m.accepted}건</Text></View>
-      <View style={s.head}><Text style={s.metric}>매수 체결 {m.buyShares}주</Text>
-        <Text style={s.metric}>매도 체결 {m.sellShares}주</Text></View>
-      {m.details.map(line => <Text key={line} style={s.note}>{line}</Text>)}
-      <Text style={s.schedule}>{m.schedule}</Text>
+      {m.progress ? <Timeline progress={m.progress} /> : <>
+        <Text style={s.decision}>{m.decision}</Text>
+        <View style={s.head}><Text style={s.metric}>선정 후보 {m.candidates}종목</Text>
+          <Text style={s.metric}>자동 주문 접수 {m.accepted}건</Text></View>
+        <View style={s.head}><Text style={s.metric}>매수 체결 {m.buyShares}주</Text>
+          <Text style={s.metric}>매도 체결 {m.sellShares}주</Text></View>
+        {m.details.map(line => <Text key={line} style={s.note}>{line}</Text>)}
+      </>}
+      <View style={s.schedule}><Text style={s.scheduleText}>{m.schedule}</Text></View>
     </View>)}</View>
     {powerAction && status.usBuyingPower && <PowerPanel key={status.usBuyingPower.day} p={status.usBuyingPower} action={powerAction} />}
   </Box>;
@@ -112,12 +161,24 @@ const s=StyleSheet.create({
   powerItem:{borderTopWidth:1,borderColor:theme.border,paddingTop:6,gap:3},
   head:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",columnGap:12,rowGap:3},
   markets:{flexDirection:"row",flexWrap:"wrap",gap:9},
-  card:{flexGrow:1,flexBasis:260,minWidth:0,padding:11,gap:6,borderWidth:1,borderColor:theme.border,borderRadius:6},
+  card:{flexGrow:1,flexBasis:290,minWidth:0,padding:12,gap:8,borderWidth:1,borderColor:theme.border,borderRadius:6},
   heading:{color:theme.text,fontSize:16,fontWeight:"700"},
   // Windows measured the bold market name too narrow and cut "국내" to "국"; keep it from shrinking.
   marketName:{flexShrink:0,minWidth:40},
   decision:{color:theme.mint,fontSize:15,fontWeight:"700"},
+  step:{flexDirection:"row",columnGap:10},
+  rail:{width:11,alignItems:"center"},
+  dot:{width:11,height:11,borderRadius:6,borderWidth:1,alignItems:"center",justifyContent:"center"},
+  runningDot:{width:5,height:5,borderRadius:3,backgroundColor:theme.mint},
+  stem:{width:1,backgroundColor:theme.border},
+  stepBody:{flex:1,minWidth:0,gap:1},
+  stepHead:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",columnGap:9,rowGap:1},
+  stepName:{fontSize:14,lineHeight:21,color:theme.text,fontWeight:"700",paddingRight:2},
+  stepStatus:{fontSize:13,fontWeight:"600",flexShrink:1},
+  stepAt:{color:theme.muted,fontSize:12,marginLeft:"auto"},
+  stepDetail:{color:theme.muted,fontSize:13,lineHeight:19},
   metric:{color:theme.text,fontSize:14},
   note:{color:theme.muted,fontSize:13},
-  schedule:{color:theme.muted,fontSize:12,marginTop:2},
+  schedule:{marginTop:"auto",paddingTop:9,borderTopWidth:1,borderColor:theme.border},
+  scheduleText:{color:theme.muted,fontSize:12},
 });

@@ -58,7 +58,9 @@ try {
     modelCalls++;
     assert.equal(url,'https://api.openai.com/v1/responses');
     const request=JSON.parse(init.body), input=JSON.parse(request.input);
-    assert.equal(request.instructions,kr2.settings.prompt+'\n\n오너가 지정한 추가 고려사항\n현금 범위만 고려');
+    assert.ok(request.instructions.startsWith(kr2.settings.prompt+'\n\n오너가 지정한 추가 고려사항\n현금 범위만 고려\n'));
+    assert.match(request.instructions,/holdReasons\.buy.+holdReasons\.sell/);
+    assert.deepEqual(request.text.format.schema.properties.holdReasons.required,['buy','sell']);
     assert.equal(request.text.format.strict,true);assert.equal(input.inputs.length,1);
     assert.equal(input.inputs[0].symbol,'005930');assert.equal(input.inputs[0].estimatedCashShares,10);
     const picks=[{ref:input.inputs[0].ref,side:'buy',quantity:4,limitPct:0,reason:'합성 일봉 두 개 확인'}];

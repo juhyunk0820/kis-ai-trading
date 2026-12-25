@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { db, initDb } from '../../src/db.ts';
 import { getStrategy } from '../../src/strategy-settings.ts';
-import { previewStrategy, testStrategyDecision } from '../../src/strategy.ts';
+import { planSession, previewStrategy, testStrategyDecision } from '../../src/strategy.ts';
 import { collectDisclosures, riskFlags, saveDisclosures } from '../../src/dart.ts';
 
 assert.equal(process.env.APP_MODE, 'paper');
@@ -18,6 +18,20 @@ try {
     ('KR','000001','KOSPI','횡령 회사'),('KR','000002','KOSDAQ','지난 CB 회사'),('KR','000003','KOSPI','깨끗한 회사'),
     ('KR','000004','KOSDAQ','관리 보유 회사')`);
   await db.query(`INSERT INTO instrument_meta(market,symbol,administrative) VALUES('KR','000004',true)`);
+  const key = {model:'synthetic', apiKey:'synthetic'};
+  const state = async () => (await db.query("SELECT value,updated_at FROM worker_state WHERE key='planning-KR'")).rows[0];
+  let events = 0;
+  const run = fetcher => planSession(key, 'KR', '2026-12-04', fetcher, undefined, () => true, () => { events++; });
+  const empty = await run();
+  assert.match(empty.waiting, /후보가 없습니다/);
+  const first = await state();
+  assert.equal(first.value.waiting, empty.waiting);
+  assert.equal(first.value.failedStage, 'selection');
+  assert.equal(first.value.shortlist, 0);
+  const before = events;
+  assert.deepEqual(await run(), empty);
+  assert.deepEqual(await state(), first, 'repeated empty-screening retries must not rewrite progress');
+  assert.equal(events, before);
   await db.query(`INSERT INTO daily_prices(market,symbol,day,close,volume)
     SELECT 'KR',s,d::date,c,100 FROM (VALUES
       ('000001','2026-12-02',100),('000001','2026-12-03',101),('000002','2026-12-02',50),('000002','2026-12-03',52),
@@ -65,6 +79,18 @@ try {
   assert.equal(fb.sell.avg1dPct, 2); assert.equal(fb.currentStrategy.version, 1);
   assert.deepEqual(fb.recent.map(r => [r.symbol, r.fill]), [['000002', 'none'], ['000003', 'all']]);
   assert.match(preview.instructions, /buyAllowed/); assert.match(preview.instructions, /feedback/);
+  assert.match(preview.instructions, /holdReasons\.buy.+holdReasons\.sell/);
+  const reasons = {buy:'매수 신호가 약함', sell:'매도 근거가 부족함'};
+  const heldResult = await testStrategyDecision('KR', settings, key, async (_, init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(body.instructions, preview.instructions);
+    assert.ok(body.text.format.schema.required.includes('holdReasons'));
+    assert.deepEqual(body.text.format.schema.properties.holdReasons.required, ['buy', 'sell']);
+    return Response.json({status:'completed', output:[{type:'message', content:[
+      {type:'output_text', text:JSON.stringify({picks:[], holdReasons:reasons, feedbackUsed:''})}
+    ]}]});
+  });
+  assert.deepEqual(heldResult.holdReasons, reasons);
 
   const ref = (s) => preview.input.inputs.find(x => x.symbol === s).ref;
   const picks = [
@@ -77,6 +103,32 @@ try {
   assert.deepEqual(result.picks.map(p => p.symbol), ['000003']);
   assert.equal(result.feedbackUsed, '지난 매수 성과를 보고 근거를 더 엄격히 봤다.');
   assert.match(preview.instructions, /feedbackUsed/);
+  assert.deepEqual(await state(), first, 'a preview and a model test do not advance the automatic run');
+  await assert.rejects(run(async () => {
+    const current = (await state()).value;
+    assert.equal(current.stage, 'model');
+    assert.equal(current.shortlist, 3);
+    assert.equal(current.power, undefined, 'KR has no US pre-open power scan');
+    assert.deepEqual(current.estimate, {total:3, known:3, buyable:3});
+    throw Error('private provider details');
+  }), /private provider details/);
+  const failed = (await state()).value;
+  assert.equal(failed.stage, 'failed');
+  assert.equal(failed.failedStage, 'model');
+  assert.doesNotMatch(JSON.stringify(failed), /private provider details|synthetic/);
+  // A monitoring-only write failure must not cancel the decision or produce duplicate calls on retry.
+  await db.query("ALTER TABLE worker_state ADD CONSTRAINT simulate_outage CHECK (key <> 'planning-KR') NOT VALID");
+  assert.deepEqual(await run(async () => Response.json({
+    status: 'completed', output: [{ type:'message', content:[{ type:'output_text', text:JSON.stringify({picks, holdReasons:reasons}) }] }],
+  })), {picks:1});
+  const marker = (await db.query("SELECT value FROM worker_state WHERE key='plan-KR-2026-12-04'")).rows[0].value;
+  assert.deepEqual([marker.proposedBuys, marker.proposedSells, marker.riskBlocked, marker.picks], [2, 0, 1, 1]);
+  assert.deepEqual(marker.holdReasons, {buy:'', sell:reasons.sell}, 'a risk exclusion is not a model hold');
+  assert.deepEqual(marker.estimate, {total:3, known:3, buyable:3});
+  assert.equal(marker.power, undefined);
+  const complete = events;
+  assert.equal(await run(), undefined);
+  assert.equal(events, complete);
 
   // An intraday filing reaches the order-time check.
   await saveDisclosures('20261204', [filing('20261204000001', '000003', '조회공시요구(현저한시황변동)', '2026-12-04')]);

@@ -47,13 +47,13 @@ function summarize(day:string, cash:Cash, items:Item[], total:number, checking:b
 }
 
 export async function scanPower(gateway:PowerGateway, day:string, rows:Stock[], cash:Cash,
-  active=()=>true, changed=()=>{}) {
+  active=()=>true, changed:(scan:PowerScan)=>void|Promise<void>=()=>{}) {
   const items:Item[]=[];
   const publish=async(checking:boolean)=>{
     if(!active())throw Error('구매력 조회 중단');
     const value=summarize(day,cash,items,rows.length,checking);
     await setState(powerStateKey,value);
-    changed();
+    await changed(value);
     return value;
   };
   const started=Date.now();

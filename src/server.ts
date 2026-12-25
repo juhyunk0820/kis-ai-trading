@@ -71,8 +71,10 @@ function changed() {
 // The worker and report loops call this after every turn. Screens reload only when what they show changed (src/snapshot-feed.ts).
 let workerCheck: NodeJS.Timeout | undefined;
 let checking = false;
+let checkAgain = false;
 function workerChanged() {
-  if (workerCheck || checking) return;
+  if (checking) { checkAgain = true; return; }
+  if (workerCheck) return;
   workerCheck = setTimeout(() => {
     workerCheck = undefined;
     if (!peers.size) { resetFingerprint(); return; }
@@ -80,7 +82,11 @@ function workerChanged() {
     snapshotChanged()
       .then((yes) => { if (yes) notify(); })
       .catch(() => notify())
-      .finally(() => { checking = false; });
+      .finally(() => {
+        checking = false;
+        // An order can be acknowledged or filled while the prior snapshot is still being read.
+        if (checkAgain) { checkAgain = false; workerChanged(); }
+      });
   }, 200);
 }
 function reply(res: ServerResponse, code: number, body: unknown) {

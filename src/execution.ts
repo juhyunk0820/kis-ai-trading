@@ -3,6 +3,7 @@ import { recordExternal } from './external-orders.ts';
 import { randomUUID } from 'node:crypto';
 import { db, transaction } from './db.ts';
 import { marketClock } from './market-calendar.ts';
+import { setState } from './market-data.ts';
 import { limitPrice } from './strategy.ts';
 import type { BrokerGateway, BrokerOrder, Market, OrderRequest } from './kis/types.ts';
 import { riskFlags } from './dart.ts';
@@ -12,6 +13,47 @@ export type ExecutionGateway=BrokerGateway & {
   paperUsOutstanding?:()=>Promise<BrokerOrder[]|undefined>;
 };
 type Intent=OrderRequest & {id:string;tradingDate:string;exchange:string};
+type PowerResult = 'sufficient' | 'insufficient' | 'unknown';
+type CheckStatus = 'paused' | 'aigate' | 'risk' | 'mandate' | 'invalid' | 'power' | 'quote' |
+  'blocked' | 'closed' | 'submitted' | 'rejected' | 'uncertain' | 'error' | 'checking' | 'sending';
+type CheckObserver = (status:CheckStatus, power?:PowerResult, detail?:string) => void;
+export type PreflightItem = {
+  symbol:string; side:Intent['side']; status:CheckStatus; power?:PowerResult; detail?:string; at:string; checkedAt?:string;
+};
+
+// A single worker owns the session. Keep the latest result per candidate, including orders
+// no longer visited on the next tick. Queue display writes outside the quote/claim deadline.
+function preflightLog(market:Market, day:string, prior:{day:string;items:Record<string,PreflightItem>}|null,
+  clock:()=>Date, changed?:()=>void) {
+  let items = prior?.day === day ? prior.items ?? {} : {};
+  let tail = Promise.resolve();
+  function track({id,symbol,side}:Intent):CheckObserver {
+    let power:PowerResult|undefined;
+    let checkedAt:string|undefined;
+    const save:CheckObserver = (status,result,detail) => {
+      // The KIS response and the later receipt are different moments. A thrown query has no response time.
+      const measured = result ? clock().toISOString() : undefined;
+      if (result) { power = result; checkedAt = measured; }
+      if (status === 'error' && !power) power = 'unknown';
+      const last = items[id];
+      // A retry must not make the same hold flash back to "checking" each worker cycle.
+      if (status === 'checking' && last && ['power','quote','blocked','error'].includes(last.status) &&
+          (!power || power === last.power)) return;
+      if (last?.status === status && last.power === power && last.detail === detail) return;
+      const at = measured ?? clock().toISOString();
+      const value = {day,items:{...items,[id]:{symbol,side,status,power,detail,at,checkedAt}}};
+      items = value.items;
+      tail = tail.then(async () => {
+        await setState('preflight-' + market, value);
+        changed?.();
+      }).catch(() => { console.error('주문 전 점검 상태 기록 대기'); });
+    };
+    return (...args) => {
+      try { save(...args); } catch { console.error('주문 전 점검 표시 대기'); }
+    };
+  }
+  return {track, flush:() => tail};
+}
 export function newFill(previous:number,orderSize:number,incoming:BrokerOrder){
   if(!Number.isInteger(incoming.filledQuantity)||incoming.filledQuantity<previous||incoming.filledQuantity>orderSize||incoming.orderedQuantity!==orderSize)return null;
   if(incoming.status==='filled'&&incoming.filledQuantity!==orderSize)return null;
@@ -40,7 +82,7 @@ function reviewReason(o:PriorOrder,ymd:string,history:BrokerOrder[],current:Brok
     return '이력과 현재 미체결 수량 불일치';
   return null;
 }
-export async function reconcile(gw:ExecutionGateway,market:Market,day:string){
+export async function reconcile(gw:ExecutionGateway,market:Market,day:string,changed?:()=>void){
   const pending=(await db.query("SELECT DISTINCT trading_date::text AS day FROM orders WHERE market=$1 AND status IN ('sending','uncertain','open','partial','unknown')",[market])).rows;
   const dates=[...new Set([day,...pending.map(r=>String(r.day))])];
   const current=market==='US'&&dates.some(d=>d<day)&&gw.paperUsOutstanding
@@ -57,7 +99,7 @@ export async function reconcile(gw:ExecutionGateway,market:Market,day:string){
     const warnings=new Map(prior.map(o=>[o.id,reviewReason(o,ymd,captured,current??null)]));
     for(const row of captured){
       if(row.market!==market||row.tradingDate.replaceAll('-','')!==ymd||!row.brokerOrderId)continue;
-      await transaction(async c=>{
+      const updated=await transaction(async c=>{
         const found=await c.query(`SELECT * FROM orders WHERE market=$1 AND trading_date=$2 AND kis_broker_key(broker_id)=kis_broker_key($3) AND
           (branch IS NULL OR $4::text IS NULL OR kis_broker_key(branch)=kis_broker_key($4)) FOR UPDATE`,[market,date,row.brokerOrderId,row.branch]);
         if(found.rowCount===0){
@@ -79,7 +121,11 @@ export async function reconcile(gw:ExecutionGateway,market:Market,day:string){
         if(o.status==='partial'&&row.status==='open')return;
         await c.query('UPDATE orders SET status=$2,filled=$3,filled_amount=$4,updated_at=now() WHERE id=$1',[o.id,status,delta.filled,amount]);
         if(!reason)await c.query('INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),$3,$4) ON CONFLICT(event_key) DO UPDATE SET detail=excluded.detail',[o.id+'-'+status+'-'+delta.filled,o.id,status,'누적 '+delta.filled+'/'+o.quantity+'주 · 체결대금 '+(amount??'미제공')]);
+        return true;
       });
+      if(updated) {
+        try { changed?.(); } catch { console.error('주문 대사 알림 대기'); }
+      }
     }
     for(const [id,reason] of warnings){
       if(!reason||reviewed.has(id))continue;
@@ -94,23 +140,32 @@ export async function reconcile(gw:ExecutionGateway,market:Market,day:string){
     }
   }
 }
-export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',intent:Intent,clock=()=>new Date()){
+export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',intent:Intent,clock=()=>new Date(),record?:CheckObserver){
   if(!['KR','US'].includes(intent.market)||!['buy','sell'].includes(intent.side)||!Number.isSafeInteger(intent.quantity)||
     intent.quantity<1||intent.quantity>2147483647||!Number.isFinite(intent.price)||intent.price<=0||
     !/^\d+(?:\.\d{1,8})?$/.test(String(intent.price))||(intent.market==='KR'&&!Number.isSafeInteger(intent.price))||
     limitPrice(intent.market,intent.price,0,intent.side)!==intent.price)return 'invalid';
   if(!fitsSession(intent.market,intent.tradingDate,clock()))return 'closed';
   let costBasis:number|null=null;
+  record?.('checking');
   if(intent.side==='buy'){
     const qty=await gw.buyableQuantity(intent);
-    if(qty===null||!Number.isSafeInteger(qty)||qty<intent.quantity)return 'power';
+    if(qty===null||!Number.isSafeInteger(qty)||qty<intent.quantity){
+      record?.('power',qty!==null&&Number.isSafeInteger(qty)&&qty>=0?'insufficient':'unknown');
+      return 'power';
+    }
   }else{
     const a=await gw.balances();
-    if(a.mode!==account)return 'power';
+    if(a.mode!==account){record?.('power','unknown');return 'power';}
     const h=a.holdings.find(h=>h.market===intent.market&&h.symbol===intent.symbol);
     costBasis=h?.averagePrice??null;
-    if(!h||h.availableQuantity===null||!Number.isFinite(h.availableQuantity)||h.availableQuantity<intent.quantity)return 'power';
+    const qty=h?.availableQuantity;
+    if(qty==null||!Number.isFinite(qty)||qty<intent.quantity){
+      record?.('power',qty!=null&&Number.isFinite(qty)&&qty>=0?'insufficient':'unknown');
+      return 'power';
+    }
   }
+  record?.('checking','sufficient');
   const requested=clock();
   if(!fitsSession(intent.market,intent.tradingDate,requested))return 'closed';
   const quoted=await gw.quote(intent.market,intent.symbol,intent.exchange);
@@ -129,28 +184,33 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
   const stop=review(clock());
   if(stop)return stop;
   const attempt='O-'+randomUUID();
+  // Publish only fixed labels after the claim has finished. The lock never waits for the display.
+  let blockedDetail:string|undefined;
+  const block = (reason:string) => { blockedDetail=reason; return false as const; };
   const claim=await transaction(async c=>{
     const controls=(await c.query('SELECT running,live_enabled,halted,autonomous_live FROM settings FOR UPDATE')).rows[0];
     // 비상 정지 stops every new order; the 자율 주문 pause only stops orders no person set.
-    if(controls.halted||(account==='live'&&!controls.live_enabled))return false;
-    if(review(clock()))return false;
-    if((await c.query("SELECT 1 FROM orders WHERE status IN ('sending','uncertain') LIMIT 1")).rowCount)return false;
+    if(controls.halted||(account==='live'&&!controls.live_enabled))return block(controls.halted?'비상 정지':'실전 주문 비활성');
+    const stopped=review(clock());
+    if(stopped)return block(stopped==='closed'?'정규장 종료':'주문 직전 시세 확인시간 경과');
+    if((await c.query("SELECT 1 FROM orders WHERE status IN ('sending','uncertain') LIMIT 1")).rowCount)
+      return block('앞선 주문의 전송 결과 확인 대기');
     const approved=await c.query(`SELECT c.origin,EXISTS(SELECT 1 FROM live_approvals a WHERE a.candidate_id=c.id AND a.expires_at>$9) AS owner
       FROM candidates c WHERE c.id=$1 AND c.market=$2 AND c.symbol=$3 AND c.exchange=$4 AND c.side=$5
       AND c.quantity=$6 AND c.price=$7 AND c.trading_date=$8
       AND (c.source IS DISTINCT FROM 'adopted' OR (NOT EXISTS(SELECT 1 FROM strategy_intents i WHERE i.candidate_id=c.id AND i.status='cancelled') AND EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id AND s.adopted_at<=c.created_at))) FOR SHARE OF c`,
       [intent.id,intent.market,intent.symbol,intent.exchange,intent.side,intent.quantity,intent.price,intent.tradingDate,clock()]);
-    if(!approved.rowCount)return false;
+    if(!approved.rowCount)return block('주문과 일치하는 유효 후보 없음');
     const {origin,owner}=approved.rows[0];
     const autonomous=orderClass(origin,owner)==='autonomous';
-    if(autonomous&&!controls.running)return false;
+    if(autonomous&&!controls.running)return block('자율 주문 일시중지');
     // The mandate as it is now (locked against a concurrent save), not as it was before the broker preflight.
     if(autonomous){
       const hold=await checkMandate(c,intent,await readMandate(c,true),clock());
       if(hold){ await proposeOrder(c,intent.id,hold); return 'mandate' as const; }
     }
     // Live: an owner approval (card, password, accepted proposal) or, for autonomous orders, the owner's live mandate.
-    if(account==='live'&&!owner&&!(autonomous&&controls.autonomous_live))return false;
+    if(account==='live'&&!owner&&!(autonomous&&controls.autonomous_live))return block('실전 주문 승인 또는 위임 대기');
     const r=await c.query(`INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,status,trading_date,cost_basis,owner_approved_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'sending',$9,$10,(SELECT approved_at FROM live_approvals WHERE candidate_id=$2))
       ON CONFLICT(candidate_id) DO UPDATE SET status='sending',cost_basis=excluded.cost_basis,owner_approved_at=excluded.owner_approved_at,updated_at=now()
@@ -158,12 +218,12 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
         (orders.market,orders.symbol,orders.exchange,orders.side,orders.quantity,orders.price,orders.trading_date)=
         (excluded.market,excluded.symbol,excluded.exchange,excluded.side,excluded.quantity,excluded.price,excluded.trading_date) RETURNING id`,
       [attempt,intent.id,intent.market,intent.symbol,intent.exchange,intent.side,intent.quantity,intent.price,intent.tradingDate,costBasis]);
-    if(!r.rowCount)return false;
+    if(!r.rowCount)return block('같은 후보의 중복 주문 차단');
     const id:string=r.rows[0].id;
     await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'전송 시작',$3)",[attempt+'-send',id,intent.side+' '+intent.quantity+'주 · 지정가 '+intent.price]);
     return id;
   });
-  if(!claim)return 'blocked';
+  if(!claim){record?.('blocked',undefined,blockedDetail);return 'blocked';}
   if(claim==='mandate')return 'mandate';
   const id=claim, beforeSend=review(clock());
   if(beforeSend){
@@ -174,6 +234,7 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
     return beforeSend;
   }
   try{
+    record?.('sending');
     const receipt=await gw.order(intent);
     if(!receipt.brokerOrderId)throw Error('missing receipt');
     await db.query("UPDATE orders SET status='open',broker_id=$2,branch=$3,updated_at=now() WHERE id=$1",[id,receipt.brokerOrderId,receipt.branch]);
@@ -191,12 +252,13 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
     return 'uncertain';
   }
 }
-export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',market:Market,day:string,clock=()=>new Date()){
-  const controls=(await db.query('SELECT running,halted,autonomous_live FROM settings')).rows[0];
+export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',market:Market,day:string,clock=()=>new Date(),changed?:()=>void){
+  const controls=(await db.query(`SELECT running,halted,autonomous_live,
+    (SELECT value FROM worker_state WHERE key=$1) AS preflight FROM settings`,['preflight-'+market])).rows[0];
   const holds: Record<string,number> = {};
   if(controls.halted)return holds;
   // AX chat orders are sent by their own card worker; this session sends the pre-open AI's orders and adopted signals.
-  const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate",c.origin,c.ai_gate,
+  const r=await db.query(`SELECT c.id,c.market,c.symbol,c.side,c.quantity,c.exchange,c.price::float8,c.trading_date::text AS "tradingDate",c.origin,c.ai_gate,c.source,
       coalesce(a.expires_at>$5,false) AS owner
     FROM candidates c LEFT JOIN orders o ON o.candidate_id=c.id LEFT JOIN live_approvals a ON a.candidate_id=c.id
     LEFT JOIN order_proposals p ON p.candidate_id=c.id
@@ -210,22 +272,33 @@ export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',ma
       AND ($3='paper' OR a.expires_at>$5 OR (c.origin='strategy' AND $4)) ORDER BY c.created_at,c.id`,[market,day,account,controls.autonomous_live,clock()]);
   // A risk filing published after the pre-open decision still stops the automatic buy before it is sent.
   const risky = market==='KR' ? await riskFlags(db,r.rows.filter(x=>x.side==='buy'&&x.origin==='strategy').map(x=>x.symbol),day) : new Map();
-  for (const {origin,ai_gate,owner,...row} of r.rows) {
-    const autonomous=orderClass(origin,owner)==='autonomous';
-    if (autonomous&&!controls.running) continue;
-    // AI 재량 매수 정지: the decision stays on record (and is scored) but is never sent.
-    if (origin==='strategy'&&row.side==='buy'&&ai_gate==='stopped') { holds.aigate = (holds.aigate ?? 0) + 1; continue; }
-    if (origin==='strategy'&&row.side==='buy'&&risky.has(row.symbol)) { holds.risk = (holds.risk ?? 0) + 1; continue; }
-    if (autonomous) {
-      // Over the owner's mandate: kept as a proposal the owner can accept (then it is a directed order) instead of being dropped.
-      // Read the mandate for each candidate: the owner may change it while an earlier one waits on the broker.
-      // The claim in sendIntent checks it once more under lock before anything is sent.
-      const hold=await checkMandate(db,row,await readMandate(),clock());
-      if (hold) { await proposeOrder(db,row.id,hold); holds.mandate = (holds.mandate ?? 0) + 1; continue; }
+  const log=preflightLog(market,day,controls.preflight,clock,changed);
+  try {
+    for (const {origin,ai_gate,owner,source,...row} of r.rows) {
+      const autonomous=orderClass(origin,owner)==='autonomous';
+      const record=autonomous&&source==='preopen'?log.track(row as Intent):undefined;
+      if (autonomous&&!controls.running) {record?.('paused');continue;}
+      // AI 재량 매수 정지: the decision stays on record (and is scored) but is never sent.
+      if (origin==='strategy'&&row.side==='buy'&&ai_gate==='stopped') { holds.aigate = (holds.aigate ?? 0) + 1; record?.('aigate'); continue; }
+      if (origin==='strategy'&&row.side==='buy'&&risky.has(row.symbol)) { holds.risk = (holds.risk ?? 0) + 1; record?.('risk'); continue; }
+      if (autonomous) {
+        // Over the owner's mandate: kept as a proposal the owner can accept (then it is a directed order) instead of being dropped.
+        // Read the mandate for each candidate: the owner may change it while an earlier one waits on the broker.
+        // The claim in sendIntent checks it once more under lock before anything is sent.
+        const hold=await checkMandate(db,row,await readMandate(),clock());
+        if (hold) { await proposeOrder(db,row.id,hold); holds.mandate = (holds.mandate ?? 0) + 1; record?.('mandate'); continue; }
+      }
+      const status = await sendIntent(gw,account,row as Intent,clock,record).catch(error => {
+        record?.('error');
+        throw error;
+      });
+      // sendIntent has already recorded the quantity result or exact reason for these two outcomes.
+      if (status!=='power' && status!=='blocked') record?.(status);
+      if (['invalid','power','quote','blocked','closed','mandate'].includes(status)) holds[status] = (holds[status] ?? 0) + 1;
+      if (status === 'uncertain' || status === 'closed') break;
     }
-    const status = await sendIntent(gw,account,row as Intent,clock);
-    if (['invalid','power','quote','blocked','closed','mandate'].includes(status)) holds[status] = (holds[status] ?? 0) + 1;
-    if (status === 'uncertain' || status === 'closed') break;
+  } finally {
+    await log.flush();
   }
   return holds;
 }

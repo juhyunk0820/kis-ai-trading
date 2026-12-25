@@ -4,6 +4,7 @@ import { db, transaction } from './db.ts';
 import { mode } from './config.ts';
 import { fixtureAt } from './fixture.ts';
 import { marketClock } from './market-calendar.ts';
+import { setState } from './market-data.ts';
 import { companyNews } from './company-news.ts';
 import {
   getStrategy,
@@ -106,8 +107,11 @@ const usPlanningInstructions = [
   'estimatedCashShares는 USD 예수금만 종가로 나눈 참고 수량이며 원화 자동환전은 포함하지 않는다.',
   '0은 달러 현금만으로 한 주도 살 수 없다는 뜻이고 null은 잔고 미확인이다. KIS 주문가능수량은 별도로 확인한다.',
   '자동환전 가능 여부와 실제 주문가능수량을 추정하거나 단정하지 마라. 오너의 매매 조건을 지키고 근거가 부족하면 보류하라.',
-  'picks가 비면 holdReasons.buy와 holdReasons.sell에 매수와 매도를 각각 보류한 근거를 한 문장씩 적어라. 선정한 경우 두 값은 빈 문자열로 둔다.',
 ].join(' ');
+const holdInstructions =
+  '매수와 매도를 따로 판단하라. picks에 매수가 없으면 holdReasons.buy에, 매도가 없으면 holdReasons.sell에 ' +
+  '입력 자료에 근거한 보류 이유를 한국어로 한 문장씩 적어라. 제안한 방향은 빈 문자열로 둔다. ' +
+  '서버의 주문 검증 결과나 체결 여부는 추측하지 마라.';
 
 async function prepareInputs(
   client: PoolClient,
@@ -231,7 +235,7 @@ async function prepareInputs(
       (risks.size ? '\nbuyAllowed가 false인 후보는 위험 공시·거래소 지정 종목이다. 서버가 매수를 막으므로 매도 여부만 판단하라.' : '') +
       (market === 'US' ? '\n' + usPlanningInstructions : '') +
       (weighted ? '\nselection은 1차 검토용 점수다. 누락 지표(null)는 중립 50으로 계산한다. 기사 수는 관심도이며 호재 여부나 매수 신호로 해석하지 마라. 종합 점수만으로 주문을 결정하지 마라.' : '') +
-      gateInstruction(gate),
+      gateInstruction(gate) + '\n' + holdInstructions,
     input: { market, day, coverage, inputs, news, articles, ...(feedback ? { feedback } : {}), ...(signalFeedback ? { signalFeedback } : {}),
       ...(weighted?{selection:weighted.selection}:{}),
       ...(market === 'US' ? { buyingPower: { cashCurrency: 'USD', includesKrwConversion: false, brokerQuantity: 'unverified' } } : {}),
@@ -316,7 +320,7 @@ export async function previewStrategy(rawMarket: unknown, rawSettings: unknown) 
   };
 }
 
-const picksFields = {
+const picksSchema = objectSchema({
   picks: {
     type: 'array',
     items: objectSchema({
@@ -328,9 +332,8 @@ const picksFields = {
     }),
   },
   feedbackUsed: textField,
-};
-const picksSchema = objectSchema(picksFields);
-const usPicksSchema = objectSchema({ ...picksFields, holdReasons: objectSchema({ buy: textField, sell: textField }) });
+  holdReasons: objectSchema({ buy: textField, sell: textField }),
+});
 
 function holdReason(value: unknown) {
   return typeof value === 'string' ? value.trim().slice(0, 250) : '';
@@ -342,7 +345,7 @@ async function modelDecisions(prepared: Prepared, key: ModelKey, fetcher: typeof
   const response = await askModel(
     key,
     'session_candidates',
-    prepared.input.market === 'US' ? usPicksSchema : picksSchema,
+    picksSchema,
     prepared.instructions,
     prepared.input,
     fetcher,
@@ -357,10 +360,17 @@ async function modelDecisions(prepared: Prepared, key: ModelKey, fetcher: typeof
     [x.ref,power.items[i].quantity])),power.budgetUsd):null;
   const decisions=review?.allowed??priced;
   // Never mistake a server-side exclusion for a model's decision to abstain.
-  const holdReasons = prepared.input.market === 'US' && response.picks.length === 0
-    ? { buy: holdReason(response.holdReasons?.buy), sell: holdReason(response.holdReasons?.sell) }
+  const proposals: Pick[] = response.picks; // Validated above, before risk, gate and basket checks.
+  const proposedBuys = proposals.filter(p => p.side === 'buy').length;
+  const proposedSells = proposals.length - proposedBuys;
+  const riskBlocked = proposals.length - priced.length;
+  const holdReasons = !proposedBuys || !proposedSells
+    ? {
+        buy: proposedBuys ? '' : holdReason(response.holdReasons?.buy),
+        sell: proposedSells ? '' : holdReason(response.holdReasons?.sell),
+      }
     : undefined;
-  return { decisions, feedbackUsed: note, holdReasons, review };
+  return { decisions, feedbackUsed: note, holdReasons, review, proposedBuys, proposedSells, riskBlocked };
 }
 function pricedDecisions(prepared: Prepared, raw: unknown) {
   const refs = new Map(prepared.rows.map((r, i) => ['S' + (i + 1), r]));
@@ -400,7 +410,10 @@ export async function testStrategyDecision(
   } else {
     if (!key) throw new StrategyError(409, '먼저 해당 계좌 환경의 OpenAI 모델과 API 키를 등록하세요.');
     model = key.model;
-    ({ decisions, feedbackUsed, holdReasons, review:powerReview } = await modelDecisions(prepared, key, fetcher));
+    const result = await modelDecisions(prepared, key, fetcher);
+    ({ decisions, feedbackUsed, review:powerReview } = result);
+    // Strategy tests show a paired hold only when the model proposed neither side.
+    if (!result.proposedBuys && !result.proposedSells) holdReasons = result.holdReasons;
   }
   return {
     market,
@@ -421,6 +434,19 @@ export async function testStrategyDecision(
   };
 }
 
+type PlanningStage = 'selection' | 'power' | 'model';
+type PlanningEvidence = {
+  startedAt: string;
+  selectedAt?: string;
+  shortlist?: number;
+  estimate?: {total: number; known: number; buyable: number};
+  power?: ReturnType<typeof planningPower>;
+  modelStartedAt?: string;
+};
+function planningPower({total, checked, verified, buyable, checkedAt}: PowerScan) {
+  return {total, checked, verified, buyable, checkedAt};
+}
+
 /** 장전 판단 한 번 = AI 트레이스 하나 (src/tracing.ts). */
 export async function planSession(key: ModelKey, market: Market, day: string, fetcher: typeof fetch = fetch,
   gateway?:PowerGateway,active=()=>true,changed=()=>{}) {
@@ -429,7 +455,25 @@ export async function planSession(key: ModelKey, market: Market, day: string, fe
 async function planSessionOnce(key: ModelKey, market: Market, day: string, fetcher: typeof fetch,
   gateway:PowerGateway|undefined,active:()=>boolean,changed:()=>void) {
   const marker = 'plan-' + market + '-' + day;
-  if ((await db.query('SELECT 1 FROM worker_state WHERE key=$1', [marker])).rowCount) return;
+  const progress = 'planning-' + market;
+  const prior = (await db.query(
+    "SELECT key,value->>'waiting' AS waiting,value->'shortlist' AS shortlist FROM worker_state WHERE key=$1 OR (key=$2 AND value->>'day'=$3)",
+    [marker, progress, day],
+  )).rows;
+  if (prior.some(row => row.key === marker)) return;
+  const previous = prior.find(row => row.key === progress);
+  const evidence: PlanningEvidence = { startedAt: new Date().toISOString() };
+  let stage: PlanningStage = 'selection';
+  function notify() {
+    try { changed(); } catch { /* A disconnected desk must not change the trade. */ }
+  }
+  async function report(failed = false, waiting?: string) {
+    // Keep display updates outside the planning transaction. Only the plan marker commits the decision.
+    try {
+      await setState(progress, {day, ...evidence, ...(failed ? {stage:'failed', failedStage:stage, waiting} : {stage})});
+    } catch { console.error('장전 진행 상태 기록 대기'); }
+    notify();
+  }
   // Hold this session lock across the remote call. Parallel workers do not pay for the same decision twice.
   const guard = await db.connect();
   let destroy = false,
@@ -442,11 +486,13 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
     locked = (await guard.query('SELECT pg_try_advisory_lock(4172561,hashtext($1)) AS acquired', [marker]))
       .rows[0].acquired;
     if (!locked) return;
+    // The worker retries a missing balance or empty shortlist every tick. Keep the same reason visible.
+    if (!previous?.waiting) await report();
     const work = await transaction(async (c) => {
       if ((await c.query('SELECT 1 FROM worker_state WHERE key=$1', [marker])).rowCount) return;
       const strategy = await getStrategy(market, c, day);
       const prepared = await prepareInputs(c, market, day, strategy.settings, new Date());
-      if (prepared.notice) return { waiting: prepared.notice };
+      if (prepared.notice) return { waiting: prepared.notice, shortlist: prepared.rows.length };
       await c.query(
         'INSERT INTO strategy_sessions(market,trading_date,strategy_version) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
         [market, day, strategy.version],
@@ -454,23 +500,52 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
       return { ...prepared, version: strategy.version };
     });
     if (!work) return;
-    if ('waiting' in work) return { waiting: work.waiting };
-    const scan=market==='US'&&mode==='paper'&&gateway
-      ? await scanPower(gateway,day,work.rows,work.cash,active,changed) : undefined;
+    if ('waiting' in work) {
+      evidence.shortlist = work.shortlist;
+      if (work.waiting !== previous?.waiting || work.shortlist !== previous?.shortlist) await report(true, work.waiting);
+      return { waiting: work.waiting };
+    }
+    evidence.selectedAt = new Date().toISOString();
+    evidence.shortlist = work.rows.length;
+    if (market === 'KR') {
+      // These are estimates from the model input. The broker checks actual quantities at order time.
+      const rows = work.input.inputs;
+      evidence.estimate = {
+        total: rows.length,
+        known: rows.filter(row => row.estimatedCashShares !== null).length,
+        buyable: rows.filter(row => (row.estimatedCashShares ?? 0) > 0).length,
+      };
+    }
+    let scan: PowerScan | undefined;
+    if (market === 'US' && mode === 'paper' && gateway) {
+      stage = 'power';
+      scan = await scanPower(gateway, day, work.rows, work.cash, active, async value => {
+        evidence.power = planningPower(value);
+        await report();
+      });
+    }
     if(!active()||destroy)throw Error('장전 판단 중단');
     const prepared=withPower(work,scan);
     if(scan&&!prepared.power)throw Error('구매력 재조회 필요');
-    const { decisions: picks, feedbackUsed, holdReasons, review } = await modelDecisions(prepared, key, fetcher);
+    // matchedPower pads unqueried symbols as unknown. Keep the original number of requests in checked.
+    if (prepared.power && scan) evidence.power = { ...planningPower(prepared.power), checked: scan.checked };
+    stage = 'model';
+    evidence.modelStartedAt = new Date().toISOString();
+    await report();
+    if(!active()||destroy)throw Error('장전 판단 중단');
+    const { decisions: picks, feedbackUsed, holdReasons, review, proposedBuys, proposedSells, riskBlocked } =
+      await modelDecisions(prepared, key, fetcher);
     if(!active())throw Error('장전 판단 중단');
     if (destroy) throw Error('장전 판단 리더 연결이 끊겼습니다.');
-    return await transaction(async (c) => {
+    const result = await transaction(async (c) => {
       const claim = await c.query(
         'INSERT INTO worker_state(key,value) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING key',
         [
           marker,
           JSON.stringify({
             coverage: work.input.coverage,
-            shortlist: work.rows.length,
+            ...evidence,
+            proposedBuys, proposedSells, riskBlocked,
             ...('selection' in work.input?{selection:work.input.selection}:{}),
             picks: picks.length,
             ...(review?{powerReview:{blocked:review.blocked,excluded:review.excluded,
@@ -516,6 +591,11 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
       }
       return { picks: picks.length };
     });
+    if (result) notify();
+    return result;
+  } catch (error) {
+    if (locked) await report(true);
+    throw error;
   } finally {
     try {
       if (locked && !destroy) await guard.query('SELECT pg_advisory_unlock(4172561,hashtext($1))', [marker]);

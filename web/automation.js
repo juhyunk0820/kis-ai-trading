@@ -56,20 +56,42 @@ function buyingPowerPanel(p) {
     rows + '</section>';
 }
 
+// US executions can fall on the next Korean date.
+const autoStepTime = new Intl.DateTimeFormat("ko-KR", {
+  month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false, timeZone:"Asia/Seoul",
+});
+
+function automationTimeline(progress) {
+  const steps = progress.steps.map(step => {
+    const when = step.at && Number.isFinite(Date.parse(step.at))
+      ? '<time datetime="' + esc(step.at) + '">' + esc(autoStepTime.format(new Date(step.at))) + ' KST</time>' : "";
+    return '<li data-tone="' + esc(step.tone) + '"' + (step.tone === "running" ? ' aria-current="step"' : "") + '>' +
+      '<div class="auto-step-head"><strong>' + esc(step.label) + '</strong><span>' + esc(step.status) + '</span>' + when + '</div>' +
+      (step.detail ? '<p>' + esc(step.detail) + '</p>' : "") + '</li>';
+  });
+  return '<p class="auto-decision" data-tone="' + esc(progress.tone) + '">' + esc(progress.headline) + '</p>' +
+    '<ol class="auto-steps" aria-label="장전 자동매매 단계">' + steps.join("") + '</ol>' +
+    progress.notes.map(line => '<p class="auto-note">' + esc(line) + '</p>').join("");
+}
+
+function legacyAutomationSummary(m) {
+  const metrics = [
+    ["선정 후보", fmt(m.candidates) + "종목"],
+    ["자동 주문 접수", fmt(m.accepted) + "건"],
+    ["매수 체결", fmt(m.buyShares) + "주"],
+    ["매도 체결", fmt(m.sellShares) + "주"],
+  ];
+  return '<p class="auto-decision">' + esc(m.decision) + '</p><dl>' +
+    metrics.map(([label,value]) => '<div><dt>' + esc(label) + '</dt><dd>' + esc(value) + '</dd></div>').join("") +
+    '</dl>' + m.details.map(line => '<p class="auto-note">' + esc(line) + '</p>').join("");
+}
+
 function automationPanel(status, showPower = false) {
   if (!status) return "";
   function marketCard(m) {
-    const metrics = [
-      ["선정 후보", fmt(m.candidates) + "종목"],
-      ["자동 주문 접수", fmt(m.accepted) + "건"],
-      ["매수 체결", fmt(m.buyShares) + "주"],
-      ["매도 체결", fmt(m.sellShares) + "주"],
-    ];
     return '<article class="auto-market"><div class="auto-heading"><h3>' +
-      esc(marketName(m.market)) + '</h3><small>' + esc(m.day + " · " + m.phase) +
-      '</small></div><p class="auto-decision">' + esc(m.decision) + '</p><dl>' +
-      metrics.map(([label,value]) => '<div><dt>' + esc(label) + '</dt><dd>' + esc(value) + '</dd></div>').join("") +
-      '</dl>' + m.details.map(line => '<p class="auto-note">' + esc(line) + '</p>').join("") +
+      esc(marketName(m.market)) + '</h3><small>' + esc(m.day + " · " + m.phase) + '</small></div>' +
+      (m.progress ? automationTimeline(m.progress) : legacyAutomationSummary(m)) +
       '<p class="meta auto-schedule">' + esc(m.schedule) + '</p></article>';
   }
   return panel("자동매매 진행", '<div class="auto-state"><strong>' + esc(status.permission) +

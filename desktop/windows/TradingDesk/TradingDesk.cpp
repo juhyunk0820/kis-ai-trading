@@ -17,10 +17,18 @@
 // No URLs, executable paths or shell commands are accepted from JavaScript.
 REACT_MODULE(TradingDeskUpdater)
 struct TradingDeskUpdater {
+  winrt::handle process;
+
+  REACT_SYNC_METHOD(isRunning)
+  bool isRunning() noexcept {
+    // The helper only completes a successful update after this app has exited.
+    return process && WaitForSingleObject(process.get(), 0) != WAIT_OBJECT_0;
+  }
+
   REACT_SYNC_METHOD(launch)
   bool launch(std::string version, std::string commit) noexcept {
     try {
-      if (version.empty() || version.size() > 32 || version.find_first_not_of("0123456789.") != std::string::npos ||
+      if (isRunning() || version.empty() || version.size() > 32 || version.find_first_not_of("0123456789.") != std::string::npos ||
           commit.size() != 40 || commit.find_first_not_of("0123456789abcdef") != std::string::npos) return false;
       wchar_t folder[MAX_PATH]{}, system[MAX_PATH]{};
       const auto pathLength = GetModuleFileNameW(nullptr, folder, MAX_PATH);
@@ -43,7 +51,7 @@ struct TradingDeskUpdater {
       if (!CreateProcessW(shell.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
                           nullptr, system, &startup, &child)) return false;
       CloseHandle(child.hThread);
-      CloseHandle(child.hProcess);
+      process = winrt::handle{child.hProcess};
       return true;
     } catch (...) {
       return false;

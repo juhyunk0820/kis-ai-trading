@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import installed from "../../web/releases.json";
 import { Button } from "./controls";
-import { checkUpdate, startUpdate } from "./desktop-update";
+import { checkUpdate, startUpdate, updateRunning } from "./desktop-update";
+import { watchUpdate } from "./update-monitor";
 import { compareVersions, releaseHistory, releaseKind, type ReleaseInfo } from "./release-info";
 import { theme } from "./theme";
 
@@ -44,9 +45,10 @@ export function useDesktopUpdate() {
   async function install() {
     if (busy.current || phase !== "ready" || !offer) return;
     busy.current = true;
-    setPhase("installing");
+    setMessage("파일을 확인 중입니다. 앱을 열어 두세요. 확인이 끝나면 앱이 닫히고 다시 열립니다.");
     try {
       await startUpdate(offer);
+      setPhase("installing");
     } catch {
       busy.current = false;
       setMessage("업데이트를 시작하지 못했습니다. 앱 폴더의 쓰기 권한과 설치 파일을 확인하세요.");
@@ -55,12 +57,13 @@ export function useDesktopUpdate() {
   }
   useEffect(() => {
     if (phase !== "installing") return;
-    const timer = setTimeout(() => {
-      busy.current = false;
-      setMessage("앱이 다시 시작되지 않았습니다. 업데이트 창을 확인한 뒤 다시 시도하세요.");
-      setPhase("failed");
-    }, 180_000);
-    return () => clearTimeout(timer);
+    return watchUpdate(updateRunning,
+      () => setMessage("업데이트 도구가 계속 실행 중입니다. 앱을 열어 두고 별도 안내 창이 있는지 확인하세요."),
+      () => {
+        busy.current = false;
+        setMessage("앱을 다시 시작하기 전에 업데이트 도구가 종료됐습니다. 배포 버전을 다시 확인한 후 시도하세요.");
+        setPhase("failed");
+      });
   }, [phase]);
   return { phase, offer, check, message, install };
 }
@@ -93,7 +96,7 @@ export function ReleaseNotices({ server, update, busy }: {
         <Text style={s.meta}>서버 {serverVersion ? "v" + serverVersion : "버전 미확인"}</Text>
       </View>
       <Text accessibilityLiveRegion="polite" style={[s.body, phase === "failed" && s.error]}>
-        {phase === "installing" ? "파일을 확인 중입니다. 앱을 열어 두세요. 확인이 끝나면 앱이 닫히고 다시 열립니다."
+        {phase === "installing" ? message
           : phase === "checking" ? "Windows 앱의 새 버전을 확인하고 있습니다."
           : phase === "failed" ? message
           : offer ? `Windows 앱 v${offer.version}을 설치할 수 있습니다.`

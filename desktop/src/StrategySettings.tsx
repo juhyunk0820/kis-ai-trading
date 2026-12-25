@@ -33,11 +33,13 @@ function PreviewResult({result}: {result: Preview}) {
       </Text>
       <Text style={s.note}>{stamp(result.asOf)} · 후보 {candidates.length}종목 · {result.eligibleForModel ? "판단 입력 준비됨" : "판단 입력 대기"}</Text>
       {result.notice ? <Text style={s.note}>{result.notice}</Text> : null}
+      {result.market === "US" ? <Text style={s.note}>달러 예수금 기준 수량은 원화 자동환전을 제외한 참고값입니다. KIS 주문가능수량은 주문 직전에 확인합니다.</Text> : null}
       <Text style={s.note}>{feedbackLine(result.input.feedback)}</Text>
       {result.riskRule ? <Text style={s.note}>위험 공시·거래소 지정으로 매수 제외 {result.riskRule.heldSymbols}종목 · 공시 수집 {result.riskRule.disclosuresFetchedAt ? stamp(result.riskRule.disclosuresFetchedAt) : "DART 키 등록 대기"}</Text> : null}
       {candidates.slice(0, expanded ? undefined : 10).map((c, index) => (
         <View key={c.ref} style={s.candidate}>
           <Text selectable style={s.label}>{index + 1}. {c.company} · {c.symbol}</Text>
+            {result.market === "US" ? <Text style={s.note}>종가 기준일 {c.closeDay ?? "미확인"} · 달러 예수금 기준 {c.estimatedCashShares == null ? "미확인" : c.estimatedCashShares.toLocaleString("ko-KR") + "주"}</Text> : null}
           <Text style={s.note}>등락률 {c.changePct}% · 거래량 {c.volume?.toLocaleString("ko-KR") ?? "미확인"} · {c.held == null ? "보유 수량 미확인" : "보유 " + c.held + "주"}</Text>
           {c.risk ? <Text style={[s.note, {color: theme.danger}]}>매수 제외 · {c.risk.join(", ")}</Text> : null}
         </View>
@@ -280,6 +282,10 @@ function MarketEditor({market, session, onExpired, active, fixture}: OwnerProps 
       {decision && <Box title={decision.simulated ? "합성 판단 테스트 결과" : "GPT 판단 테스트 결과"}>
         <Text style={s.note}>{marketLabels[decision.market]} 거래일 {decision.day} · {decision.model} · {decision.picks.length}종목</Text>
         {decision.feedbackUsed ? <Text selectable style={s.note}>반영한 피드백 · {decision.feedbackUsed}</Text> : null}
+        {decision.holdReasons && !decision.picks.length ? <>
+          <Text selectable style={s.note}>매수 보류 · {decision.holdReasons.buy || "모델 사유 미제공"}</Text>
+          <Text selectable style={s.note}>매도 보류 · {decision.holdReasons.sell || "모델 사유 미제공"}</Text>
+        </> : null}
         {decision.aiGate && (decision.aiGate.status === "reduced" || decision.aiGate.status === "stopped") ? <Text style={s.note}>{decision.aiGate.reason}</Text> : null}
         {decision.picks.length === 0 ? <Text style={s.text}>매수·매도 제안이 없습니다.</Text> : decision.picks.map(pick => (
           <View key={pick.ref} style={s.candidate}>

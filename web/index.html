@@ -91,24 +91,44 @@
           <button id="strategyReload" type="button" hidden>저장본 다시 불러오기</button>
           <form id="strategyForm" hidden>
             <fieldset id="strategyFields">
+              <section class="panel strategy-rank">
+                <div class="strategy-bar">
+                  <h2>1차 후보 선정</h2>
+                  <label class="strategy-check">정렬 기준
+                    <select name="ranking">
+                      <option value="weighted">여러 기준 가중 합산</option>
+                      <option value="abs_change">등락 폭이 큰 순</option>
+                      <option value="gainers">등락률 높은 순</option>
+                      <option value="losers">등락률 낮은 순</option>
+                      <option value="volume">거래량 많은 순</option>
+                    </select>
+                  </label>
+                </div>
+                <fieldset id="strategyScoring" class="strategy-rules" hidden disabled>
+                  <div class="strategy-bar">
+                    <h3>기준별 가중치</h3>
+                    <button type="button" id="strategyScoreDefaults">이 시장의 가중치·기간 초기화</button>
+                  </div>
+                  <p class="meta">0~100 사이의 정수를 입력하세요. 0은 제외하며 나머지는 합계에 따라 자동으로 비율을 계산합니다.</p>
+                  <div id="strategyWeights"></div>
+                  <p class="meta" id="strategyScoreStatus" role="status"></p>
+                  <div class="strategy-grid">
+                    <label>가격·거래대금 분석 기간 (5~60거래일)<input type="number" name="lookback" min="5" max="60" step="1" required></label>
+                    <label>뉴스 분석 기간 (1~30일)<input type="number" name="newsDays" min="1" max="30" step="1" required></label>
+                  </div>
+                </fieldset>
+              </section>
               <div class="grid">
                 <section class="panel">
-                  <div class="panel-head"><h2>1차 후보 선정</h2></div>
+                  <div class="panel-head"><h2>후보 수와 필터</h2></div>
                   <div class="strategy-grid">
-                    <label class="wide">정렬 기준
-                      <select name="ranking">
-                        <option value="abs_change">등락 폭이 큰 순</option>
-                        <option value="gainers">등락률 높은 순</option>
-                        <option value="losers">등락률 낮은 순</option>
-                        <option value="volume">거래량 많은 순</option>
-                      </select>
-                    </label>
                     <label>최대 후보 수 (종목)<input type="number" name="limit" min="1" max="200" step="1" required></label>
                     <label>최근 종가 허용 기간 (일)<input type="number" name="maxAgeDays" min="1" max="30" step="1" required></label>
                     <label>최소 등락률 (%)<input type="number" name="minChangePct" min="-100" step="any" placeholder="제한 없음"></label>
                     <label>최대 등락률 (%)<input type="number" name="maxChangePct" min="-100" step="any" placeholder="제한 없음"></label>
                     <label class="wide">최소 거래량 (주)<input type="number" name="minVolume" min="0" max="9007199254740991" step="1" placeholder="제한 없음"></label>
                     <label class="strategy-check wide"><input type="checkbox" name="preferHeld">보유 종목 우선 정렬</label>
+                    <p class="meta wide">선택하면 필터를 통과한 보유 종목을 정렬 점수와 관계없이 먼저 배치합니다.</p>
                   </div>
                   <div class="strategy-rules">
                     <h3>추가 선정 조건</h3>

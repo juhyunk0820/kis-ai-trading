@@ -154,6 +154,32 @@ try {
   assert.equal((await changeChatAction(a.id,true,runtime)).body.action.status,'done');
   assert.equal((await changeChatAction(b.id,true,runtime)).body.action.status,'failed');
   assert.equal((await getStrategy('KR')).settings.limit,10);
+  mock.timers.setTime(+new Date('2026-12-03T12:00Z'));
+  const {defaultScoring,saveStrategy}=await import('../../src/strategy-settings.ts');
+  const latest=await getStrategy('US');
+  const liquid={...latest.settings,ranking:'weighted',limit:1,rules:[],minVolume:null,preferHeld:false,
+    scoring:{...defaultScoring,lookback:5,weights:{liquidity:1,size:0,trend:0,financial:0,stability:0,news:0}}};
+  await db.query(`INSERT INTO instruments(market,symbol,exchange,name) VALUES('US','ZZZ','NASD','우량 합성');
+    INSERT INTO daily_prices(market,symbol,day,close,volume)
+      SELECT 'US',s,date '2026-12-02'-n,case when s='ZZZ' then 120-n else 3 end,case when s='ZZZ' then 30000 else 50 end
+      FROM unnest(array['TEST','ZZZ']) s CROSS JOIN generate_series(0,5) n ON CONFLICT DO NOTHING;
+    INSERT INTO financial_snapshots(market,symbol,data,fetched_at)
+      VALUES('US','ZZZ','{"market":"US","unit":"USD","years":[{"year":2025,"assets":50000,"netIncome":5000}]}','2026-12-02T11:59Z'),
+            ('US','TEST','{"market":"US","unit":"USD","years":[{"year":2025,"assets":20000}]}','2026-12-04T11:59Z');`);
+  const revised=await saveStrategy('US',latest.version,liquid);
+  assert.deepEqual((await getStrategy('US')).settings.scoring,liquid.scoring);
+  assert.equal((await getStrategy('KR')).settings.limit,10);
+  const liquidView=await previewStrategy('US',revised.settings);
+  assert.equal(liquidView.input.inputs[0].symbol,'ZZZ','가중치 선별 전에 1개로 자르면 안 됨');
+  assert.equal(liquidView.input.selection.coverage.size,1,'미래 수집 자료 제외');
+  assert.equal(liquidView.input.selection.coverage.financial,1);
+  assert.equal(liquidView.input.inputs[0].selection.score,100);
+  const newsView=await previewStrategy('US',{...liquid,scoring:{...liquid.scoring,weights:{...liquid.scoring.weights,liquidity:0,news:1}}});
+  assert.equal(newsView.input.inputs[0].symbol,'TEST');
+  assert.equal(newsView.input.articles[0].id,'SBH-older');
+  const filtered=await previewStrategy('US',{...liquid,rules:[{field:'close',op:'lt',value:120}]});
+  assert.equal(filtered.input.inputs[0].symbol,'TEST');
+  assert.equal(filtered.input.selection.eligible,1);
 } finally {
   mock.timers.reset();
   await db.end();

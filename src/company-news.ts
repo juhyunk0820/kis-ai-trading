@@ -37,16 +37,52 @@ export function pickCompanyNews(articles: Edition[], companies: Company[], inclu
   return [...linked, ...general].slice(0, limit);
 }
 
-export async function companyNews(client: Client, asOf: Date, companies: Company[], includeMarket = false) {
+export async function newsEditions(client: Client, asOf: Date, days = 7) {
   // Each original URL can have multiple immutable editions; only use information received by the cutoff.
   const { rows } = await client.query<Edition>(
     `SELECT id,title,summary,url,date FROM (
-       SELECT DISTINCT ON(source_url) id,title,summary,source_url AS url,as_of AS date
-       FROM research WHERE id LIKE 'SBH-%' AND model_allowed AND received_at <= $1
-         AND as_of BETWEEN $1::timestamptz - interval '7 days' AND $1
+       SELECT DISTINCT ON(source_url) id,title,summary,source_url AS url,as_of AS date,model_allowed
+       FROM research WHERE id LIKE 'SBH-%' AND received_at <= $1
+         AND as_of BETWEEN $1::timestamptz - make_interval(days=>$2::int) AND $1
        ORDER BY source_url,source_updated_at DESC NULLS LAST,received_at DESC,id DESC
-     ) editions ORDER BY date DESC,id`,[asOf]);
-  return pickCompanyNews(rows, companies, includeMarket);
+     ) editions WHERE model_allowed ORDER BY date DESC,id`,[asOf,days]);
+  return rows;
+}
+
+// A two-character index narrows possible matches before the usual name/ticker
+// boundary checks. An edition contributes at most once to a given stock.
+export function companyMentions(articles:Edition[], companies:Company[]) {
+  const buckets = new Map<string,Set<Company>>();
+  const normalized=(s:string)=>s.toUpperCase().replace(/\s+/gu,'');
+  for (const c of companies) {
+    for(const key of [c.symbol,c.name]){
+      const prefix=normalized(key).slice(0,2);
+      if(!prefix)continue;
+      if(!buckets.has(prefix))buckets.set(prefix,new Set());
+      buckets.get(prefix)!.add(c);
+    }
+  }
+  const counts=new Map<string,number>();
+  const matchers=new Map<Company,ReturnType<typeof companyMatcher>>();
+  for (const a of articles) {
+    const text=normalized(a.title+'\n'+a.summary), possible=new Set<Company>();
+    for(let i=0;i<text.length;i++){
+      for(const key of [text[i],text.slice(i,i+2)]){
+        const bucket=buckets.get(key);
+        if(bucket)for(const c of bucket)possible.add(c);
+      }
+    }
+    for(const c of possible){
+      if(!matchers.has(c))matchers.set(c,companyMatcher(c));
+      const matches=matchers.get(c)!;
+      if(matches(a.title)||matches(a.summary))counts.set(c.symbol,(counts.get(c.symbol)??0)+1);
+    }
+  }
+  return counts;
+}
+
+export async function companyNews(client: Client, asOf: Date, companies: Company[], includeMarket = false) {
+  return pickCompanyNews(await newsEditions(client,asOf), companies, includeMarket);
 }
 
 export async function newsForInstrument(client: Client, market: string, symbol: string) {

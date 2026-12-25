@@ -3,12 +3,12 @@ import React, {useCallback, useEffect, useRef, useState} from "react";
 import {StyleSheet, Text, TextInput, View} from "react-native";
 import {HttpError, request, type Session} from "./connection";
 import {Box, Button} from "./controls";
-import {feedbackLine, operatorLabels, parseForm, rankingLabels, ruleLabels, toForm} from "./strategy-form";
+import {factorKeys, factorLabels, feedbackLine, operatorLabels, parseForm, parseScoring, rankingLabels, ruleLabels, scoringForm, toForm} from "./strategy-form";
 import type {DecisionTest, Preview, RuleForm, StrategyForm, StrategyMarket, StrategyRecord} from "./strategy-form";
 
 const marketLabels = {KR: "국내", US: "미국"} as const;
 const marketKeys = ["KR", "US"] as const;
-const rankKeys = ["abs_change", "gainers", "losers", "volume"] as const;
+const rankKeys = ["weighted", "abs_change", "gainers", "losers", "volume"] as const;
 const numericFields = [
   ["limit", "최대 후보 수 (1~200종목)"],
   ["maxAgeDays", "최근 종가의 최대 경과 일수 (1~30일)"],
@@ -22,10 +22,67 @@ function stamp(iso: string) {
   return new Date(iso).toLocaleString("ko-KR", {timeZone: "Asia/Seoul", hour12: false}) + " KST";
 }
 
+function WeightEditor({market, value, disabled, onChange}: {
+  market: StrategyMarket; value: StrategyForm["scoring"]; disabled: boolean; onChange: (v: StrategyForm["scoring"]) => void;
+}) {
+  const parsed = parseScoring(value);
+  const weights = parsed.value?.weights;
+  const sum = weights ? factorKeys.reduce((total, key) => total + weights[key], 0) : 0;
+  const definitions = {
+    liquidity: "일평균 거래대금 (종가 × 거래량)",
+    size: market === "KR" ? "국내 시가총액" : "미국 연간 재무제표의 자산총계",
+    financial: "수익성·성장·건전성 평가",
+    trend: "기간 수익률이 높을수록 가점",
+    stability: "일간 수익률 편차가 작을수록 가점",
+    news: "사용이 허용된 SBH 관련 기사 수",
+  };
+  return (
+    <View style={s.rule}>
+      <View style={s.spread}>
+        <Text style={s.label}>{marketLabels[market]} 종합 점수 가중치</Text>
+        <Button secondary disabled={disabled} onPress={() => onChange(scoringForm())}>
+          {marketLabels[market] + " 가중치·기간 기본값 복원"}
+        </Button>
+      </View>
+      <Text style={s.note}>0~100 사이의 정수를 입력하세요. 0인 기준은 제외하고 나머지는 합계에 맞춰 비율을 계산합니다. 보유 우선을 켜면 필터를 통과한 보유 종목을 먼저 선정합니다.</Text>
+      <View style={s.fields}>
+        {factorKeys.map(key => {
+          const share = weights && sum ? weights[key] / sum * 100 : null;
+          return (
+            <View key={key} style={[s.field, s.factor]}>
+              <View style={s.spread}>
+                <Text style={s.label}>{factorLabels[key]}</Text>
+                <Text style={s.score}>{share == null ? "—" : share === 0 ? "제외" : share.toFixed(1) + "%"}</Text>
+              </View>
+              <TextInput accessibilityLabel={factorLabels[key] + " 가중치"} style={s.input} editable={!disabled}
+                value={value.weights[key]} onChangeText={text => onChange({...value, weights: {...value.weights, [key]: text}})} />
+              <View style={s.track}><View style={[s.fill, {width: `${share ?? 0}%`}]} /></View>
+              <Text style={s.note}>{definitions[key]}</Text>
+            </View>
+          );
+        })}
+      </View>
+      <View style={s.fields}>
+        {([["lookback", "가격 분석 기간 (5~60거래일)"], ["newsDays", "뉴스 집계 기간 (1~30일)"]] as const).map(([key, label]) => (
+          <View key={key} style={s.field}>
+            <Text style={s.label}>{label}</Text>
+            <TextInput accessibilityLabel={label} style={s.input} editable={!disabled} value={value[key]}
+              onChangeText={text => onChange({...value, [key]: text})} />
+          </View>
+        ))}
+      </View>
+      {parsed.error ? <Text style={s.error}>{parsed.error}</Text> :
+        <Text style={s.note}>가중치 합계 {sum} · 자료가 없는 항목은 중립 50점으로 계산합니다.</Text>}
+    </View>
+  );
+}
+
 function PreviewResult({result}: {result: Preview}) {
   const [expanded, setExpanded] = useState(false);
   const [showInput, setShowInput] = useState(false);
   const candidates = result.input.inputs;
+  const selection = result.input.selection;
+  const used = factorKeys.filter(k => !selection?.weights || selection.weights[k] > 0);
   return (
     <Box title="미리보기 결과">
       <Text selectable style={s.text}>
@@ -33,13 +90,28 @@ function PreviewResult({result}: {result: Preview}) {
       </Text>
       <Text style={s.note}>{stamp(result.asOf)} · 후보 {candidates.length}종목 · {result.eligibleForModel ? "판단 입력 준비됨" : "판단 입력 대기"}</Text>
       {result.notice ? <Text style={s.note}>{result.notice}</Text> : null}
+      {selection && (
+        <View style={s.factor}>
+          <Text style={s.label}>필터 통과 {selection.eligible.toLocaleString("ko-KR")}종목 · 가격 {selection.lookback}거래일 · 뉴스 {selection.newsDays}일</Text>
+          <Text selectable style={s.note}>자료가 있는 종목 수 · {used.map(k => factorLabels[k] + " " + selection.coverage[k].toLocaleString("ko-KR")).join("   /   ")}</Text>
+          <Text style={s.note}>각 기준은 100점 만점입니다. 자료가 없는 항목은 중립 50점으로 반영됩니다.</Text>
+        </View>
+      )}
       {result.market === "US" ? <Text style={s.note}>달러 예수금 기준 수량은 원화 자동환전을 제외한 참고값입니다. KIS 주문가능수량은 주문 직전에 확인합니다.</Text> : null}
       <Text style={s.note}>{feedbackLine(result.input.feedback)}</Text>
       {result.riskRule ? <Text style={s.note}>위험 공시·거래소 지정으로 매수 제외 {result.riskRule.heldSymbols}종목 · 공시 수집 {result.riskRule.disclosuresFetchedAt ? stamp(result.riskRule.disclosuresFetchedAt) : "DART 키 등록 대기"}</Text> : null}
       {candidates.slice(0, expanded ? undefined : 10).map((c, index) => (
         <View key={c.ref} style={s.candidate}>
-          <Text selectable style={s.label}>{index + 1}. {c.company} · {c.symbol}</Text>
-            {result.market === "US" ? <Text style={s.note}>종가 기준일 {c.closeDay ?? "미확인"} · 달러 예수금 기준 {c.estimatedCashShares == null ? "미확인" : c.estimatedCashShares.toLocaleString("ko-KR") + "주"}</Text> : null}
+          <View style={s.spread}>
+            <Text selectable style={s.label}>{index + 1}. {c.company} · {c.symbol}</Text>
+            {c.selection && <Text style={s.score}>종합 {c.selection.score.toFixed(1)}점</Text>}
+          </View>
+          {c.selection && <Text selectable style={s.text}>{used.map(k => {
+            const points = c.selection?.factors[k];
+            return factorLabels[k] + " " + (points == null ? "자료 없음" : points.toFixed(1));
+          }).join("   ·   ")}</Text>}
+          {result.market === "US" ? <Text style={s.note}>종가 기준일 {c.closeDay ?? "미확인"} · 달러 예수금 기준 {c.estimatedCashShares == null ? "미확인" : c.estimatedCashShares.toLocaleString("ko-KR") + "주"}</Text> :
+            c.closeDay ? <Text style={s.note}>종가 기준일 {c.closeDay}</Text> : null}
           <Text style={s.note}>등락률 {c.changePct}% · 거래량 {c.volume?.toLocaleString("ko-KR") ?? "미확인"} · {c.held == null ? "보유 수량 미확인" : "보유 " + c.held + "주"}</Text>
           {c.risk ? <Text style={[s.note, {color: theme.danger}]}>매수 제외 · {c.risk.join(", ")}</Text> : null}
         </View>
@@ -209,6 +281,8 @@ function MarketEditor({market, session, onExpired, active, fixture}: OwnerProps 
             </Button>
           ))}
         </View>
+        {form.ranking === "weighted" && <WeightEditor market={market} value={form.scoring} disabled={locked}
+          onChange={value => edit("scoring", value)} />}
         <Text style={s.label}>보유 종목 우선</Text>
         <View style={s.options}>
           {[true, false].map(value => (
@@ -325,6 +399,11 @@ const s = StyleSheet.create({
   sections: {gap: 14}, hidden: {display: "none"},
   fields: {flexDirection: "row", flexWrap: "wrap", gap: 14, marginTop: 8},
   field: {minWidth: 180, flexGrow: 1, flexBasis: "28%", gap: 5},
+  factor: {gap: 6, backgroundColor: theme.panel2, padding: 12, borderRadius: 8},
+  spread: {flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap"},
+  score: {color: theme.mint, fontSize: 14, fontWeight: "600"},
+  track: {height: 4, borderRadius: 2, backgroundColor: theme.field, overflow: "hidden"},
+  fill: {height: 4, borderRadius: 2, backgroundColor: theme.mint},
   options: {flexDirection: "row", flexWrap: "wrap", gap: 8, marginVertical: 3},
   label: {color: theme.text, fontSize: 14, fontWeight: "600"},
   input: {minHeight: 40, backgroundColor: theme.field, borderColor: theme.fieldBorder, borderWidth: 1, borderRadius: 5,

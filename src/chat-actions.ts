@@ -33,7 +33,7 @@ const modeName = {paper:'KIS 모의계좌',live:'KIS 실전계좌',fixture:'합�
 const say = (answer:string, action?:ChatActionView) => ({answer,sources:[] as {id:string;label:string}[],action});
 const marketNow = (market?:Market) => mode==='fixture'?new Date(market==='US'?'2026-12-03T16:00:00Z':fixtureAt):new Date();
 const amount = (n:number) => n.toLocaleString('ko-KR',{maximumFractionDigits:8});
-const labels:Record<keyof StrategyDraft,string> = {limit:'후보 수',ranking:'정렬',maxAgeDays:'일봉 유효 기간',preferHeld:'보유 우선',
+const labels:Record<keyof StrategyDraft,string> = {limit:'후보 수',ranking:'정렬',scoring:'종합 점수 설정',maxAgeDays:'일봉 유효 기간',preferHeld:'보유 우선',
   minVolume:'최소 거래량',minChangePct:'최소 등락률',maxChangePct:'최대 등락률',prompt:'판단 프롬프트',considerations:'개인 고려사항',rules:'추가 조건',ruleMatch:'조건 결합'};
 
 export async function getChatActions(ids:string[]) {

@@ -27,6 +27,9 @@ let initial, saved;
 try {
   assert.equal((await ok('/api/snapshot', owner)).canManageStrategy, true);
   assert.equal((await ok('/api/snapshot', demo)).canManageStrategy, false);
+  // The real purchasing-power endpoint cannot be used on fixture accounts.
+  for (const [session,code] of [[null,401],[demo,403],[owner,403]])
+    assert.equal((await call(us+'/power',session,{})).status,code);
   for (const [path,input] of [[kr,undefined],[kr,{}],[kr+'/preview',{}],[kr+'/test',{}]]) {
     assert.equal((await call(path,null,input)).status, 401);
     assert.equal((await call(path,demo,input)).status, 403);

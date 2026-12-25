@@ -3,7 +3,7 @@ import React, {useCallback, useEffect, useRef, useState} from "react";
 import {StyleSheet, Text, TextInput, View} from "react-native";
 import {HttpError, request, type Session} from "./connection";
 import {Box, Button} from "./controls";
-import {factorKeys, factorLabels, feedbackLine, operatorLabels, parseForm, parseScoring, rankingLabels, ruleLabels, scoringForm, toForm} from "./strategy-form";
+import {factorKeys, factorLabels, feedbackLine, operatorLabels, parseForm, parseScoring, rankingLabels, ruleLabels, scoringForm, toForm, usSharesLine} from "./strategy-form";
 import type {DecisionTest, Preview, RuleForm, StrategyForm, StrategyMarket, StrategyRecord} from "./strategy-form";
 
 const marketLabels = {KR: "국내", US: "미국"} as const;
@@ -82,6 +82,7 @@ function PreviewResult({result}: {result: Preview}) {
   const [showInput, setShowInput] = useState(false);
   const candidates = result.input.inputs;
   const selection = result.input.selection;
+  const power = result.input.buyingPower;
   const used = factorKeys.filter(k => !selection?.weights || selection.weights[k] > 0);
   return (
     <Box title="미리보기 결과">
@@ -97,7 +98,11 @@ function PreviewResult({result}: {result: Preview}) {
           <Text style={s.note}>각 기준은 100점 만점입니다. 자료가 없는 항목은 중립 50점으로 반영됩니다.</Text>
         </View>
       )}
-      {result.market === "US" ? <Text style={s.note}>달러 예수금 기준 수량은 원화 자동환전을 제외한 참고값입니다. KIS 주문가능수량은 주문 직전에 확인합니다.</Text> : null}
+      {result.market === "US" ? <>
+        <Text style={s.note}>달러만으로 0주여도 원화 자동환전으로 매수할 수 있습니다. 종목별 수량은 합산하지 않으며 주문 직전에 다시 확인합니다.</Text>
+        {power?.verified != null ? <Text style={s.text}>KIS 확인 {power.verified} / {power.total}종목 · 매수 공통 예산 {power.budgetUsd == null ? "미확인" : power.budgetUsd.toLocaleString("ko-KR") + " USD"}</Text> :
+          <Text style={s.note}>모의계좌에서는 운용 데스크에서 미국 구매력 조회를 마친 뒤 다시 미리보세요. 저장한 전략과 종목·거래일·기준가가 일치해야 수량이 표시됩니다.</Text>}
+      </> : null}
       <Text style={s.note}>{feedbackLine(result.input.feedback)}</Text>
       {result.riskRule ? <Text style={s.note}>위험 공시·거래소 지정으로 매수 제외 {result.riskRule.heldSymbols}종목 · 공시 수집 {result.riskRule.disclosuresFetchedAt ? stamp(result.riskRule.disclosuresFetchedAt) : "DART 키 등록 대기"}</Text> : null}
       {candidates.slice(0, expanded ? undefined : 10).map((c, index) => (
@@ -110,7 +115,10 @@ function PreviewResult({result}: {result: Preview}) {
             const points = c.selection?.factors[k];
             return factorLabels[k] + " " + (points == null ? "자료 없음" : points.toFixed(1));
           }).join("   ·   ")}</Text>}
-          {result.market === "US" ? <Text style={s.note}>종가 기준일 {c.closeDay ?? "미확인"} · 달러 예수금 기준 {c.estimatedCashShares == null ? "미확인" : c.estimatedCashShares.toLocaleString("ko-KR") + "주"}</Text> :
+          {result.market === "US" ? <>
+            <Text selectable style={s.text}>{usSharesLine(c)}</Text>
+            <Text style={s.note}>종가 기준일 {c.closeDay ?? "미확인"}{c.buyingPowerCheckedAt ? " · KIS 조회 " + stamp(c.buyingPowerCheckedAt) : ""}</Text>
+          </> :
             c.closeDay ? <Text style={s.note}>종가 기준일 {c.closeDay}</Text> : null}
           <Text style={s.note}>등락률 {c.changePct}% · 거래량 {c.volume?.toLocaleString("ko-KR") ?? "미확인"} · {c.held == null ? "보유 수량 미확인" : "보유 " + c.held + "주"}</Text>
           {c.risk ? <Text style={[s.note, {color: theme.danger}]}>매수 제외 · {c.risk.join(", ")}</Text> : null}
@@ -355,13 +363,14 @@ function MarketEditor({market, session, onExpired, active, fixture}: OwnerProps 
       {result && <PreviewResult result={result} />}
       {decision && <Box title={decision.simulated ? "합성 판단 테스트 결과" : "GPT 판단 테스트 결과"}>
         <Text style={s.note}>{marketLabels[decision.market]} 거래일 {decision.day} · {decision.model} · {decision.picks.length}종목</Text>
+        {decision.blocked && decision.excluded ? <Text style={s.note}>구매력으로 보류 {decision.blocked}건 · 미확인 {decision.excluded.unknown} · 수량 초과 {decision.excluded.quantity} · 예산 초과 {decision.excluded.budget}</Text> : null}
         {decision.feedbackUsed ? <Text selectable style={s.note}>반영한 피드백 · {decision.feedbackUsed}</Text> : null}
         {decision.holdReasons && !decision.picks.length ? <>
           <Text selectable style={s.note}>매수 보류 · {decision.holdReasons.buy || "모델 사유 미제공"}</Text>
           <Text selectable style={s.note}>매도 보류 · {decision.holdReasons.sell || "모델 사유 미제공"}</Text>
         </> : null}
         {decision.aiGate && (decision.aiGate.status === "reduced" || decision.aiGate.status === "stopped") ? <Text style={s.note}>{decision.aiGate.reason}</Text> : null}
-        {decision.picks.length === 0 ? <Text style={s.text}>매수·매도 제안이 없습니다.</Text> : decision.picks.map(pick => (
+        {decision.picks.length === 0 ? <Text style={s.text}>{decision.blocked ? "구매력 검사를 통과한 제안이 없습니다." : "매수·매도 제안이 없습니다."}</Text> : decision.picks.map(pick => (
           <View key={pick.ref} style={s.candidate}>
             <Text selectable style={s.label}>{pick.company} · {pick.symbol} · {pick.side === "buy" ? "매수" : "매도"} {pick.quantity}주{pick.gate === "stopped" ? " (정지 · 주문 안 함)" : pick.gate === "reduced" ? " (절반 적용)" : ""}</Text>
             <Text style={s.note}>지정가 {pick.price.toLocaleString("ko-KR", {maximumFractionDigits: 4})}{market === "KR" ? "원" : " USD"} · 기준 종가 대비 {pick.limitPct}%</Text>

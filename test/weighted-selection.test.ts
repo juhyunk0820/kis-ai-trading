@@ -38,3 +38,10 @@ test('전체 종목의 뉴스 집계는 상세 기사 연결과 동일하며 한
   const counted=companyMentions(articles,companies);
   for(const c of companies)assert.equal(counted.get(c.symbol),pickCompanyNews(articles,[c],false).length);
 });
+test('이름이 같은 접두사로 시작해도 정확한 종목만 집계하고 종목명과 코드의 중복을 제거한다',()=>{
+  const companies=Array.from({length:1000},(_,i)=>({symbol:'EX'+i,name:'Issuer '+i}));
+  const articles=['Issuer 19 EX19 issuer19','EX193','Issuer 1930','Issuer 19'].map((title,i)=>
+    ({id:String(i),title,summary:'',date:new Date(),url:'x'+i}));
+  const counts=companyMentions(articles,companies);
+  assert.deepEqual([...counts.entries()].sort(),[['EX19',2],['EX193',1]]);
+});

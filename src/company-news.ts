@@ -49,17 +49,23 @@ export async function newsEditions(client: Client, asOf: Date, days = 7) {
   return rows;
 }
 
-// A two-character index narrows possible matches before the usual name/ticker
-// boundary checks. An edition contributes at most once to a given stock.
+// Match complete names and symbols before running the boundary checks. A
+// common prefix (e.g. a fund family) should not trigger thousands of regexes.
 export function companyMentions(articles:Edition[], companies:Company[]) {
-  const buckets = new Map<string,Set<Company>>();
+  type Node = { children: Map<string,Node>; companies?: Company[] };
+  const root: Node = {children:new Map()};
   const normalized=(s:string)=>s.toUpperCase().replace(/\s+/gu,'');
   for (const c of companies) {
     for(const key of [c.symbol,c.name]){
-      const prefix=normalized(key).slice(0,2);
-      if(!prefix)continue;
-      if(!buckets.has(prefix))buckets.set(prefix,new Set());
-      buckets.get(prefix)!.add(c);
+      const word=normalized(key);
+      if(!word)continue;
+      let node=root;
+      for(let i=0;i<word.length;i++){
+        let child=node.children.get(word[i]);
+        if(!child){child={children:new Map()};node.children.set(word[i],child);}
+        node=child;
+      }
+      (node.companies??=[]).push(c);
     }
   }
   const counts=new Map<string,number>();
@@ -67,9 +73,11 @@ export function companyMentions(articles:Edition[], companies:Company[]) {
   for (const a of articles) {
     const text=normalized(a.title+'\n'+a.summary), possible=new Set<Company>();
     for(let i=0;i<text.length;i++){
-      for(const key of [text[i],text.slice(i,i+2)]){
-        const bucket=buckets.get(key);
-        if(bucket)for(const c of bucket)possible.add(c);
+      let node:Node|undefined=root;
+      for(let j=i;j<text.length;j++){
+        node=node.children.get(text[j]);
+        if(!node)break;
+        if(node.companies)for(const c of node.companies)possible.add(c);
       }
     }
     for(const c of possible){

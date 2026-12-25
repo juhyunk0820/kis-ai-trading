@@ -73,6 +73,7 @@ export interface ExecutionQuery {
 }
 
 export interface BrokerOrder {
+  originalOrderId?: string;
   market: Market;
   symbol: string;
   tradingDate: string;

@@ -178,6 +178,21 @@ export class KisClient implements BrokerGateway {
     if (!/^\d+$/.test(brokerOrderId)) throw new Error('KIS 주문번호 확인 필요');
     return {brokerOrderId,branch:string(receipt.KRX_FWDG_ORD_ORGNO) || null,brokerTime:string(receipt.ORD_TMD) || null};
   }
+  /** Compare historical US paper balances with the current unfilled list.
+   * An empty result is not evidence of cancellation or expiry. */
+  async paperUsOutstanding():Promise<BrokerOrder[]|undefined>{
+    const h=this.http;
+    if(h.mode!=='paper')return undefined;
+    const result:BrokerOrder[]=[];
+    for await(const page of h.pages(US+'trading/inquire-nccs','VTTS3018R',
+      {...h.account,OVRS_EXCG_CD:'NASD',SORT_SQN:'DS'},200)){
+      for(const row of rows(page.output)){
+        if(!Object.hasOwn(codes,string(row.ovrs_excg_cd)))throw Error('미체결 거래소 확인 필요');
+        result.push(parseOrder(row,'US'));
+      }
+    }
+    return result;
+  }
   async executions(query: ExecutionQuery): Promise<BrokerOrder[]> {
     dateValue(query.from); dateValue(query.to);
     if (query.from > query.to) throw new Error('체결 조회기간 확인 필요');
@@ -240,7 +255,9 @@ function parseOrder(row: Record<string,unknown>, market: Market): BrokerOrder {
     (row.rvse_cncl_dvsn === '02' && row.prcs_stat_name === '완료')) status = 'cancelled';
   else if (filledQuantity > 0) status = 'partial';
   else if (remainingQuantity !== null && remainingQuantity > 0) status = 'open';
+  const original=string(row.orgn_odno);
   return {market,symbol,tradingDate,brokerOrderId,branch:string(row.ord_gno_brno) || null,side:side === '01' ? 'sell':'buy',
+    ...(!kr && /^0*[1-9]\d*$/.test(original)?{originalOrderId:original}:{}),
     orderedQuantity,limitPrice:number(row[kr ? 'ord_unpr':'ft_ord_unpr3']),filledQuantity,remainingQuantity,filledAmount,status,
     averageFillPrice:filledQuantity > 0 ? (filledAmount !== null && filledAmount > 0 ? filledAmount / filledQuantity :
       number(row[kr ? 'avg_prvs':'ft_ccld_unpr3'])) : null};

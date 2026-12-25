@@ -20,6 +20,17 @@ test('an enabled market with no completed decision is distinct from an explicit 
   assert.equal(held.buyShares,0);
 });
 
+test('미국장 전부 보류 시 매수·매도 판단 근거를 구분하고 과거 피드백을 보류 사유로 바꾸지 않는다', () => {
+  const us = automationSession('US', now);
+  const view = (picks:number, holdReasons?: unknown) => presentMarketAutomation({...trades, market:'US'}, us, [{
+    key:'plan-US-' + us.day, value:{picks,shortlist:40,feedbackUsed:'지난 성과',holdReasons}
+  }],now).details.join(' ');
+  const reasons = {buy:'근거 부족',sell:'보유 종목 없음'};
+  assert.match(view(0, reasons), /매수 보류 · 근거 부족.*매도 보류 · 보유 종목 없음/);
+  assert.doesNotMatch(view(0),/지난 성과|매수 보류|매도 보류/);
+  assert.doesNotMatch(view(1, reasons), /근거 부족/);
+});
+
 test('only confirmed app receipts and recorded app fills count toward automatic activity', () => {
   const view = presentMarketAutomation({...trades,candidates:3,accepted:1,openOrders:1,unresolved:1,buyShares:5,external:2,unclassified:1},session,[],now);
   assert.equal(view.accepted,1);

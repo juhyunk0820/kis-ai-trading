@@ -93,10 +93,11 @@ const strategyEditor = (() => {
   function previewHtml(p) {
     const inputs = p.input.inputs;
     const values = inputs.length ? dataRows(
-      ["순위", "종목", "등락률", "거래량", "보유 수량", "추정 매수 가능"],
+      ["순위", "종목", "등락률", "거래량", "보유 수량", p.market === "US" ? "달러 예수금 기준(주)" : "추정 매수 가능"],
       inputs.map((item, i) => [
         String(i + 1),
-        esc(item.company) + " · " + esc(item.symbol) + (item.risk ? " · 매수 제외(" + esc(item.risk.join(", ")) + ")" : ""),
+        esc(item.company) + " · " + esc(item.symbol) + (item.closeDay ? " · 종가 " + esc(item.closeDay) : "") +
+          (item.risk ? " · 매수 제외(" + esc(item.risk.join(", ")) + ")" : ""),
         esc(percent(item.changePct)),
         esc(fmt(item.volume)), esc(fmt(item.held)), esc(fmt(item.estimatedCashShares)),
       ]),
@@ -107,6 +108,7 @@ const strategyEditor = (() => {
       '<h3>입력 자료</h3><pre>' + esc(JSON.stringify(p.input, null, 2)) + '</pre></details>';
     return panel(marketName(p.market) + " 후보 미리보기 · " + inputs.length + "종목",
       note("대상 거래일 " + p.day + " · " + provenance + " · 조회 " + clock(p.asOf)) +
+      (p.market === "US" ? note("달러 예수금 기준 수량은 원화 자동환전을 제외한 참고값입니다. KIS 주문가능수량은 주문 직전에 확인합니다.") : "") +
       note("입력 자료 점검 · " + (p.eligibleForModel ? "준비됨" : "자료 대기") + " · 미리보기에서는 AI 호출과 주문이 발생하지 않습니다.") +
       (p.notice ? note(p.notice) : "") + note(feedbackLine(p.input.feedback)) +
       (p.riskRule ? note("위험 공시·거래소 지정으로 매수 제외 " + p.riskRule.heldSymbols + "종목 · 공시 수집 " +
@@ -117,6 +119,8 @@ const strategyEditor = (() => {
     const prices = (n) => fmt(n) + (t.market === "KR" ? "원" : " USD");
     return panel(title, note("대상 거래일 " + t.day + " · " + t.model + " · 선택 " + t.picks.length + "종목") +
       (t.feedbackUsed ? note("반영한 피드백 · " + t.feedbackUsed) : "") +
+      (t.holdReasons && !t.picks.length ? note("매수 보류 · " + (t.holdReasons.buy || "모델 사유 미제공")) +
+        note("매도 보류 · " + (t.holdReasons.sell || "모델 사유 미제공")) : "") +
       (t.aiGate && (t.aiGate.status === "reduced" || t.aiGate.status === "stopped") ? note(t.aiGate.reason) : "") +
       (t.picks.length ? dataRows(["종목", "판단", "수량", "지정가", "판단 이유"],
         t.picks.map((item) => [

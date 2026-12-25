@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { db, initDb } from '../../src/db.ts';
 import { getStrategy, StrategyError } from '../../src/strategy-settings.ts';
-import { previewStrategy, testStrategyDecision } from '../../src/strategy.ts';
+import { planSession, previewStrategy, testStrategyDecision } from '../../src/strategy.ts';
 import { ModelRequestError } from '../../src/model.ts';
 
 assert.equal(process.env.APP_MODE, 'paper');
@@ -31,19 +31,28 @@ try {
   const draft = { ...initial.settings, prompt: '조건을 설명해 주세요.', considerations: '현금 범위만 고려' };
   const preview = await previewStrategy('US', draft);
   assert.equal(preview.eligibleForModel, true);
+  assert.equal(preview.input.inputs[0].closeDay, '2026-12-02');
+  assert.equal(preview.input.inputs[0].estimatedCashShares, 50);
+  assert.deepEqual(preview.input.buyingPower, {
+    cashCurrency: 'USD', includesKrwConversion: false, brokerQuantity: 'unverified',
+  });
+  assert.match(preview.instructions, /USD 예수금/);
+  assert.match(preview.instructions, /holdReasons/);
   assert.deepEqual(preview.input.articles.map(a => [a.id,a.source,a.symbols]), [['SBH-older','SBHNews',['TEST']]]);
   const key = { model: 'local-model', apiKey: 'local-synthetic' };
   const expectedPick = { ref: 'S1', side: 'buy', quantity: 1, limitPct: 0, reason: '합성 판정' };
-  function reply(picks, feedbackUsed) {
+  function reply(picks, feedbackUsed, holdReasons, expected = preview) {
     return async (url, init) => {
       assert.equal(url, 'https://api.openai.com/v1/responses');
       const posted = JSON.parse(init.body);
-      assert.equal(posted.instructions, preview.instructions);
-      assert.deepEqual(JSON.parse(posted.input), preview.input);
+      assert.equal(posted.instructions, expected.instructions);
+      assert.deepEqual(JSON.parse(posted.input), expected.input);
+      assert.ok(posted.text.format.schema.required.includes('holdReasons'));
+      assert.deepEqual(posted.text.format.schema.properties.holdReasons.required, ['buy', 'sell']);
       assert.equal(posted.model, key.model);
       return Response.json({
         status: 'completed',
-        output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ picks, ...(feedbackUsed === undefined ? {} : { feedbackUsed }) }) }] }],
+        output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ picks, feedbackUsed, holdReasons }) }] }],
       });
     };
   }
@@ -56,6 +65,9 @@ try {
   assert.equal((await testStrategyDecision('US', draft, key, reply([expectedPick], '지어낸 반영 내용'))).feedbackUsed, '', 'no feedback in the input, nothing to report');
   assert.doesNotMatch(preview.instructions, /feedbackUsed/);
   assert.deepEqual((await testStrategyDecision('US', draft, key, reply([]))).picks, []);
+  const reasons = { buy: '주문가능수량 미확인', sell: '보유 종목 없음' };
+  assert.deepEqual((await testStrategyDecision('US', draft, key, reply([], '', reasons))).holdReasons, reasons);
+  assert.equal((await testStrategyDecision('US', draft, key, reply([expectedPick], '', reasons))).holdReasons, undefined);
   await assert.rejects(
     testStrategyDecision('US', draft, key, reply([{ ...expectedPick, ref: 'OUTSIDE' }])),
     /후보 검증/,
@@ -82,6 +94,23 @@ try {
   ).rows[0];
   assert.deepEqual(counts, { candidates: 0, orders: 0, sessions: 0, plans: 0, revisions: 2, activity: 0 });
   assert.deepEqual(await getStrategy('US'), initial);
+  // An observed USD cash balance has a different meaning from a KIS order check.
+  await db.query(`UPDATE valuations SET account_details='{"cash":{"KRW":1000000,"USD":0},"exchangeRateUsdKrw":1400}'`);
+  const usdZero = await previewStrategy('US', initial.settings);
+  assert.equal(usdZero.input.inputs[0].estimatedCashShares, 0);
+  assert.equal(usdZero.input.buyingPower.brokerQuantity, 'unverified');
+  assert.deepEqual(await planSession(key, 'US', usdZero.day, reply([], '', reasons, usdZero)), {picks:0});
+  const plan = (await db.query('SELECT value FROM worker_state WHERE key=$1', ['plan-US-' + usdZero.day])).rows[0].value;
+  assert.deepEqual(plan.holdReasons, reasons);
+  assert.equal(plan.feedbackUsed, '');
+  const { snapshot } = await import('../../src/snapshot.ts');
+  const actual = (await snapshot()).automation.markets.find(m => m.market === 'US');
+  assert.equal(actual.day, usdZero.day);
+  assert.ok(actual.details.includes('매수 보류 · ' + reasons.buy));
+  assert.ok(actual.details.includes('매도 보류 · ' + reasons.sell));
+  assert.equal((await db.query('SELECT 1 FROM candidates UNION ALL SELECT 1 FROM orders')).rowCount, 0);
+  await db.query(`UPDATE valuations SET account_details='{"cash":{"KRW":1000000}}'`);
+  assert.equal((await previewStrategy('US', draft)).input.inputs[0].estimatedCashShares, null);
   // Verify approvals in the isolated paper-mode schema. External fetch is disabled.
   const {chat} = await import('../../src/ax.ts');
   const {changeChatAction} = await import('../../src/chat-actions.ts');

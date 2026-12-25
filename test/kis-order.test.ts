@@ -91,6 +91,19 @@ test('모의 미국 전체 조회 및 부분체결 누적, 다른 국가 거래 
   assert.equal(records.length,1); assert.equal(records[0].filledQuantity,2); assert.equal(records[0].averageFillPrice,100.5);
   assert.equal(records[0].status,'partial'); assert.equal(records[0].brokerOrderId,'000010');
 });
+test('미국 모의 미체결은 현지 거래일과 원주문 번호로 대조하며 실전에서는 호출하지 않는다',async()=>{
+  const client=replay('paper',(url,init,id)=>{
+    assert.equal(id,'VTTS3018R');
+    assert.equal(url.searchParams.get('OVRS_EXCG_CD'),'NASD');
+    assert.ok(url.pathname.endsWith('/inquire-nccs'));
+    return ok({output:[{ovrs_excg_cd:'NASD',ord_dt:'20261214',dmst_ord_dt:'20261215',odno:'0011',orgn_odno:'0009',
+      pdno:'XYZ',sll_buy_dvsn_cd:'01',ft_ord_qty:'5',ft_ccld_qty:'0',nccs_qty:'5'}]});
+  });
+  const pending=await client.paperUsOutstanding();
+  assert.equal(pending?.[0].tradingDate,'20261214');
+  assert.equal(pending?.[0].originalOrderId,'0009');
+  assert.equal(await replay('live',()=>{throw Error('no live request')}).paperUsOutstanding(),undefined);
+});
 test('국내 일부체결 후 취소와 연속조회 중 반복 커서 거절', async () => {
   const record = {ord_dt:'20260102',odno:'000011',ord_gno_brno:'123',sll_buy_dvsn_cd:'01',pdno:'005930',ord_qty:'10',
     tot_ccld_qty:'4',tot_ccld_amt:'120000',rmn_qty:'0',cncl_cfrm_qty:'6'};

@@ -156,7 +156,7 @@ export async function startWorker(changed: () => void) {
               session.open ||
               (
                 await db.query(
-                  "SELECT 1 FROM orders WHERE market=$1 AND status IN ('sending','uncertain','open','partial') LIMIT 1",
+                  "SELECT 1 FROM orders WHERE market=$1 AND status IN ('sending','uncertain','open','partial','unknown') LIMIT 1",
                   [market],
                 )
               ).rowCount

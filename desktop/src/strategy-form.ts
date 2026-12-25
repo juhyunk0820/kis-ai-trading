@@ -36,7 +36,7 @@ export type Preview = {
   input: {
     market: StrategyMarket; day: string; coverage: {recent: number; total: number};
     inputs: {ref: string; symbol: string; company: string; changePct: number; volume: number | null; held: number | null;
-      estimatedCashShares: number | null; buyAllowed?: false; risk?: string[]}[];
+      estimatedCashShares: number | null; closeDay?: string; buyAllowed?: false; risk?: string[]}[];
     news: {id: string; title: string}[];
     feedback?: FeedbackSummary;
   };
@@ -53,6 +53,7 @@ export function feedbackLine(f: FeedbackSummary | undefined): string {
 }
 export type DecisionTest = {
   market: StrategyMarket; day: string; model: string; simulated: boolean; feedbackUsed?: string;
+  holdReasons?: { buy: string; sell: string };
   aiGate?: { status: "insufficient" | "ok" | "reduced" | "stopped"; reason: string };
   picks: {ref: string; symbol: string; company: string; side: "buy" | "sell"; quantity: number; limitPct: number; price: number; reason: string; gate?: "reduced" | "stopped" | null}[];
 };

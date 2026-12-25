@@ -17,7 +17,7 @@ export type AxItemRow = {
   order_status:string|null;filled:number|null;broker_id:string|null;
 };
 export const orderLabels:Record<string,string> = {sending:'전송 확인 중',uncertain:'KIS 접수 확인 중',not_sent:'미전송',open:'접수',
-  partial:'부분 체결',filled:'전량 체결',rejected:'거절',cancelled:'취소',unknown:'체결 확인 중'};
+  partial:'부분 체결',filled:'전량 체결',rejected:'거절',cancelled:'취소',unknown:'최종 상태 확인 필요'};
 export const childCandidate = (messageId:string,seq:number) => 'AXB-'+messageId+'-'+seq;
 export const childReport = (messageId:string,seq:number) => 'R-AX-'+messageId+'-'+seq;
 const actionScope = "account_mode=$1 AND payload->>'kind'='batch'";

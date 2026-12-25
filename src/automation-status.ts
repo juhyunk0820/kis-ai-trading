@@ -77,6 +77,13 @@ export function presentMarketAutomation(
   const details: string[] = [];
   if (typeof marker?.value?.shortlist === 'number')
     details.push('1차 검토 ' + marker.value.shortlist + '종목 · GPT 최종 선정 ' + pickCount + '종목');
+  const reasons = marker?.value?.holdReasons;
+  if (market === 'US' && pickCount === 0 && reasons) {
+    for (const [side, label] of [['buy','매수'], ['sell','매도']]) {
+      const reason = typeof reasons[side] === 'string' ? reasons[side].trim() : '';
+      details.push(label + ' 보류 · ' + (reason || '모델 사유 미제공'));
+    }
+  }
   const gate = marker?.value?.aiGate;
   if (gate && (gate.status === 'reduced' || gate.status === 'stopped') && typeof gate.reason === 'string') details.push(gate.reason);
   if (orderNotes.length) details.push(orderNotes.join(' · '));

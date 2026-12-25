@@ -10,7 +10,7 @@ const signalsView = (() => {
   let st = fresh(), visit = 0;
   const reasons = { price: "비싸서", evidence: "근거 부족", weight: "비중 초과", other: "다른 이유" };
   const statusNames = { open: "판단 대기", adopted: "채택", rejected: "거절", expired: "만료" };
-  const orderNames = { not_sent: "장 시작 대기", sending: "전송 중", open: "접수", partial: "부분 체결", filled: "체결", cancelled: "취소", canceled: "취소", rejected: "거절", uncertain: "확인 중" };
+  const orderNames = { not_sent: "장 시작 대기", sending: "전송 중", open: "접수", partial: "부분 체결", filled: "체결", cancelled: "취소", canceled: "취소", rejected: "거절", uncertain: "확인 중", unknown: "최종 상태 확인 필요" };
   const num = (v, d = 2) => (v == null ? "—" : Number(v).toLocaleString("ko-KR", { maximumFractionDigits: d }));
   const pct = (v) => (v == null ? "—" : (v > 0 ? "+" : "") + Number(v).toFixed(2) + "%");
   const tone = (v) => (v == null || Number(v) === 0 ? "" : Number(v) > 0 ? "up" : "down");

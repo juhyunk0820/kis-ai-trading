@@ -96,6 +96,14 @@ const rankingSql: Record<StrategyDraft['ranking'], string> = {
   volume: 'q.volume DESC NULLS LAST',
 };
 
+const usPlanningInstructions = [
+  'closeDay는 종목별 종가의 미국 거래일이다. 데이터 시차를 고려하라.',
+  'estimatedCashShares는 USD 예수금만 종가로 나눈 참고 수량이며 원화 자동환전은 포함하지 않는다.',
+  '0은 달러 현금만으로 한 주도 살 수 없다는 뜻이고 null은 잔고 미확인이다. KIS 주문가능수량은 아직 조회 전이다.',
+  '자동환전 가능 여부와 실제 주문가능수량을 추정하거나 단정하지 마라. 오너의 매매 조건을 지키고 근거가 부족하면 보류하라.',
+  'picks가 비면 holdReasons.buy와 holdReasons.sell에 매수와 매도를 각각 보류한 근거를 한 문장씩 적어라. 선정한 경우 두 값은 빈 문자열로 둔다.',
+].join(' ');
+
 async function prepareInputs(
   client: PoolClient,
   market: Market,
@@ -183,6 +191,7 @@ async function prepareInputs(
     company: r.name,
     symbol: r.symbol,
     close: r.price,
+    ...(market === 'US' ? { closeDay: r.day } : {}),
     previousClose: r.previousClose,
     changePct: Number(r.move.toFixed(2)),
     volume: r.volume,
@@ -205,8 +214,10 @@ async function prepareInputs(
       (feedback || signalFeedback ? '\nfeedbackUsed에는 feedback·signalFeedback에서 이번 판단에 실제로 반영한 점을 한두 문장으로 쓰고, 반영한 것이 없으면 빈 문자열로 둔다.' : '') +
       (signalFeedback ? '\nsignalFeedback은 규칙 전략 시그널의 성적표와 오너가 시그널을 거절한 이유다. 오너가 자주 거절하는 이유(예: 비싸서)에 해당하는 후보는 근거를 더 분명히 하라.' : '') +
       (risks.size ? '\nbuyAllowed가 false인 후보는 위험 공시·거래소 지정 종목이다. 서버가 매수를 막으므로 매도 여부만 판단하라.' : '') +
+      (market === 'US' ? '\n' + usPlanningInstructions : '') +
       gateInstruction(gate),
     input: { market, day, coverage, inputs, news, articles, ...(feedback ? { feedback } : {}), ...(signalFeedback ? { signalFeedback } : {}),
+      ...(market === 'US' ? { buyingPower: { cashCurrency: 'USD', includesKrwConversion: false, brokerQuantity: 'unverified' } } : {}),
       ...(gated ? { aiGate: { status: gate.status, reason: gate.reason } } : {}) },
     gate,
     riskRule: market === 'KR' ? { heldSymbols: risks.size, disclosuresFetchedAt: (await client.query(
@@ -256,7 +267,7 @@ export async function previewStrategy(rawMarket: unknown, rawSettings: unknown) 
   };
 }
 
-const picksSchema = objectSchema({
+const picksFields = {
   picks: {
     type: 'array',
     items: objectSchema({
@@ -268,14 +279,20 @@ const picksSchema = objectSchema({
     }),
   },
   feedbackUsed: textField,
-});
+};
+const picksSchema = objectSchema(picksFields);
+const usPicksSchema = objectSchema({ ...picksFields, holdReasons: objectSchema({ buy: textField, sell: textField }) });
+
+function holdReason(value: unknown) {
+  return typeof value === 'string' ? value.trim().slice(0, 250) : '';
+}
 
 type Prepared = Awaited<ReturnType<typeof prepareInputs>>;
 async function modelDecisions(prepared: Prepared, key: ModelKey, fetcher: typeof fetch) {
   const response = await askModel(
     key,
     'session_candidates',
-    picksSchema,
+    prepared.input.market === 'US' ? usPicksSchema : picksSchema,
     prepared.instructions,
     prepared.input,
     fetcher,
@@ -284,7 +301,12 @@ async function modelDecisions(prepared: Prepared, key: ModelKey, fetcher: typeof
   // With no feedback in the input there is nothing to report, whatever the model wrote.
   const given = 'feedback' in prepared.input || 'signalFeedback' in prepared.input;
   const note = given && typeof response?.feedbackUsed === 'string' ? response.feedbackUsed.trim().slice(0, 500) : '';
-  return { decisions: gatePicks(pricedDecisions(prepared, response?.picks), prepared.gate), feedbackUsed: note };
+  const decisions = gatePicks(pricedDecisions(prepared, response?.picks), prepared.gate);
+  // Never mistake a server-side exclusion for a model's decision to abstain.
+  const holdReasons = prepared.input.market === 'US' && response.picks.length === 0
+    ? { buy: holdReason(response.holdReasons?.buy), sell: holdReason(response.holdReasons?.sell) }
+    : undefined;
+  return { decisions, feedbackUsed: note, holdReasons };
 }
 function pricedDecisions(prepared: Prepared, raw: unknown) {
   const refs = new Map(prepared.rows.map((r, i) => ['S' + (i + 1), r]));
@@ -308,6 +330,7 @@ export async function testStrategyDecision(
   const simulated = mode === 'fixture';
   let model = 'fixture',
     feedbackUsed = '',
+    holdReasons: Awaited<ReturnType<typeof modelDecisions>>['holdReasons'],
     decisions: Awaited<ReturnType<typeof modelDecisions>>['decisions'];
   if (simulated) {
     decisions = gatePicks(pricedDecisions(prepared, [
@@ -322,7 +345,7 @@ export async function testStrategyDecision(
   } else {
     if (!key) throw new StrategyError(409, '먼저 해당 계좌 환경의 OpenAI 모델과 API 키를 등록하세요.');
     model = key.model;
-    ({ decisions, feedbackUsed } = await modelDecisions(prepared, key, fetcher));
+    ({ decisions, feedbackUsed, holdReasons } = await modelDecisions(prepared, key, fetcher));
   }
   return {
     market,
@@ -330,6 +353,7 @@ export async function testStrategyDecision(
     model,
     simulated,
     feedbackUsed,
+    ...(holdReasons ? { holdReasons } : {}),
     aiGate: { status: prepared.gate.status, reason: prepared.gate.reason },
     picks: decisions.map(({ pick, row, price, gate }) => ({
       ...pick,
@@ -373,7 +397,7 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
     });
     if (!work) return;
     if ('waiting' in work) return { waiting: work.waiting };
-    const { decisions: picks, feedbackUsed } = await modelDecisions(work, key, fetcher);
+    const { decisions: picks, feedbackUsed, holdReasons } = await modelDecisions(work, key, fetcher);
     if (destroy) throw Error('장전 판단 리더 연결이 끊겼습니다.');
     return await transaction(async (c) => {
       const claim = await c.query(
@@ -387,6 +411,7 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
             model: key.model,
             strategyVersion: work.version,
             feedbackUsed,
+            holdReasons,
             aiGate: { status: work.gate.status, reason: work.gate.reason },
           }),
         ],

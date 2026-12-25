@@ -35,7 +35,7 @@ const states = {
   filled: "전량 체결",
   cancelled: "취소",
   rejected: "거절",
-  unknown: "전송 결과 확인 중",
+  unknown: "최종 상태 확인 필요",
   uncertain: "전송 결과 확인 중",
   sending: "전송 중",
   open: "접수",

@@ -94,6 +94,17 @@ test('AX paper replay preserves order conditions, de-duplicates approval and arc
       history=await c.query("SELECT count(*)::int AS n FROM external_order_observations");
       assert.equal(history.rows[0].n,0);
       const apple=observed.find(o=>o.symbol==='AAPL')!;
+      // A previous day's history still shows the unfilled balance. It cannot
+      // establish that the order is still working today.
+      const prior={...gateway,paperUsOutstanding:async()=>[] as BrokerOrder[]};
+      await reconcile(prior,'US','2026-12-04');
+      await reconcile(prior,'US','2026-12-04');
+      await refreshChatReports(orderLabels);
+      assert.match((await load()).body,/AAPL[\s\S]*최종 상태 확인 필요 · 체결 2\/5주/);
+      assert.equal((await c.query("SELECT count(*)::int n FROM journal WHERE event='최종 상태 확인 필요'")).rows[0].n,1);
+      await reconcile({...prior,paperUsOutstanding:async()=>[apple]},'US','2026-12-04');
+      await refreshChatReports(orderLabels);
+      assert.match((await load()).body,/AAPL[\s\S]*부분 체결 · 체결 2\/5주/);
       apple.status='filled';apple.filledQuantity=5;apple.remainingQuantity=0;apple.filledAmount=1000;
       await reconcile(gateway,'US','2026-12-03');
       await refreshChatReports(orderLabels);
@@ -101,6 +112,38 @@ test('AX paper replay preserves order conditions, de-duplicates approval and arc
       assert.equal((await getChatActions([id])).get(id)?.items?.[3].reportId,report);
       assert.equal((await c.query('SELECT count(*)::int AS n FROM reports WHERE id=$1',[report])).rows[0].n,1);
       assert.equal(await processNextChatBatch(work),false);
+      assert.equal(calls.length,3);
+
+      // A US sell just after KST midnight must stay on its US exchange date.
+      await c.query(`INSERT INTO orders(id,market,symbol,exchange,side,quantity,price,status,broker_id,branch,trading_date)
+        VALUES('prior-sell','US','XYZ','NASD','sell',5,100,'open','0016','017','2026-12-03')`);
+      const sell:BrokerOrder={...apple,symbol:'XYZ',side:'sell',brokerOrderId:'16',limitPrice:100,
+        status:'open',filledQuantity:0,filledAmount:0,remainingQuantity:5};
+      const previousDay=async(items:BrokerOrder[],working:BrokerOrder[]|null=[])=>{
+        await reconcile({...gateway,executions:async q=>q.from==='20261203'?items:[],
+          paperUsOutstanding:async()=>{if(!working)throw Error('timeout');return working;}},'US','2026-12-04');
+        return (await c.query("SELECT status,filled FROM orders WHERE id='prior-sell'")).rows[0];
+      };
+      const reason=async()=>String((await c.query("SELECT detail FROM journal WHERE order_id='prior-sell' ORDER BY id DESC LIMIT 1")).rows[0].detail);
+      assert.deepEqual(await previousDay([sell,sell]),{status:'unknown',filled:0});
+      assert.match(await reason(),/현재 미체결 목록에 없음/);
+      assert.deepEqual(await previousDay([]),{status:'unknown',filled:0});
+      assert.match(await reason(),/이력 누락/);
+      await previousDay([{...sell,branch:'99'}]);
+      assert.match(await reason(),/식별 정보 불일치/);
+      await previousDay([sell],null);
+      assert.match(await reason(),/조회 실패/);
+      await previousDay([sell,{...sell,brokerOrderId:'18',originalOrderId:'00016',status:'cancelled'}]);
+      assert.match(await reason(),/정정·취소/);
+      assert.deepEqual(await previousDay([sell],[sell]),{status:'open',filled:0});
+      const partial:BrokerOrder={...sell,filledQuantity:2,filledAmount:200,remainingQuantity:3,status:'partial'};
+      assert.deepEqual(await previousDay([partial],[partial]),{status:'partial',filled:2});
+      assert.deepEqual(await previousDay([partial]),{status:'unknown',filled:2});
+      const cancelled:BrokerOrder={...partial,remainingQuantity:0,status:'cancelled'};
+      assert.deepEqual(await previousDay([cancelled,cancelled]),{status:'cancelled',filled:2});
+      assert.equal((await c.query("SELECT count(*)::int AS n FROM journal WHERE order_id='prior-sell' AND event='cancelled'")).rows[0].n,1);
+      const noSale={...gateway,balances:async()=>({mode:'paper',holdings:[{market:'US',symbol:'XYZ',availableQuantity:0}]})} as unknown as typeof gateway;
+      assert.equal(await sendIntent(noSale,'paper',{id:'sell-again',market:'US',symbol:'XYZ',exchange:'NASD',side:'sell',quantity:1,price:100,tradingDate:'2026-12-03'},now),'power');
       assert.equal(calls.length,3);
 
       const reportOnly=await ask(question);

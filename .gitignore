@@ -20,4 +20,5 @@ credentials*.json
 자동매매-설계검토.zip
 AX-study-results.json
 AX-study-run.json
-AX-study.html
+/AX-study.html
+AX-human-*.json

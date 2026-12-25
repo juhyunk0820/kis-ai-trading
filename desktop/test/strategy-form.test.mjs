@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {toForm, parseForm} from "../src/strategy-form.ts";
+import {toForm, parseForm, scoringForm, defaultScoring} from "../src/strategy-form.ts";
 
 const saved = {
   limit: 40, ranking: "abs_change", preferHeld: true, maxAgeDays: 8, minChangePct: null, maxChangePct: null, minVolume: null,
@@ -11,6 +11,35 @@ test("saved settings preserve exact prompt, operators, zero and null when opened
   assert.deepEqual(parseForm(toForm(saved)), {settings: saved});
   const changed = {...toForm(saved), minChangePct: "0", minVolume: "0", considerations: ""};
   assert.deepEqual(parseForm(changed).settings, {...saved, minChangePct: 0, minVolume: 0, considerations: ""});
+});
+test("weighted ranking uses market-local edits, relative integer weights and restores only scoring", () => {
+  const kr = toForm(saved);
+  const us = toForm(saved);
+  kr.ranking = "weighted";
+  assert.deepEqual(parseForm(kr).settings, {...saved, ranking: "weighted", scoring: defaultScoring});
+  kr.scoring.weights.news = "0";
+  kr.scoring.weights.liquidity = "100";
+  kr.scoring.lookback = "60";
+  kr.scoring.newsDays = "1";
+  const parsed = parseForm(kr).settings;
+  assert.deepEqual(parsed.scoring, {weights: {...defaultScoring.weights, news: 0, liquidity: 100}, lookback: 60, newsDays: 1});
+  assert.deepEqual(parseForm(toForm(parsed)).settings, parsed);
+  assert.deepEqual(parseForm({...toForm(parsed), ranking: "volume"}).settings, {...parsed, ranking: "volume"});
+  assert.deepEqual(us.scoring, scoringForm());
+  assert.deepEqual(parseForm(us).settings, saved);
+  assert.deepEqual(parseForm({...kr, scoring: scoringForm()}).settings, {...saved, ranking: "weighted", scoring: defaultScoring});
+});
+test("weighted ranking rejects zero totals and invalid analysis windows before any request", () => {
+  const form = toForm({...saved, ranking: "weighted"});
+  const scoring = form.scoring;
+  const weights = scoring.weights;
+  const zero = Object.fromEntries(Object.keys(weights).map(key => [key, "0"]));
+  for (const patch of [
+    {weights: zero}, ...["", "-1", "0.1", "101", "Infinity"].map(trend => ({weights: {...weights, trend}})),
+    ...["4", "61", "", "5.5"].map(lookback => ({lookback})),
+    ...["0", "31", "", "1.5"].map(newsDays => ({newsDays})),
+  ]) assert.ok(parseForm({...form, scoring: {...scoring, ...patch}}).error);
+  assert.ok(parseForm({...form, scoring: {...scoring, weights: {...zero, financial: "1"}, lookback: "5", newsDays: "30"}}).settings);
 });
 test("reject invalid numbers, incomplete rules, invalid prompt or inconsistent bounds before model tests and saving", () => {
   const base = toForm(saved);

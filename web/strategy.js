@@ -15,6 +15,15 @@ const strategyEditor = (() => {
   const marketButtons = root.querySelectorAll("[data-strategy-market]");
   const ruleBox = document.getElementById("strategyRules");
   const addRule = document.getElementById("strategyAddRule");
+  const scoring = document.getElementById("strategyScoring");
+  const weightsBox = document.getElementById("strategyWeights");
+  const scoreStatus = document.getElementById("strategyScoreStatus");
+  const defaults = {
+    weights: {liquidity: 30, size: 15, financial: 15, trend: 15, stability: 15, news: 10},
+    lookback: 20, newsDays: 7,
+  };
+  const factors = Object.keys(defaults.weights);
+  const labels = {liquidity: "거래대금", size: "기업 규모", financial: "재무 체력", trend: "추세", stability: "낮은 변동성", news: "뉴스"};
   const ruleFields = {
     close: "최근 종가", previousClose: "직전 종가", changePct: "등락률 (%)",
     absChangePct: "등락 폭 (%)", volume: "거래량 (주)", tradedValue: "추정 거래대금 (종가 × 거래량)", heldQty: "보유 수량 (주)",
@@ -24,6 +33,49 @@ const strategyEditor = (() => {
   let market = "KR";
   let states = new Map();
   let marketVisit = 0;
+
+  function restoreScoring(value = defaults) {
+    const descriptions = {
+      liquidity: "종가 × 거래량의 일평균",
+      size: market === "KR" ? "국내 시가총액" : "미국 연간 재무제표 총자산",
+      financial: "재무제표 기반 종합 점수", trend: "기간 수익률이 높은 순",
+      stability: "일별 수익률의 표준편차가 낮은 순", news: "사용이 허용된 SBH 관련 기사 수",
+    };
+    weightsBox.innerHTML = factors.map(key =>
+      '<label><span>' + labels[key] + '<small>' + descriptions[key] + '</small></span>' +
+      '<input type="number" min="0" max="100" required step="1" name="weight_' + key +
+      '" aria-label="' + labels[key] + ' 가중치" value="' + esc(value.weights[key]) + '">' +
+      '<progress max="100" aria-hidden="true"></progress><output aria-label="' + labels[key] + ' 반영 비율"></output></label>',
+    ).join("");
+    for (const key of ["lookback", "newsDays"]) form.elements.namedItem(key).value = value[key];
+    showWeights();
+  }
+  function readScoring() {
+    return {
+      weights: Object.fromEntries(factors.map(key => [key, form.elements.namedItem("weight_" + key).value])),
+      lookback: form.elements.namedItem("lookback").value,
+      newsDays: form.elements.namedItem("newsDays").value,
+    };
+  }
+  function showWeights() {
+    scoring.hidden = scoring.disabled = form.elements.namedItem("ranking").value !== "weighted";
+    const inputs = [...weightsBox.querySelectorAll("input")];
+    inputs[0].setCustomValidity("");
+    if (scoring.hidden) return;
+    const sum = inputs.reduce((total, el) => total + el.valueAsNumber, 0);
+    const valid = inputs.every(el => el.validity.valid);
+    const error = !valid ? "각 가중치에 0~100 사이의 정수를 입력하세요." :
+      sum === 0 ? "한 가지 이상에 1 이상의 가중치를 입력하세요." : "";
+    if (valid) inputs[0].setCustomValidity(error);
+    inputs.forEach(el => {
+      const ratio = error ? 0 : el.valueAsNumber / sum * 100;
+      el.parentElement.querySelector("progress").value = ratio;
+      el.parentElement.querySelector("output").textContent = error ? "—" : ratio ? fmt(+ratio.toFixed(1)) + "%" : "제외";
+    });
+    scoreStatus.dataset.error = String(!!error);
+    scoreStatus.textContent = error || "가중치 합계 " + fmt(sum) + " · " +
+      inputs.filter(el => el.valueAsNumber > 0).length + "개 기준을 반영합니다.";
+  }
 
   function init(m) {
     if (!states.has(m)) states.set(m, {
@@ -43,6 +95,7 @@ const strategyEditor = (() => {
       op: row.querySelector("[data-op]").value,
       value: row.querySelector("input").value,
     }));
+    raw.scoring = readScoring();
     return raw;
   }
   function ruleOptions(options, selected) {
@@ -68,9 +121,14 @@ const strategyEditor = (() => {
       field.setCustomValidity("");
     }
     drawRules(values.rules);
+    restoreScoring(values.scoring);
   }
   function draftSettings(raw) {
     return {
+      ...(raw.ranking === "weighted" ? {scoring: {
+        weights: Object.fromEntries(factors.map(key => [key, Number(raw.scoring.weights[key])])),
+        lookback: Number(raw.scoring.lookback), newsDays: Number(raw.scoring.newsDays),
+      }} : {}),
       limit: Number(raw.limit),
       ranking: raw.ranking,
       preferHeld: raw.preferHeld,
@@ -90,29 +148,47 @@ const strategyEditor = (() => {
     return "지난 판단 성과(" + f.windowDays + "일) · " + f.all.count + "건 · 체결률 " + pct(f.all.fillRate, false) +
       " · 5거래일 평균 " + pct(f.all.avg5dPct) + " · 5거래일 적중 " + pct(f.all.hit5dPct, false);
   }
+  function scoreDetails(selection) {
+    if (!selection) return "—";
+    return '<details class="strategy-score"><summary>' + fmt(selection.score) + '점</summary>' +
+      factors.map(key => {
+        const score = selection.factors[key];
+        return '<span class="strategy-factor">' + labels[key] + '<b>' + (score == null ? '자료 없음' : fmt(score)) + '</b></span>';
+      }).join("") + '</details>';
+  }
+  function scoreOverview(selection) {
+    if (!selection) return "";
+    return '<h3>선정 근거 · 필터 통과 ' + fmt(selection.eligible) + '종목</h3>' +
+      note("각 기준에 자료가 있는 종목 수입니다. 종합 점수를 누르면 기준별 점수가 보입니다. 자료가 없는 항목은 중립인 50점으로 계산합니다.") +
+      '<div class="strategy-coverage">' + factors.map(key =>
+        '<span>' + labels[key] + '<b>' + fmt(selection.coverage[key]) + '종목</b></span>',
+      ).join("") + '</div>';
+  }
   function previewHtml(p) {
     const inputs = p.input.inputs;
+    const weighted = !!p.input.selection;
     const values = inputs.length ? dataRows(
-      ["순위", "종목", "등락률", "거래량", "보유 수량", p.market === "US" ? "달러 예수금 기준(주)" : "추정 매수 가능"],
+      ["순위", "종목", ...(weighted ? ["종합 점수"] : []), "등락률", "거래량", "보유 수량", p.market === "US" ? "달러 예수금 기준(주)" : "추정 매수 가능"],
       inputs.map((item, i) => [
         String(i + 1),
         esc(item.company) + " · " + esc(item.symbol) + (item.closeDay ? " · 종가 " + esc(item.closeDay) : "") +
           (item.risk ? " · 매수 제외(" + esc(item.risk.join(", ")) + ")" : ""),
-        esc(percent(item.changePct)),
+        ...(weighted ? [scoreDetails(item.selection)] : []), esc(percent(item.changePct)),
         esc(fmt(item.volume)), esc(fmt(item.held)), esc(fmt(item.estimatedCashShares)),
       ]),
     ) : note("조건을 충족한 후보가 없습니다.");
     const provenance = p.fixture ? "검증용 합성 계좌" : "저장된 계좌·시장 자료";
     const details = '<details><summary>GPT에 전달할 프롬프트와 입력 보기</summary>' +
       '<h3>프롬프트</h3><pre>' + esc(p.instructions) + '</pre>' +
-      '<h3>입력 자료</h3><pre>' + esc(JSON.stringify(p.input, null, 2)) + '</pre></details>';
+      '<details><summary>입력 원문 (JSON)</summary><pre>' + esc(JSON.stringify(p.input, null, 2)) + '</pre></details></details>';
     return panel(marketName(p.market) + " 후보 미리보기 · " + inputs.length + "종목",
       note("대상 거래일 " + p.day + " · " + provenance + " · 조회 " + clock(p.asOf)) +
       (p.market === "US" ? note("달러 예수금 기준 수량은 원화 자동환전을 제외한 참고값입니다. KIS 주문가능수량은 주문 직전에 확인합니다.") : "") +
       note("입력 자료 점검 · " + (p.eligibleForModel ? "준비됨" : "자료 대기") + " · 미리보기에서는 AI 호출과 주문이 발생하지 않습니다.") +
       (p.notice ? note(p.notice) : "") + note(feedbackLine(p.input.feedback)) +
       (p.riskRule ? note("위험 공시·거래소 지정으로 매수 제외 " + p.riskRule.heldSymbols + "종목 · 공시 수집 " +
-        (p.riskRule.disclosuresFetchedAt ? clock(p.riskRule.disclosuresFetchedAt) : "DART 키 등록 대기")) : "") + values + details);
+        (p.riskRule.disclosuresFetchedAt ? clock(p.riskRule.disclosuresFetchedAt) : "DART 키 등록 대기")) : "") +
+      scoreOverview(p.input.selection) + values + details);
   }
   function testHtml(t) {
     const title = marketName(t.market) + (t.simulated ? " 합성 판단 테스트" : " GPT 판단 테스트");
@@ -210,8 +286,14 @@ const strategyEditor = (() => {
     const s = init(market);
     if (!s.saved || s.pending) return;
     form.elements.namedItem("maxChangePct").setCustomValidity("");
+    showWeights();
     s.draft = readForm();
-    s.dirty = keys.some((key) =>
+    const saved = s.saved.settings.scoring || defaults;
+    const changed = s.draft.ranking === "weighted" && (
+      s.draft.scoring.lookback !== String(saved.lookback) || s.draft.scoring.newsDays !== String(saved.newsDays) ||
+      factors.some(key => s.draft.scoring.weights[key] !== String(saved.weights[key]))
+    );
+    s.dirty = changed || keys.some((key) =>
       key === "preferHeld" ? s.draft[key] !== s.saved.settings[key] : s.draft[key] !== String(s.saved.settings[key] ?? ""),
     ) || s.draft.rules.length !== s.saved.settings.rules.length || s.draft.rules.some((r, i) => {
       const stored = s.saved.settings.rules[i];
@@ -227,6 +309,10 @@ const strategyEditor = (() => {
     }
     status(s);
   }
+  document.getElementById("strategyScoreDefaults").addEventListener("click", () => {
+    restoreScoring();
+    edited();
+  });
   form.addEventListener("input", (event) => {
     event.target.setCustomValidity("");
     edited();
@@ -259,6 +345,7 @@ const strategyEditor = (() => {
     if (isSave && (!s.dirty || s.conflict)) return;
     const raw = readForm();
     const draft = draftSettings(raw);
+    if (raw.ranking !== "weighted" && s.saved.settings.scoring) draft.scoring = s.saved.settings.scoring;
     form.elements.namedItem("prompt").setCustomValidity(draft.prompt.trim() ? "" : "판단 프롬프트를 입력하세요.");
     form.elements.namedItem("maxChangePct").setCustomValidity(
       draft.maxChangePct !== null && draft.minChangePct !== null && draft.maxChangePct < draft.minChangePct

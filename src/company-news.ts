@@ -37,16 +37,60 @@ export function pickCompanyNews(articles: Edition[], companies: Company[], inclu
   return [...linked, ...general].slice(0, limit);
 }
 
-export async function companyNews(client: Client, asOf: Date, companies: Company[], includeMarket = false) {
+export async function newsEditions(client: Client, asOf: Date, days = 7) {
   // Each original URL can have multiple immutable editions; only use information received by the cutoff.
   const { rows } = await client.query<Edition>(
     `SELECT id,title,summary,url,date FROM (
-       SELECT DISTINCT ON(source_url) id,title,summary,source_url AS url,as_of AS date
-       FROM research WHERE id LIKE 'SBH-%' AND model_allowed AND received_at <= $1
-         AND as_of BETWEEN $1::timestamptz - interval '7 days' AND $1
+       SELECT DISTINCT ON(source_url) id,title,summary,source_url AS url,as_of AS date,model_allowed
+       FROM research WHERE id LIKE 'SBH-%' AND received_at <= $1
+         AND as_of BETWEEN $1::timestamptz - make_interval(days=>$2::int) AND $1
        ORDER BY source_url,source_updated_at DESC NULLS LAST,received_at DESC,id DESC
-     ) editions ORDER BY date DESC,id`,[asOf]);
-  return pickCompanyNews(rows, companies, includeMarket);
+     ) editions WHERE model_allowed ORDER BY date DESC,id`,[asOf,days]);
+  return rows;
+}
+
+// Match complete names and symbols before running the boundary checks. A
+// common prefix (e.g. a fund family) should not trigger thousands of regexes.
+export function companyMentions(articles:Edition[], companies:Company[]) {
+  type Node = { children: Map<string,Node>; companies?: Company[] };
+  const root: Node = {children:new Map()};
+  const normalized=(s:string)=>s.toUpperCase().replace(/\s+/gu,'');
+  for (const c of companies) {
+    for(const key of [c.symbol,c.name]){
+      const word=normalized(key);
+      if(!word)continue;
+      let node=root;
+      for(let i=0;i<word.length;i++){
+        let child=node.children.get(word[i]);
+        if(!child){child={children:new Map()};node.children.set(word[i],child);}
+        node=child;
+      }
+      (node.companies??=[]).push(c);
+    }
+  }
+  const counts=new Map<string,number>();
+  const matchers=new Map<Company,ReturnType<typeof companyMatcher>>();
+  for (const a of articles) {
+    const text=normalized(a.title+'\n'+a.summary), possible=new Set<Company>();
+    for(let i=0;i<text.length;i++){
+      let node:Node|undefined=root;
+      for(let j=i;j<text.length;j++){
+        node=node.children.get(text[j]);
+        if(!node)break;
+        if(node.companies)for(const c of node.companies)possible.add(c);
+      }
+    }
+    for(const c of possible){
+      if(!matchers.has(c))matchers.set(c,companyMatcher(c));
+      const matches=matchers.get(c)!;
+      if(matches(a.title)||matches(a.summary))counts.set(c.symbol,(counts.get(c.symbol)??0)+1);
+    }
+  }
+  return counts;
+}
+
+export async function companyNews(client: Client, asOf: Date, companies: Company[], includeMarket = false) {
+  return pickCompanyNews(await newsEditions(client,asOf), companies, includeMarket);
 }
 
 export async function newsForInstrument(client: Client, market: string, symbol: string) {

@@ -44,6 +44,13 @@ try {
     VALUES('O-1','D-1','KR','000003','KOSPI','buy',10,100,10,1000,'filled','2026-11-20')`);
 
   const settings = (await getStrategy('KR')).settings;
+  const {defaultScoring}=await import('../../src/strategy-settings.ts');
+  const weighted=await previewStrategy('KR',{...settings,ranking:'weighted',scoring:defaultScoring});
+  assert.equal(weighted.input.selection.eligible,3);
+  assert.equal(weighted.input.inputs[0].symbol,'000004');
+  assert.equal(weighted.input.inputs[0].buyAllowed,false);
+  assert.ok(!weighted.input.inputs.some(x=>x.symbol==='000001'));
+  assert.ok(weighted.input.inputs.every(x=>x.selection.factors.stability===null));
   const preview = await previewStrategy('KR', settings);
   assert.equal(preview.day, '2026-12-04');
   const symbols = preview.input.inputs.map(x => x.symbol).sort();

@@ -37,6 +37,16 @@ test('SEC companyfacts: 10-K 연간만, 1년 기간 흐름', () => {
   } };
   assert.deepEqual(parseCompanyFacts(facts).map((y) => [y.year, y.revenue, y.netIncome, y.assets]), [[2025, 400, 100, 360], [2024, 380, 90, 350]]);
 });
+test('SEC 연간 총자산만 있어도 규모를 보존하고 재무 점수는 비워 둔다', () => {
+  const annual = (year: number, val: number) => ({ end: year+'-12-31', start: year+'-01-01', val, form: '10-K' });
+  const years = parseCompanyFacts({'us-gaap': {
+    Assets: {units:{USD:[annual(2025,400),annual(2024,300),annual(2023,200)]}},
+    Revenues: {units:{USD:[annual(2023,80)]}},
+    SalesRevenueNet: {units:{USD:[annual(2024,90),annual(2023,81)]}},
+  }});
+  assert.deepEqual(years.map(y => [y.year,y.assets,y.revenue]), [[2025,400,null],[2024,300,90],[2023,200,80]]);
+  assert.equal(healthScore({market:'US',unit:'USD',source:'',basis:'연결',years}).score,null);
+});
 test('재무 체력 점수: 10개 항목, 자료 없는 항목은 빼고 환산', () => {
   const y = (year: number, o: object) => ({ year, revenue: null, operatingIncome: null, netIncome: null, assets: null, liabilities: null, equity: null, currentAssets: null, currentLiabilities: null, capital: null, operatingCashFlow: null, ...o });
   const kr = healthScore({ market: 'KR', unit: 'KRW', source: '', basis: '연결', years: [

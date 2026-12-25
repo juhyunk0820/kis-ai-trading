@@ -4,9 +4,18 @@ import type { Market } from './kis/types.ts';
 import { validateStrategyExtras, StrategyError, type StrategyExtras } from './strategy-rules.ts';
 export { StrategyError } from './strategy-rules.ts';
 
+export const factorKeys = ['liquidity','size','financial','trend','stability','news'] as const;
+export type FactorMap<T> = Record<typeof factorKeys[number],T>;
+export type Scoring = {weights:FactorMap<number>;lookback:number;newsDays:number};
+export const defaultScoring:Scoring = {
+  weights:{liquidity:30,size:15,financial:15,trend:15,stability:15,news:10},
+  lookback:20,newsDays:7,
+};
+
 export type StrategyDraft = StrategyExtras & {
   limit: number;
-  ranking: 'abs_change' | 'gainers' | 'losers' | 'volume';
+  ranking: 'abs_change' | 'gainers' | 'losers' | 'volume' | 'weighted';
+  scoring?:Scoring;
   preferHeld: boolean;
   maxAgeDays: number;
   minChangePct: number | null;
@@ -40,12 +49,23 @@ function integer(raw: unknown, min: number, max: number): raw is number {
 function percent(raw: unknown): raw is number | null {
   return raw === null || (typeof raw === 'number' && Number.isFinite(raw) && raw >= -100);
 }
+function scoringSettings(raw:unknown):Scoring {
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!['weights','lookback','newsDays'].includes(k)))
+    throw new StrategyError(400,'종합 점수 설정을 확인하세요.');
+  const {weights,lookback,newsDays}=raw as Scoring;
+  if(!integer(lookback,5,60)||!integer(newsDays,1,30))
+    throw new StrategyError(400,'가격 분석은 5~60거래일, 뉴스는 1~30일을 선택하세요.');
+  if(!weights||typeof weights!=='object'||Array.isArray(weights)||Object.keys(weights).length!==factorKeys.length||
+    !factorKeys.every(k=>Object.hasOwn(weights,k)&&integer(weights[k],0,100))||!factorKeys.some(k=>weights[k]>0))
+    throw new StrategyError(400,'6개 가중치를 0~100 정수로 입력하고 한 항목 이상을 활성화하세요.');
+  return {weights:Object.fromEntries(factorKeys.map(k=>[k,weights[k]])) as FactorMap<number>,lookback,newsDays};
+}
 export function validateStrategyDraft(raw: unknown): StrategyDraft {
   if (
     !raw ||
     typeof raw !== 'object' ||
     Array.isArray(raw) ||
-    !Object.keys(raw).every((k) => [...fields, 'ruleMatch', 'rules', 'considerations'].includes(k)) ||
+    !Object.keys(raw).every((k) => [...fields, 'ruleMatch', 'rules', 'considerations','scoring'].includes(k)) ||
     !fields.every((k) => Object.hasOwn(raw, k))
   ) {
     throw new StrategyError(400, '전략 설정의 필드를 확인하세요.');
@@ -53,7 +73,7 @@ export function validateStrategyDraft(raw: unknown): StrategyDraft {
   const { limit, ranking, preferHeld, maxAgeDays, minChangePct, maxChangePct, minVolume, prompt } =
     raw as Record<string, unknown>;
   if (!integer(limit, 1, 200)) throw new StrategyError(400, '후보 수는 1~200의 정수여야 합니다.');
-  if (ranking !== 'abs_change' && ranking !== 'gainers' && ranking !== 'losers' && ranking !== 'volume')
+  if (ranking !== 'abs_change' && ranking !== 'gainers' && ranking !== 'losers' && ranking !== 'volume' && ranking !== 'weighted')
     throw new StrategyError(400, '지원하는 후보 정렬 기준을 선택하세요.');
   if (typeof preferHeld !== 'boolean') throw new StrategyError(400, '보유 종목 우선 여부를 확인하세요.');
   if (!integer(maxAgeDays, 1, 30))
@@ -77,6 +97,7 @@ export function validateStrategyDraft(raw: unknown): StrategyDraft {
   return {
     limit,
     ranking,
+    ...(ranking==='weighted'||Object.hasOwn(raw,'scoring')?{scoring:scoringSettings((raw as StrategyDraft).scoring)}:{}),
     preferHeld,
     maxAgeDays,
     minChangePct,

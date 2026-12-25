@@ -20,6 +20,7 @@ import { riskFlags, type RiskFlag } from './dart.ts';
 import { decisionOutcomes, summarizeFeedback } from './feedback.ts';
 import { aiGate, gateInstruction, gatePicks } from './ai-gate.ts';
 import { signalDigest } from './scorecards.ts';
+import { weightedSelection, type Score } from './weighted-selection.ts';
 
 type Pick = { ref: string; side: 'buy' | 'sell'; quantity: number; limitPct: number; reason: string };
 type ResearchRow = {
@@ -32,6 +33,7 @@ type ResearchRow = {
   held: number | null;
   move: number;
   volume: number | null;
+  selection?:Score;
 };
 export function validatePicks(raw: unknown, allowed: Set<string>): Pick[] {
   if (!Array.isArray(raw)) throw Error('후보 결과 형식');
@@ -90,6 +92,7 @@ const ruleFields: Record<RuleField, string> = {
   heldQty: 'q.held',
 };
 const rankingSql: Record<StrategyDraft['ranking'], string> = {
+  weighted: 'q.symbol',
   abs_change: 'abs(q.move) DESC',
   gainers: 'q.move DESC',
   losers: 'q.move ASC',
@@ -125,6 +128,7 @@ async function prepareInputs(
           .map((h: { symbol: string; quantity: number }) => [h.symbol, h.quantity]),
       )
     : null;
+  const scoring=settings.ranking==='weighted'?settings.scoring:undefined;
   const params: unknown[] = [
     market,
     day,
@@ -134,34 +138,40 @@ async function prepareInputs(
     settings.maxChangePct,
     settings.minVolume,
     settings.preferHeld,
-    settings.limit,
+    scoring ? null : settings.limit,
   ];
   // Server rule the model cannot change: domestic companies with recent risk filings or KRX flags get no new buys.
   // They stay on the list only while held, so the model can still decide to sell.
   const risks = market === 'KR' ? await riskFlags(client, null, day) : new Map<string, RiskFlag[]>();
   params.push([...risks.keys()]);
   const predicate = buildStrategyPredicate(settings, ruleFields, params);
-  const { rows } = await client.query<ResearchRow>(
+  // Weighted ranking must see every passing symbol. LIMIT NULL leaves SQL
+  // unbounded only on this path; the final limit follows the cross-section.
+  const bars=params.push(scoring?scoring.lookback+1:2);
+  const { rows:eligible } = await client.query<ResearchRow&{closes:number[];volumes:(number|null)[]}>(
     `WITH q AS (
        SELECT i.symbol,i.exchange,i.name,p.days[1] AS day,p.closes[1] AS close,p.closes[2] AS previous_close,
          100*(p.closes[1]/NULLIF(p.closes[2],0)-1) AS move,p.volumes[1] AS volume,
+         p.closes,p.volumes,
          CASE WHEN $3::jsonb IS NOT NULL THEN coalesce(($3::jsonb->>i.symbol)::numeric,0) END AS held
        FROM instruments i CROSS JOIN LATERAL (
          SELECT array_agg(day ORDER BY day DESC) days,array_agg(close ORDER BY day DESC) closes,
            array_agg(volume ORDER BY day DESC) volumes
          FROM (SELECT day,close,volume FROM daily_prices d WHERE d.market=i.market AND d.symbol=i.symbol
-               AND d.day<$2::date ORDER BY day DESC LIMIT 2) daily
+               AND d.day<$2::date ORDER BY day DESC LIMIT $${bars}::int) daily
        ) p
        WHERE i.market=$1 AND i.active AND p.days[1]>=($2::date-$4::int) AND p.closes[2]>0
      )
      SELECT q.symbol,q.exchange,q.name,q.day::text,q.close::float8 AS price,q.previous_close::float8 AS "previousClose",
-       q.move::float8,q.volume::float8,q.held::float8 FROM q
+       q.move::float8,q.volume::float8,q.held::float8,q.closes::float8[],q.volumes::float8[] FROM q
      WHERE ($5::numeric IS NULL OR q.move >= $5) AND ($6::numeric IS NULL OR q.move <= $6)
        AND ($7::numeric IS NULL OR q.volume >= $7) AND (coalesce(q.held,0)>0 OR NOT q.symbol=ANY($10::text[]))
        AND ${predicate}
-     ORDER BY ($8::boolean AND q.held>0) DESC NULLS LAST,${rankingSql[settings.ranking]},q.symbol LIMIT $9`,
+     ORDER BY ($8::boolean AND q.held>0) DESC NULLS LAST,${rankingSql[settings.ranking]},q.symbol LIMIT $9::int`,
     params,
   );
+  const weighted=scoring?await weightedSelection(client,market,asOf,eligible,scoring,settings.preferHeld,settings.limit):null;
+  const rows:ResearchRow[]=weighted?.selected??eligible;
   const coverage = (
     await client.query<{ total: number; recent: number }>(
       `SELECT count(*)::int AS total,count(*) FILTER (WHERE scanned_at BETWEEN $2::timestamptz-interval '24 hours' AND $2)::int AS recent
@@ -177,7 +187,7 @@ async function prepareInputs(
       [asOf],
     )
   ).rows;
-  const articles = await companyNews(client, asOf, rows, true);
+  const articles = weighted?.articles??await companyNews(client, asOf, rows, true);
   const cash = latest?.account_details?.cash?.[market === 'KR' ? 'KRW' : 'USD'];
   const version = (await client.query<{ version: number }>(
     'SELECT max(version)::int AS version FROM strategy_revisions WHERE market=$1', [market])).rows[0]?.version ?? null;
@@ -191,7 +201,8 @@ async function prepareInputs(
     company: r.name,
     symbol: r.symbol,
     close: r.price,
-    ...(market === 'US' ? { closeDay: r.day } : {}),
+    ...(market === 'US' || weighted ? { closeDay: r.day } : {}),
+    ...(r.selection?{selection:r.selection}:{}),
     previousClose: r.previousClose,
     changePct: Number(r.move.toFixed(2)),
     volume: r.volume,
@@ -215,8 +226,10 @@ async function prepareInputs(
       (signalFeedback ? '\nsignalFeedback은 규칙 전략 시그널의 성적표와 오너가 시그널을 거절한 이유다. 오너가 자주 거절하는 이유(예: 비싸서)에 해당하는 후보는 근거를 더 분명히 하라.' : '') +
       (risks.size ? '\nbuyAllowed가 false인 후보는 위험 공시·거래소 지정 종목이다. 서버가 매수를 막으므로 매도 여부만 판단하라.' : '') +
       (market === 'US' ? '\n' + usPlanningInstructions : '') +
+      (weighted ? '\nselection은 1차 검토용 점수다. 누락 지표(null)는 중립 50으로 계산한다. 기사 수는 관심도이며 호재 여부나 매수 신호로 해석하지 마라. 종합 점수만으로 주문을 결정하지 마라.' : '') +
       gateInstruction(gate),
     input: { market, day, coverage, inputs, news, articles, ...(feedback ? { feedback } : {}), ...(signalFeedback ? { signalFeedback } : {}),
+      ...(weighted?{selection:weighted.selection}:{}),
       ...(market === 'US' ? { buyingPower: { cashCurrency: 'USD', includesKrwConversion: false, brokerQuantity: 'unverified' } } : {}),
       ...(gated ? { aiGate: { status: gate.status, reason: gate.reason } } : {}) },
     gate,
@@ -407,6 +420,7 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
           JSON.stringify({
             coverage: work.input.coverage,
             shortlist: work.rows.length,
+            ...('selection' in work.input?{selection:work.input.selection}:{}),
             picks: picks.length,
             model: key.model,
             strategyVersion: work.version,

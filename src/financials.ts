@@ -79,6 +79,7 @@ async function koreanStatements(key: string, corp: string, now: Date, fetcher: F
     const res = await fetcher(url, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw Error('OpenDART 재무 응답 ' + res.status);
     const body = await res.json() as { status?: string; list?: Record<string, string>[] };
+    if (body.status !== '000' && body.status !== '013') throw Error('OpenDART 요청 재시도 대기');
     const years = parseDartAccounts(body, year);
     if (years?.length) return { market: 'KR', unit: 'KRW', source: '금융감독원 OpenDART · ' + year + '년 사업보고서 주요계정', basis: body.list!.some((r) => r.fs_div === 'CFS') ? '연결' : '별도', years };
   }
@@ -109,10 +110,13 @@ export function parseCompanyFacts(facts: Record<string, Record<string, { units?:
         if (y[key] == null) (y as Record<string, number | null>)[key] = f.val!;
         byYear.set(year, y);
       }
-      if (rows.length) break;
+      // A company can change its revenue tag between filings. Keep looking
+      // for missing years while preserving the preferred tag for each year.
     }
   }
-  return [...byYear.values()].filter((y) => y.assets != null && y.revenue != null).sort((a, b) => b.year - a.year).slice(0, 3);
+  // Total assets alone are usable for US company size. healthScore returns
+  // null when none of the ten financial checks can be evaluated.
+  return [...byYear.values()].filter((y) => y.assets != null).sort((a, b) => b.year - a.year).slice(0, 3);
 }
 
 const pct = (v: number | null) => (v == null ? '—' : (Math.round(v * 10) / 10).toFixed(1) + '%');
@@ -155,13 +159,34 @@ export function healthScore(s: Statements) {
   return { score, groups, checks };
 }
 
-const ttlDays = 7;
+export const financialCacheDays = 7;
+// Issuer codes are public and shared by all symbols. Do not retain headers or credentials.
+const secLists = new WeakMap<Fetcher, { until: number; symbols: Map<string, number> }>();
+async function secCode(fetcher: Fetcher, headers: Record<string, string>, symbol: string, now: Date, cacheKey: Fetcher) {
+  let list = secLists.get(cacheKey);
+  if (!list || list.until <= +now) {
+    const response = await fetcher('https://www.sec.gov/files/company_tickers.json', { headers, signal: AbortSignal.timeout(20_000) });
+    if (!response.ok) throw Error('SEC 발행사 목록 확인 대기');
+    const entries = Object.values(await response.json() as Record<string, { ticker: string; cik_str: number }>);
+    const symbols = new Map<string, number>();
+    for (const t of entries) if (t.ticker && Number.isSafeInteger(t.cik_str)) symbols.set(t.ticker.toUpperCase(), t.cik_str);
+    if (!symbols.size) throw Error('SEC 발행사 목록 확인 대기');
+    list = { until: +now + 86400_000, symbols };
+    secLists.set(cacheKey, list);
+  }
+  return list.symbols.get(symbol.replaceAll('.', '-'));
+}
 /** Cached statements and score for one symbol. Without a DART key (KR) or SEC contact (US) it says what is missing. */
-export async function financialHealth(c: Client, market: 'KR' | 'US', symbol: string, opts: { dartKey?: string | null; secAgent?: string | null; fixture?: boolean; now?: Date; fetcher?: Fetcher } = {}) {
-  const now = opts.now ?? new Date(), fetcher = opts.fetcher ?? fetch;
+export async function financialHealth(c: Client, market: 'KR' | 'US', symbol: string, opts: { dartKey?: string | null; secAgent?: string | null; fixture?: boolean; now?: Date; fetcher?: Fetcher; signal?: AbortSignal } = {}) {
+  const now = opts.now ?? new Date(), transport = opts.fetcher ?? fetch;
+  const fetcher: Fetcher = (input,init) => {
+    opts.signal?.throwIfAborted();
+    const signal = opts.signal && init?.signal ? AbortSignal.any([opts.signal,init.signal]) : opts.signal ?? init?.signal;
+    return transport(input,{...init,signal,redirect:'error'});
+  };
   const cached = (await c.query<{ data: Statements | null; fetched_at: Date; error: string | null }>(
     `SELECT data,fetched_at,error FROM financial_snapshots WHERE market=$1 AND symbol=$2 AND ($5 OR fetched_at > $3::timestamptz - make_interval(days => $4))`,
-    [market, symbol, now, ttlDays, !!opts.fixture])).rows[0];
+    [market, symbol, now, financialCacheDays, !!opts.fixture])).rows[0];
   const note = '참고용 · 업종 비교 없음 · 최근 사업연도 연간 수치 기준';
   const shape = (data: Statements | null, fetchedAt: Date | null, notice: string | null) =>
     ({ market, symbol, statements: data, health: data?.years.length ? healthScore(data) : null, fetchedAt, notice, note });
@@ -177,21 +202,24 @@ export async function financialHealth(c: Client, market: 'KR' | 'US', symbol: st
     } else {
       if (!opts.secAgent) return shape(null, null, 'SEC 조회용 연락처를 등록하면 재무 체력을 계산합니다(키 등록 -Provider SEC).');
       const headers = { 'User-Agent': opts.secAgent };
-      const tickers = await (await fetcher('https://www.sec.gov/files/company_tickers.json', { headers, signal: AbortSignal.timeout(20_000) })).json() as Record<string, { ticker: string; cik_str: number }>;
-      const cik = Object.values(tickers).find((t) => t.ticker.toUpperCase() === symbol.replaceAll('.', '-'))?.cik_str;
+      const cik = await secCode(fetcher, headers, symbol, now, transport);
       if (!cik) error = 'SEC 발행사 번호를 찾지 못했습니다.';
       else {
         const res = await fetcher('https://data.sec.gov/api/xbrl/companyfacts/CIK' + String(cik).padStart(10, '0') + '.json', { headers, signal: AbortSignal.timeout(30_000) });
-        if (!res.ok) throw Error('SEC 응답 ' + res.status);
-        const years = parseCompanyFacts(((await res.json()) as { facts?: Record<string, Record<string, { units?: Record<string, Fact[]> }>> }).facts ?? {});
+        if (!res.ok && res.status !== 404) throw Error('SEC 응답 ' + res.status);
+        const years = res.status === 404 ? [] : parseCompanyFacts(((await res.json()) as { facts?: Record<string, Record<string, { units?: Record<string, Fact[]> }>> }).facts ?? {});
         if (years.length) data = { market: 'US', unit: 'USD', source: 'SEC XBRL companyfacts · 10-K 연간', basis: '연결', years };
         else error = '10-K 연간 수치가 없습니다(20-F·40-F 외국 기업은 해당 없음).';
       }
     }
-  } catch (e) {
-    return shape(null, null, '공식 재무 자료 수신 대기 · ' + (e instanceof Error ? e.message : '오류'));
+  } catch {
+    // Transport exceptions may contain request URLs including the DART key.
+    return shape(null, null, '공식 재무 자료 수신 대기');
   }
+  opts.signal?.throwIfAborted();
   await c.query(`INSERT INTO financial_snapshots(market,symbol,data,error,fetched_at) VALUES($1,$2,$3,$4,$5)
-    ON CONFLICT(market,symbol) DO UPDATE SET data=excluded.data,error=excluded.error,fetched_at=excluded.fetched_at`, [market, symbol, data ? JSON.stringify(data) : null, error, now]);
+    ON CONFLICT(market,symbol) DO UPDATE SET data=excluded.data,error=excluded.error,fetched_at=excluded.fetched_at
+    WHERE financial_snapshots.fetched_at <= excluded.fetched_at AND
+          (financial_snapshots.data IS NULL OR excluded.data IS NOT NULL)`, [market, symbol, data ? JSON.stringify(data) : null, error, now]);
   return shape(data, now, error);
 }

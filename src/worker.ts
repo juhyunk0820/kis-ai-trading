@@ -19,6 +19,7 @@ import { refreshScorecards } from './scorecards.ts';
 import { weeklyReview } from './weekly-review.ts';
 import { planSession } from './strategy.ts';
 import { collectDisclosures } from './dart.ts';
+import { financialCollector } from './financial-backfill.ts';
 import { collectGurus, mapCusips } from './gurus.ts';
 import { backfillTick, refreshIndices, reportProgress } from './history.ts';
 import { scanSignals } from './market-signals.ts';
@@ -52,8 +53,12 @@ export async function startWorker(changed: () => void) {
   }
   let timer: NodeJS.Timeout | undefined, working: Promise<void> | undefined;
   let guruRun: Promise<void> | null = null;
+  const collectFinancials = financialCollector(db, observe);
+  let financialRun: Promise<void> | null = null;
+  let financialStop: AbortController | undefined;
   let storageRun: Promise<void> | null = null, kbRun: Promise<void> | null = null, kbNext = 0;
   function lost() {
+    financialStop?.abort();
     leader = null;
     void feed?.stop();
     current = null;
@@ -80,6 +85,13 @@ export async function startWorker(changed: () => void) {
     if (mode === 'fixture') return;
     sbh.tick();
     const secrets = await credentials();
+    // Financial downloads use neither broker nor trading connections.
+    if (mode === 'paper' && !closed && leader === owner && !financialRun) {
+      financialStop = new AbortController();
+      financialRun = collectFinancials({ mode, dartKey: secrets.dart?.apiKey, secAgent: secAgentOf(secrets) },financialStop.signal)
+        .catch(() => { console.error('재무 수집 상태 기록 대기'); })
+        .finally(() => { financialRun = null; });
+    }
     // 저장소 관리(디스크 여유, R2 백업·정리, 오래된 본문 옮기기) runs beside the trading work and needs no KIS key.
     if (!storageRun) {
       const r2 = r2Config(secrets.r2);
@@ -230,9 +242,11 @@ export async function startWorker(changed: () => void) {
   schedule(0);
   return async () => {
     closed = true;
+    financialStop?.abort();
     if (timer) clearTimeout(timer);
     await working;
     await guruRun;
+    await financialRun;
     await storageRun;
     await kbRun;
     await sbh.settle();

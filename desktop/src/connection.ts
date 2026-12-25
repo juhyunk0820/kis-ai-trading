@@ -72,6 +72,7 @@ export type Report = {
   scheduledFor?: string | null; analysisStatus?: "ready" | "pending";
 };
 export type Snapshot = {
+  release?: import("./release-info").ReleaseInfo;
   assetAllocation?: import("../../src/asset-allocation-types").AssetAllocation;
   automation?: import("./AutomationStatus").AutomationView;
   mode: "fixture" | "paper" | "live";

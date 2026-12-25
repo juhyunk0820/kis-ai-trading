@@ -26,10 +26,14 @@ jobs:
           node-version: 26.14.0
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      - run: node ops/version.mjs --check
       - run: npm ci --prefix desktop
       - run: npm --prefix desktop run typecheck
       - run: npm --prefix desktop test
       - run: ./ops/Test-LocalSettings.ps1
+      - name: Verify Windows update and rollback
+        shell: powershell
+        run: ./desktop/test/Update-TradingDesk.Tests.ps1
       - run: npm --prefix desktop run bundle
       - run: npm --prefix desktop run build:windows
       - name: Prepare portable Windows x64 package
@@ -41,6 +45,15 @@ jobs:
               Get-ChildItem -LiteralPath $source -File -Filter $filter | Copy-Item -Destination $out
           }
           Copy-Item -LiteralPath (Join-Path $source 'Bundle') -Destination $out -Recurse
+          Copy-Item -LiteralPath 'web/releases.json','desktop/scripts/Update-TradingDesk.ps1' -Destination $out
+          Set-Content -LiteralPath (Join-Path $out 'build-commit.txt') -Encoding ascii -NoNewline -Value $env:GITHUB_SHA
+          $version = node ops/version.mjs --check
+          if ($LASTEXITCODE -ne 0 -or (Get-Item (Join-Path $out 'TradingDesk.exe')).VersionInfo.ProductVersion -ne $version) {
+            throw 'Executable version differs from the announcement.'
+          }
+          . ./desktop/scripts/Update-TradingDesk.ps1 -ParentId $PID -Version $version -Commit $env:GITHUB_SHA
+          $package = Read-DeskPackage $out
+          if ($package.Version -ne [version]$version -or $package.Commit -cne $env:GITHUB_SHA) { throw 'Invalid packaged build.' }
           if (!(Test-Path -LiteralPath (Join-Path $out 'TradingDesk.exe')) -or
               !(Get-ChildItem (Join-Path $out 'Bundle') -File -Recurse)) { throw 'Windows package is incomplete.' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -57,13 +70,25 @@ jobs:
           # The web header's "앱 받기" link points at this rolling release asset.
           $zip = Join-Path $env:RUNNER_TEMP 'TradingDesk-Windows-x64.zip'
           Compress-Archive -Path (Join-Path $env:RUNNER_TEMP 'TradingDesk/*') -DestinationPath $zip
-          $notes = "main $env:GITHUB_SHA 빌드 ($(Get-Date -AsUTC -Format 'yyyy-MM-dd HH:mm') UTC). ZIP을 풀고 TradingDesk.exe를 실행합니다. Windows App Runtime 1.8 x64와 Microsoft Visual C++ x64 재배포 패키지가 필요합니다."
+          $release = Get-Content -Raw -Encoding utf8 web/releases.json | ConvertFrom-Json
+          $tag = 'v' + $release.version
+          $notice = $release.notices[0]
+          $notes = "$tag main $env:GITHUB_SHA 빌드`n`n- " + ($notice.changes -join "`n- ") + "`n`nZIP을 전용 폴더에 풀고 TradingDesk.exe를 실행합니다. Windows App Runtime 1.8 x64와 Microsoft Visual C++ x64 재배포 패키지가 필요합니다."
+          # Keep historical packages intact. A later build must bump its version to offer an upgrade.
+          $previous = gh release view $tag --repo $env:GITHUB_REPOSITORY --json body --jq '.body' 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "$tag · $($notice.title)" --notes $notes
+            if ($LASTEXITCODE -ne 0) { throw 'Could not publish the versioned package.' }
+          } elseif (!(($previous -join "`n").StartsWith("$tag main $env:GITHUB_SHA "))) {
+            Write-Host "$tag already published. Keeping the existing desktop package."
+            exit 0
+          }
           gh release view desktop-latest --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create desktop-latest --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title 'Windows 앱 최신 버전' --notes $notes
+            gh release create desktop-latest $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title 'Windows 앱 최신 버전' --notes $notes --latest=false
           } else {
-            gh release edit desktop-latest --repo $env:GITHUB_REPOSITORY --notes $notes
+            gh release upload desktop-latest $zip --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Could not upload the Windows package.' }
+            gh release edit desktop-latest --repo $env:GITHUB_REPOSITORY --notes $notes --latest=false
           }
           if ($LASTEXITCODE -ne 0) { throw 'Could not create or update the desktop-latest release.' }
-          gh release upload desktop-latest $zip --repo $env:GITHUB_REPOSITORY --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Could not upload the Windows package.' }

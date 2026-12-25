@@ -31,6 +31,9 @@ if (stage === 'production') {
   assert.equal(snapshot.status, 200);
   const account = await snapshot.json();
   assert.equal(account.mode,'fixture');
+  assert.match(account.release.version,/^\d+\.\d+\.\d+$/);
+  assert.equal(account.release.notices[0].version,account.release.version);
+  assert.ok(account.release.notices[0].changes.length > 0);
   assert.ok(Number.isFinite(account.navKrw) && account.navKrw > 0);
   assert.ok(account.holdings.length && account.history.length);
   assert.equal(account.assetAllocation.scope,'combined');

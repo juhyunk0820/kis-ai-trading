@@ -48,17 +48,24 @@
               type="password"
               autocomplete="current-password"
               required /></label
-          ><button class="primary">로그인</button>
+          ><label class="remember-device"><input id="remember" type="checkbox" />
+            <span>이 기기에서 로그인 유지 <small>최대 7일</small></span>
+          </label>
+          <button class="primary">로그인</button>
+          <small>개인 기기에서만 선택하세요. 선택하지 않으면 같은 탭에서 최대 12시간 유지됩니다.</small>
         </form>
         <button id="demo" hidden>합성 계좌 둘러보기</button>
       </div>
     </main>
     <div id="desk" hidden>
-      <aside>
+      <aside class="desk-rail">
         <nav id="menu" aria-label="주 메뉴"></nav>
         <div class="rail-end">
           <span id="link" role="status"></span
           ><button id="logout">로그아웃</button>
+          <button type="button" id="notices" data-detail="notices" aria-haspopup="dialog" aria-controls="detail" hidden>
+            <span>공지사항</span><span id="deskVersion"></span>
+          </button>
         </div>
       </aside>
       <main class="workspace">
@@ -201,7 +208,7 @@
       </aside>
     </div>
     <p id="feedback" role="status" aria-live="polite" hidden></p>
-    <dialog id="detail">
+    <dialog id="detail" aria-labelledby="dialogTitle">
       <div class="dialog-head">
         <h2 id="dialogTitle"></h2>
         <button id="close" aria-label="닫기">닫기</button>

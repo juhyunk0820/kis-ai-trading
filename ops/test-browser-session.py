@@ -1,0 +1,138 @@
+"""Edge integration test for an isolated development fixture on port 19868.
+
+Start APP_MODE=fixture, DEPLOY_ENV=development with the disposable test owner
+password below. This script never reads credentials or writes browser state to disk.
+"""
+from pathlib import Path
+from time import time
+import json
+
+from playwright.sync_api import expect, sync_playwright
+
+
+BASE = 'http://127.0.0.1:19868'
+PASSWORD = 'synthetic-session-2026-owner'
+DEVICE_KEY = 'kis-desk-device'
+RELEASE = json.loads((Path(__file__).resolve().parents[1] / 'web/releases.json').read_text(encoding='utf8'))
+
+
+def isolated_context(browser, state=None):
+    context = browser.new_context(storage_state=state, service_workers='block')
+    context.set_default_timeout(10000)
+    context.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE + '/') else r.abort())
+    return context
+
+
+def storage(page):
+    return page.evaluate('() => [{...sessionStorage}, {...localStorage}]')
+
+
+def check_notices(page):
+    expect(page.locator('#deskVersion')).to_have_text('v' + RELEASE['version'])
+    page.locator('#notices').click()
+    expect(page.locator('#dialogTitle')).to_have_text('공지사항')
+    entries = page.locator('.release-entry')
+    expect(entries).to_have_count(len(RELEASE['notices']))
+    expect(page.locator('.release-entry[open] .release-current')).to_have_text('현재 버전')
+    for i, notice in enumerate(RELEASE['notices']):
+        item = entries.nth(i)
+        expect(item.locator('.release-heading strong')).to_have_text('v' + notice['version'])
+        expect(item.locator('.release-title')).to_have_text(notice['title'])
+        if notice['version'] != RELEASE['version']:
+            item.locator('summary').click()
+        expect(item.locator('li').first).to_be_visible()
+        expect(item.locator('li')).to_have_text(notice['changes'])
+    page.keyboard.press('Escape')
+    expect(page.locator('#detail')).to_be_hidden()
+
+
+def check_invalid_restore(browser, saved, bad_cookie=False):
+    with isolated_context(browser, saved) as context:
+        if bad_cookie:
+            context.add_cookies([{**saved['cookies'][0], 'value': 'A' * 43}])
+        page = context.new_page()
+        with page.expect_response(BASE + '/api/browser-session') as restore:
+            page.goto(BASE)
+        assert restore.value.status == 401
+        expect(page.locator('#feedback')).to_contain_text('다시 로그인')
+        expect(page.locator('#auth button')).to_be_enabled()
+        expect(page.locator('#desk')).to_be_hidden()
+        assert all(DEVICE_KEY not in s for s in storage(page))
+
+
+def check(browser, remember):
+    with isolated_context(browser) as context:
+        health = context.request.get(BASE + '/health', max_redirects=0).json()
+        info = context.request.get(BASE + '/api/session-info', max_redirects=0).json()
+        if health.get('mode') != 'fixture' or not info.get('demo'):
+            raise RuntimeError('Only an isolated local development fixture is allowed.')
+        page = context.new_page()
+        page.goto(BASE)
+        expect(page.locator('#remember')).not_to_be_checked()
+        if remember:
+            page.locator('#remember').check()
+        page.locator('#password').fill(PASSWORD)
+        with page.expect_response(BASE + '/api/session') as login, page.expect_response(BASE + '/api/snapshot') as snapshot:
+            page.locator('#auth button').click()
+        assert login.value.ok and snapshot.value.ok
+        auth = login.value.json()
+        assert abs(auth['expiresAt'] / 1000 - time() - (7 * 86400 if remember else 12 * 3600)) < 60
+        data = snapshot.value.json()
+        assert data['canManageStrategy'] and data['release'] == RELEASE
+        expect(page.locator('#notices')).to_be_visible()
+        expect(page.locator('#password')).to_have_value('')
+
+        cookie, = context.cookies()
+        assert cookie['httpOnly'] and cookie['sameSite'] == 'Strict' and cookie['path'] == '/api/browser-session'
+        assert cookie['value'] not in (auth['token'], auth['device'], PASSWORD)
+        if remember:
+            assert abs(cookie['expires'] - auth['expiresAt'] / 1000) < 60
+        else:
+            assert cookie['expires'] == -1
+        initial = storage(page)
+        assert initial[int(remember)][DEVICE_KEY] == auth['device']
+        assert DEVICE_KEY not in initial[int(not remember)]
+        assert all(secret not in json.dumps(initial) for secret in (PASSWORD, auth['token'], cookie['value']))
+
+        with page.expect_response(BASE + '/api/browser-session') as restore:
+            page.reload()
+        assert restore.value.ok and restore.value.json()['expiresAt'] == auth['expiresAt']
+        check_notices(page)
+        assert storage(page) == initial
+        tab = context.new_page()
+        if remember:
+            with tab.expect_response(BASE + '/api/browser-session') as resume:
+                tab.goto(BASE)
+            assert resume.value.ok
+            expect(tab.locator('#notices')).to_be_visible()
+            saved = context.storage_state()
+            check_invalid_restore(browser, saved, bad_cookie=True)
+        else:
+            tab.goto(BASE)
+            expect(tab.locator('#demo')).to_be_visible()
+            expect(tab.locator('#auth')).to_be_visible()
+            expect(tab.locator('#desk')).to_be_hidden()
+        tab.close()
+
+        with page.expect_response(BASE + '/api/logout') as logout:
+            page.locator('#logout').click()
+        assert logout.value.ok
+        expect(page.locator('#auth')).to_be_visible()
+        assert not context.cookies() and all(DEVICE_KEY not in s for s in storage(page))
+        page.reload()
+        expect(page.locator('#demo')).to_be_visible()
+        expect(page.locator('#auth')).to_be_visible()
+        assert context.request.get(BASE + '/api/snapshot', max_redirects=0,
+                                   headers={'Authorization': 'Bearer ' + auth['token']}).status == 401
+        if remember:
+            # A valid cookie and binding saved before logout must no longer restore.
+            check_invalid_restore(browser, saved)
+
+
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel='msedge', headless=True)
+        for remember in (False, True):
+            check(browser, remember)
+            print(f'Edge fixture: remember={remember} passed')
+        browser.close()

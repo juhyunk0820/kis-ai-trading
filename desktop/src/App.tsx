@@ -42,6 +42,7 @@ import { StrategySettings } from "./StrategySettings";
 import { AssetAllocation } from "./AssetAllocation";
 import { theme } from "./theme";
 import { OrderControls } from "./OrderControls";
+import { ReleaseButton, ReleaseNotices, useDesktopUpdate } from "./ReleaseNotices";
 
 const number = (n: number | null | undefined) =>
   typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("ko-KR") : "—";
@@ -84,7 +85,7 @@ const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
 const menus = [
   "운용 데스크", "시그널", "포트폴리오", "보유 자산", "시장·후보", "관심종목", "이벤트 캘린더", "공시 보드", "구루 포트폴리오",
-  "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌", "AI 운영",
+  "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌", "AI 운영", "공지사항",
 ] as const;
 type Page = (typeof menus)[number];
 // Page ids the server understands in the AX panel's screen context (same names as the web pages).
@@ -355,6 +356,8 @@ function Dashboard({
     [times, setTimes] = useState<string | null>(null),
     [notice, setNotice] = useState("");
   const watcher = useRef<ReturnType<typeof watch> | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const update = useDesktopUpdate();
   const { width } = useWindowDimensions();
   const compact = width < 1180;
   useEffect(() => {
@@ -364,12 +367,14 @@ function Dashboard({
       (snapshot) => {
         if (alive) {
           setData(snapshot);
+          setRefreshing(false);
           setError("");
         }
       },
       setLink,
       (e) => {
         if (!alive) return;
+        setRefreshing(false);
         if (e instanceof HttpError && e.status === 401) {
           logout(e.message);
           return;
@@ -387,7 +392,13 @@ function Dashboard({
       watcher.current = null;
     };
   }, [session, logout]);
+  function refreshAccount() {
+    if (!watcher.current || refreshing) return;
+    setRefreshing(true);
+    void watcher.current.refresh();
+  }
   function change(to: Page) {
+    if (to === "공지사항") void update.check();
     if (to === "전략 설정") setOpenedStrategy(true);
     setPage(to);
     setNavFold((fold) => visitGroup(fold, groupOfPage(to)));
@@ -647,7 +658,14 @@ function Dashboard({
           })}
         </ScrollView>
         <View style={s.railFooter}>
-          <Text style={s.railStatus}>{link}</Text>
+          <View style={s.railTools}>
+            <Text style={s.railStatus}>{link}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="계좌 상태 새로고침"
+              disabled={refreshing} accessibilityState={{ busy: refreshing, disabled: refreshing }}
+              onPress={refreshAccount} onAccessibilityTap={refreshing ? undefined : refreshAccount}>
+              <Text style={s.refresh}>{refreshing ? "조회 중" : "새로고침"}</Text>
+            </Pressable>
+          </View>
           <Button
             secondary
             onPress={() => {
@@ -662,6 +680,8 @@ function Dashboard({
           >
             로그아웃
           </Button>
+          <ReleaseButton active={page === "공지사항"} available={!!update.offer && update.phase === "ready"}
+            open={() => change("공지사항")} />
         </View>
       </View>
       <View style={s.content}>
@@ -694,12 +714,14 @@ function Dashboard({
               </Button>
             </View>
           ) : null}
-          {!data ? (
+          {page === "공지사항" && <ReleaseNotices server={data?.release} update={update} busy={busy} />}
+          {!data && page !== "공지사항" && (
             <View style={s.loading}>
               <ActivityIndicator color={theme.mint} />
               <Text style={s.noteLight}>계좌 상태를 확인하고 있습니다.</Text>
             </View>
-          ) : (
+          )}
+          {data && (
             <>
               {!data.ready ? (
                 <Text style={s.warn}>
@@ -1066,7 +1088,7 @@ function Dashboard({
           )}
         </ScrollView>
       </View>
-      {data && <AxDock session={session} owner={data.canManageStrategy === true} hidden={page === "AX·보고서"}
+      {data && <AxDock session={session} owner={data.canManageStrategy === true} hidden={page === "AX·보고서" || page === "공지사항"}
         context={() => ({ page: pageKey[page] ?? "home", title: page })}
         onNavigate={(to) => { if ((menus as readonly string[]).includes(to)) change(to as Page); }}
         onOpenReport={(id) => { setOpenedChatReport(id); setAxTab("reports"); change("AX·보고서"); }} />}
@@ -1148,6 +1170,8 @@ const s = StyleSheet.create({
   navText: { color: theme.muted, fontSize: 14 },
   activeNavText: { color: theme.mint, fontWeight: "700" },
   railFooter: { marginTop: "auto", paddingTop: 14, gap: 8 },
+  railTools: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 5 },
+  refresh: { color: theme.mint, fontSize: 12, fontWeight: "600", paddingVertical: 5 },
   railStatus: { color: theme.muted, fontSize: 12 },
   content: { flex: 1, minWidth: 0 },
   topbar: {

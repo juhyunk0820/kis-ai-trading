@@ -59,6 +59,7 @@ export async function runBackup(store: Store, now = new Date(), pool: pg.Pool = 
   try {
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     for (const name of await appTables(c)) {
+      if (name === 'browser_sessions') continue;
       await c.query(`DECLARE backup_rows NO SCROLL CURSOR FOR SELECT row_to_json(t)::text AS j FROM ${ident(name)} t`);
       const entry = { name, rows: 0, parts: 0, bytes: 0 };
       for (;;) {
@@ -217,7 +218,8 @@ export async function restoreBackup(store: Store, date: string, pool: pg.Pool = 
     await c.query('SET LOCAL session_replication_role = replica');
     const present = new Set(await appTables(c));
     // storage_runs stays as it is here: it records this server's own backup history, including the backup being restored.
-    const tables = manifest.tables.filter((t) => present.has(t.name) && t.name !== 'storage_runs');
+    if (present.has('browser_sessions')) await c.query('TRUNCATE browser_sessions');
+    const tables = manifest.tables.filter((t) => present.has(t.name) && !['storage_runs','browser_sessions'].includes(t.name));
     if (tables.length) await c.query('TRUNCATE ' + tables.map((t) => ident(t.name)).join(','));
     for (const t of tables) {
       const columns = new Set((await c.query(`SELECT attname FROM pg_attribute WHERE attrelid=$1::regclass AND attnum>0 AND NOT attisdropped AND attgenerated=''`,

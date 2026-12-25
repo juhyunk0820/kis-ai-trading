@@ -7,6 +7,10 @@ import { readAutomationStatus } from './automation-status.ts';
 import { assetAllocation } from './asset-allocation.ts';
 import { marketTape } from './market-tape.ts';
 import { readMandate } from './mandate.ts';
+import { readFileSync } from 'node:fs';
+const release = JSON.parse(readFileSync(new URL('../web/releases.json', import.meta.url), 'utf8')) as {
+  version:string; notices:{version:string; date:string; title:string; changes:string[]}[];
+};
 export async function snapshot() {
   const s = await transaction(async (c) => {
     await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
@@ -78,6 +82,7 @@ export async function snapshot() {
     );
     return {
       mode,
+      release,
       news,
       accountDetails: v?.account_details ?? {},
       assetAllocation: allocation,

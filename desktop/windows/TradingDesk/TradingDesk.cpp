@@ -11,7 +11,45 @@
 #include <WindowsAppSDK-VersionInfo.h>
 #include <algorithm>
 #include <commctrl.h>
+#include <string>
 #pragma comment(lib, "comctl32.lib")
+
+// No URLs, executable paths or shell commands are accepted from JavaScript.
+REACT_MODULE(TradingDeskUpdater)
+struct TradingDeskUpdater {
+  REACT_SYNC_METHOD(launch)
+  bool launch(std::string version, std::string commit) noexcept {
+    try {
+      if (version.empty() || version.size() > 32 || version.find_first_not_of("0123456789.") != std::string::npos ||
+          commit.size() != 40 || commit.find_first_not_of("0123456789abcdef") != std::string::npos) return false;
+      wchar_t folder[MAX_PATH]{}, system[MAX_PATH]{};
+      const auto pathLength = GetModuleFileNameW(nullptr, folder, MAX_PATH);
+      const auto systemLength = GetSystemDirectoryW(system, MAX_PATH);
+      if (!pathLength || pathLength >= MAX_PATH || !systemLength || systemLength >= MAX_PATH ||
+          FAILED(PathCchRemoveFileSpec(folder, MAX_PATH))) return false;
+      const auto helper = std::wstring(folder) + L"\\Update-TradingDesk.ps1";
+      const auto attributes = GetFileAttributesW(helper.c_str());
+      if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return false;
+      const auto shell = std::wstring(system) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+      std::wstring command = L"\"" + shell + L"\" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File \"" +
+        helper + L"\" -ParentId " + std::to_wstring(GetCurrentProcessId()) +
+        L" -Version " + std::wstring(version.begin(), version.end()) +
+        L" -Commit " + std::wstring(commit.begin(), commit.end());
+      STARTUPINFOW startup{};
+      startup.cb = sizeof(startup);
+      startup.dwFlags = STARTF_USESHOWWINDOW;
+      startup.wShowWindow = SW_HIDE;
+      PROCESS_INFORMATION child{};
+      if (!CreateProcessW(shell.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                          nullptr, system, &startup, &child)) return false;
+      CloseHandle(child.hThread);
+      CloseHandle(child.hProcess);
+      return true;
+    } catch (...) {
+      return false;
+    }
+  }
+};
 
 namespace {
 RECT monitorWorkArea(HWND window) {

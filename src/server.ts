@@ -24,7 +24,8 @@ import { readFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import { authorized, authorizedReportReader, createSession, revoke, validPassword } from './auth.ts';
+import { authorized, authorizedReportReader, createSession, revoke, validPassword,
+  browserOrigin, openBrowserSession, resumeBrowserSession, endBrowserSession } from './auth.ts';
 import { db, initDb, transaction } from './db.ts';
 import { credentials, demoEnabled, mode, port, secAgentOf } from './config.ts';
 import { audit } from './snapshot.ts';
@@ -200,6 +201,10 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, await labDesk());
     }
     if (path === '/api/session-info' && method === 'GET') return reply(res, 200, { demo: demoEnabled });
+    if (path === '/api/browser-session' && method === 'POST') {
+      const restored = await resumeBrowserSession(db,req,(await body(req)).device);
+      return restored ? reply(res,200,restored) : reply(res,401,{error:'오너 로그인이 필요합니다.'});
+    }
     if ((path === '/api/session' || path === '/api/demo-session') && method === 'POST') {
       const input = await body(req);
       const addr = req.socket.remoteAddress ?? 'unknown';
@@ -216,10 +221,19 @@ const server = http.createServer(async (req, res) => {
           return reply(res, 401, { error: '오너 인증을 확인하세요.' });
         }
         attempts.delete(addr);
+        const origin=browserOrigin(req);
+        if (input.browser===true && origin && typeof input.password==='string')
+          return reply(res,200,await openBrowserSession(db,origin,res,input.password,input.remember===true));
       }
       return reply(res, 200, { token: createSession(path === '/api/session' ? 'owner' : 'demo') });
     }
     const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
+    if (path === '/api/logout' && method==='POST' && browserOrigin(req) && token.length===43) {
+      // Also forget a browser session when the server has just restarted and lost the in-memory map.
+      await endBrowserSession(db,req,res,token);
+      changed();
+      return reply(res,200,{ok:true});
+    }
     if (!authorized(token)) return reply(res, 401, { error: '오너 로그인이 필요합니다.' });
     if (path === '/api/logout' && method === 'POST') {
       revoke(token);

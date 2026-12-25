@@ -222,7 +222,34 @@ async function request(path, body, credential = session) {
     clearTimeout(timeout);
   }
 }
+const loginKey = "kis-desk-device";
+function clearLogin() {
+  try { sessionStorage.removeItem(loginKey); } catch {}
+  try { localStorage.removeItem(loginKey); } catch {}
+}
+function savedDevice() {
+  try { return sessionStorage.getItem(loginKey) || localStorage.getItem(loginKey); }
+  catch { return null; }
+}
+// Only a browser binding is stored. The second half is HttpOnly and the bearer token stays in memory.
+let recovering = null;
+async function recoverLogin(id) {
+  const device = savedDevice();
+  if (!device) return false;
+  if (!recovering) {
+    recovering = request("/api/browser-session", { device }, "")
+      .finally(() => { recovering = null; });
+  }
+  try {
+    const result = await recovering;
+    return id === epoch && result.token === session;
+  } catch (error) {
+    if (error.status === 401) return false;
+    throw error;
+  }
+}
 function signOut() {
+  clearLogin();
   epoch++;
   session = "";
   snapshot = null;
@@ -264,24 +291,37 @@ function signOut() {
 async function login(path, body) {
   if (busy) return;
   busy = true;
+  const restoring = path === "/api/browser-session";
+  if (restoring) byId("auth").querySelector("button").disabled = true;
   try {
     const result = await request(path, body, "");
     if (!result.token) throw Error("세션을 열 수 없습니다.");
     session = result.token;
+    let storageFailed = false;
+    if (!restoring) {
+      clearLogin();
+      if (result.device) {
+        try { (body.remember ? localStorage : sessionStorage).setItem(loginKey, result.device); }
+        catch { storageFailed = true; }
+      } else if (body.browser) storageFailed = true;
+    }
     epoch++;
     byId("password").value = "";
+    byId("remember").checked = false;
     byId("login").hidden = true;
     byId("desk").hidden = false;
     byId("tape").hidden = false;
-    feedback("");
+    feedback(storageFailed ? "이 브라우저에서는 로그인을 유지할 수 없습니다. 새로고침하면 다시 로그인하세요." : "", storageFailed);
     navigate("home");
     connect(epoch);
     await refresh();
     if (snapshot) axDock.start(snapshot);
-    checkpoint = setInterval(refresh, 30000);
+    if (session) checkpoint = setInterval(refresh, 30000);
   } catch (e) {
-    feedback(e.message, true);
+    if (restoring && e.status === 401) clearLogin();
+    feedback(restoring && e.status === 401 ? "로그인이 만료됐습니다. 다시 로그인하세요." : e.message, true);
   } finally {
+    if (restoring) byId("auth").querySelector("button").disabled = false;
     busy = false;
   }
 }
@@ -312,12 +352,19 @@ function connect(id) {
       queueRefresh();
     }
   };
-  current.onclose = (e) => {
+  current.onclose = async (e) => {
     if (id !== epoch || !session) return;
     if (e.code === 1008) {
-      signOut();
-      feedback("세션이 만료됐습니다. 다시 로그인하세요.", true);
-      return;
+      try {
+        const ok = await recoverLogin(id);
+        if (id !== epoch) return;
+        if (!ok) {
+          signOut();
+          feedback("세션이 만료됐습니다. 다시 로그인하세요.", true);
+          return;
+        }
+      } catch { /* Retry after an interrupted deployment. */ }
+      if (id !== epoch) return;
     }
     byId("link").textContent = "재접속 중";
     retry = setTimeout(
@@ -345,7 +392,12 @@ async function refresh() {
   try {
     do {
       dirty = false;
-      const value = await request("/api/snapshot");
+      // A restart invalidates the server's in-memory map. Retry reads only, never a trading action.
+      const value = await request("/api/snapshot").catch(async error => {
+        if (id === epoch && error.status === 401 && await recoverLogin(id))
+          return request("/api/snapshot");
+        throw error;
+      });
       if (id !== epoch) return;
       const prev = snapshot;
       snapshot = value;
@@ -765,6 +817,9 @@ function account(s) {
   );
 }
 function drawData() {
+  const version = snapshot?.release?.version;
+  byId("notices").hidden = !version;
+  byId("deskVersion").textContent = version ? "v" + version : "";
   if (!snapshot) {
     byId("data").innerHTML = note("홈 서버에서 계좌 상태를 조회하고 있습니다.");
     return;
@@ -898,9 +953,26 @@ function dialog(title, markup, ctx) {
   byId("dialogError").textContent = "";
   if (!byId("detail").open) byId("detail").showModal();
 }
+function releaseNotes(release) {
+  if (!release?.notices?.length) return note("등록된 업데이트 내역이 없습니다.");
+  return [...release.notices]
+    .sort((a, b) => b.version.localeCompare(a.version, "en", {numeric:true}))
+    .map(({version, date, title, changes}) => {
+      const current = version === release.version;
+      const [, minor, patch] = version.split(".").map(Number);
+      const type = patch ? "Patch · 오류 수정" : minor ? "Minor · 기능 추가" : "Major · 주요 변경";
+      return '<details class="release-entry"' + (current ? ' open' : '') + '><summary>' +
+        '<span class="release-heading"><strong>v' + esc(version) + '</strong>' +
+        (current ? '<span class="release-current">현재 버전</span>' : '') +
+        '<span>' + type + '</span><time datetime="' + esc(date) + '">' + esc(date) + '</time></span>' +
+        '<span class="release-title">' + esc(title) + '</span></summary>' +
+        '<ul>' + changes.map(line => '<li>' + esc(line) + '</li>').join("") + '</ul></details>';
+    }).join("");
+}
 function details(kind, id) {
   const s = snapshot;
   if (!s) return;
+  if (kind === "notices") return dialog("공지사항", releaseNotes(s.release), {kind});
   if (kind === "report-settings") {
     const ctx = {kind};
     dialog("보고서 발행 설정", note("설정을 불러오는 중…"), ctx);
@@ -1342,7 +1414,7 @@ document.addEventListener("click", (event) => {
 });
 byId("auth").onsubmit = (e) => {
   e.preventDefault();
-  void login("/api/session", { password: byId("password").value });
+  void login("/api/session", { password: byId("password").value, browser: true, remember: byId("remember").checked });
 };
 byId("demo").onclick = () => login("/api/demo-session", {});
 byId("logout").onclick = () => {
@@ -1363,6 +1435,8 @@ byId("detail").addEventListener("close", () => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && session) void refresh();
 });
+const previousDevice = savedDevice();
+if (previousDevice) void login("/api/browser-session", { device: previousDevice });
 request("/api/session-info", undefined, "")
   .then((x) => (byId("demo").hidden = !x.demo))
   .catch((e) => feedback(e.message, true));

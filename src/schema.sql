@@ -6,6 +6,11 @@ CREATE TABLE IF NOT EXISTS settings (
   settings_version bigint NOT NULL DEFAULT 0
 );
 INSERT INTO settings(singleton) VALUES(true) ON CONFLICT DO NOTHING;
+-- Browser login restoration survives a container restart. Never back up this short-lived authorization.
+CREATE TABLE IF NOT EXISTS browser_sessions (
+  session_hash text PRIMARY KEY,
+  expires_at timestamptz NOT NULL
+);
 CREATE TABLE IF NOT EXISTS valuations (
   id bigserial PRIMARY KEY, as_of timestamptz NOT NULL UNIQUE,
   nav numeric, cash_krw numeric, fx numeric, holdings jsonb NOT NULL, note text NOT NULL DEFAULT ''

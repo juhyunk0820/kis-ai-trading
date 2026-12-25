@@ -7,7 +7,10 @@ import { limitPrice } from './strategy.ts';
 import type { BrokerGateway, BrokerOrder, Market, OrderRequest } from './kis/types.ts';
 import { riskFlags } from './dart.ts';
 import { checkMandate, orderClass, proposeOrder, readMandate } from './mandate.ts';
-export type ExecutionGateway=BrokerGateway & {buyableQuantity:(r:OrderRequest)=>Promise<number|null>};
+export type ExecutionGateway=BrokerGateway & {
+  buyableQuantity:(r:OrderRequest)=>Promise<number|null>;
+  paperUsOutstanding?:()=>Promise<BrokerOrder[]|undefined>;
+};
 type Intent=OrderRequest & {id:string;tradingDate:string;exchange:string};
 export function newFill(previous:number,orderSize:number,incoming:BrokerOrder){
   if(!Number.isInteger(incoming.filledQuantity)||incoming.filledQuantity<previous||incoming.filledQuantity>orderSize||incoming.orderedQuantity!==orderSize)return null;
@@ -15,18 +18,52 @@ export function newFill(previous:number,orderSize:number,incoming:BrokerOrder){
   return {filled:incoming.filledQuantity,delta:incoming.filledQuantity-previous};
 }
 export function fitsSession(market:Market,date:string,now:Date){const s=marketClock(market,now);return s.phase==='open'&&s.date===date;}
+const brokerKey=(v:string|null|undefined)=>(v??'').trim().replace(/^0+/,'');
+type PriorOrder={id:string;broker_id:string;branch:string|null;symbol:string;side:string;quantity:number;price:string;filled:number};
+function reviewReason(o:PriorOrder,ymd:string,history:BrokerOrder[],current:BrokerOrder[]|null){
+  const sameDay=(r:BrokerOrder)=>r.market==='US'&&r.tradingDate.replaceAll('-','')===ymd;
+  const id=(r:BrokerOrder)=>sameDay(r)&&brokerKey(r.brokerOrderId)===brokerKey(o.broker_id);
+  const same=(r:BrokerOrder)=>id(r)&&(!o.branch||!r.branch||brokerKey(o.branch)===brokerKey(r.branch))&&
+    o.symbol===r.symbol&&o.side===r.side&&o.quantity===r.orderedQuantity&&
+    (r.limitPrice==null||Number(o.price)===r.limitPrice);
+  const related=(r:BrokerOrder)=>sameDay(r)&&r.originalOrderId&&brokerKey(r.originalOrderId)===brokerKey(o.broker_id)&&!id(r);
+  if(history.some(related)||current?.some(related))return '정정·취소 연계 내역 확인 필요';
+  if(!history.some(id))return '해당 거래일 주문 이력 누락';
+  if(!history.some(same))return '주문 이력 식별 정보 불일치';
+  const fills=history.filter(r=>same(r)&&newFill(o.filled,o.quantity,r)&&(r.status==='open'||r.status==='partial')).map(r=>r.filledQuantity);
+  if(!fills.length)return '이력 체결 수량 또는 상태 미확인';
+  const filled=Math.max(...fills);
+  if(!current)return '현재 미체결 목록 조회 실패';
+  if(!current.some(id))return '과거 이력에 잔량이 있으나 현재 미체결 목록에 없음';
+  if(!current.some(same))return '미체결 목록 식별 정보 불일치';
+  if(!current.some(r=>same(r)&&r.filledQuantity===filled&&r.remainingQuantity===o.quantity-filled&&r.remainingQuantity>0))
+    return '이력과 현재 미체결 수량 불일치';
+  return null;
+}
 export async function reconcile(gw:ExecutionGateway,market:Market,day:string){
   const pending=(await db.query("SELECT DISTINCT trading_date::text AS day FROM orders WHERE market=$1 AND status IN ('sending','uncertain','open','partial','unknown')",[market])).rows;
   const dates=[...new Set([day,...pending.map(r=>String(r.day))])];
+  const current=market==='US'&&dates.some(d=>d<day)&&gw.paperUsOutstanding
+    ? await gw.paperUsOutstanding().catch(()=>null) : undefined;
   for(const date of dates){
     const ymd=date.replaceAll('-','');
     const captured=await gw.executions({market,from:ymd,to:ymd});
+    const reviewed=new Set<string>();
+    // Only paper US orders from a previous exchange date. Re-read each cycle
+    // so later definitive fills/cancellations can still supersede a warning.
+    const prior=current!==undefined&&date<day
+      ? (await db.query<PriorOrder>(`SELECT id,broker_id,branch,symbol,side,quantity,price,filled FROM orders
+          WHERE market='US' AND trading_date=$1 AND status IN ('open','partial','unknown') AND broker_id IS NOT NULL`,[date])).rows : [];
+    const warnings=new Map(prior.map(o=>[o.id,reviewReason(o,ymd,captured,current??null)]));
     for(const row of captured){
       if(row.market!==market||row.tradingDate.replaceAll('-','')!==ymd||!row.brokerOrderId)continue;
       await transaction(async c=>{
         const found=await c.query(`SELECT * FROM orders WHERE market=$1 AND trading_date=$2 AND kis_broker_key(broker_id)=kis_broker_key($3) AND
           (branch IS NULL OR $4::text IS NULL OR kis_broker_key(branch)=kis_broker_key($4)) FOR UPDATE`,[market,date,row.brokerOrderId,row.branch]);
-        if(found.rowCount===0){await recordExternal(c,row,date);return;}
+        if(found.rowCount===0){
+          if(row.originalOrderId&&prior.some(o=>brokerKey(o.broker_id)===brokerKey(row.originalOrderId)&&o.symbol===row.symbol))return;
+          await recordExternal(c,row,date);return;
+        }
         if(found.rowCount!==1)return;
         const o=found.rows[0];
         if(o.symbol!==row.symbol||o.side!==row.side||
@@ -34,12 +71,25 @@ export async function reconcile(gw:ExecutionGateway,market:Market,day:string){
         const delta=newFill(o.filled,o.quantity,row);
         if(!delta||row.status==='unknown')return;
         const terminal=['filled','cancelled','rejected'].includes(o.status);
-        const status=terminal&&row.status!=='filled'?o.status:row.status;
+        const reason=!terminal&&['open','partial'].includes(row.status)?warnings.get(o.id):null;
+        const status=terminal&&row.status!=='filled'?o.status:reason?'unknown':row.status;
+        if(!reason)reviewed.add(o.id);
         const amount=row.filledAmount??(delta.delta===0&&o.filled_amount!==null?Number(o.filled_amount):null);
         if(delta.delta===0&&o.status===status&&(amount===null||o.filled_amount!==null&&Number(o.filled_amount)===amount))return;
         if(o.status==='partial'&&row.status==='open')return;
         await c.query('UPDATE orders SET status=$2,filled=$3,filled_amount=$4,updated_at=now() WHERE id=$1',[o.id,status,delta.filled,amount]);
-        await c.query('INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),$3,$4) ON CONFLICT(event_key) DO UPDATE SET detail=excluded.detail',[o.id+'-'+status+'-'+delta.filled,o.id,status,'누적 '+delta.filled+'/'+o.quantity+'주 · 체결대금 '+(amount??'미제공')]);
+        if(!reason)await c.query('INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),$3,$4) ON CONFLICT(event_key) DO UPDATE SET detail=excluded.detail',[o.id+'-'+status+'-'+delta.filled,o.id,status,'누적 '+delta.filled+'/'+o.quantity+'주 · 체결대금 '+(amount??'미제공')]);
+      });
+    }
+    for(const [id,reason] of warnings){
+      if(!reason||reviewed.has(id))continue;
+      await transaction(async c=>{
+        const o=(await c.query("SELECT * FROM orders WHERE id=$1 AND status IN ('open','partial','unknown') FOR UPDATE",[id])).rows[0];
+        if(!o)return;
+        if(o.status!=='unknown')await c.query("UPDATE orders SET status='unknown',updated_at=now() WHERE id=$1",[id]);
+        const detail=date+' 미국 '+o.symbol+' · '+reason+' · 확인된 체결 '+o.filled+'/'+o.quantity+'주 · 취소·만료 미확정';
+        await c.query(`INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'최종 상태 확인 필요',$3)
+          ON CONFLICT(event_key) DO NOTHING`,[id+'-review-'+o.filled+'-'+reason,id,detail]);
       });
     }
   }

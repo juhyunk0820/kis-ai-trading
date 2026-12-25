@@ -24,7 +24,7 @@ export function checksText(list: SignalCheck[] | null | undefined) {
 export const tabs = [["market", "시장 신호"], ["score", "신호 성적표"], ["today", "내 전략 · 판단 대기"], ["pending", "실행 대기"], ["history", "지난 시그널"]] as const;
 export const rejectReasons: Record<string, string> = { price: "비싸서", evidence: "근거 부족", weight: "비중 초과", other: "다른 이유" };
 export const statusNames: Record<string, string> = { open: "판단 대기", adopted: "채택", rejected: "거절", expired: "만료" };
-const orderNames: Record<string, string> = { not_sent: "장 시작 대기", sending: "전송 중", open: "접수", partial: "부분 체결", filled: "체결", cancelled: "취소", canceled: "취소", rejected: "거절", uncertain: "확인 중" };
+const orderNames: Record<string, string> = { not_sent: "장 시작 대기", sending: "전송 중", open: "접수", partial: "부분 체결", filled: "체결", cancelled: "취소", canceled: "취소", rejected: "거절", uncertain: "확인 중", unknown: "최종 상태 확인 필요" };
 export const num = (v: number | string | null | undefined, digits = 2) => (v == null || v === "" ? "—" : Number(v).toLocaleString("ko-KR", { maximumFractionDigits: digits }));
 export const signed = (v: number | string | null | undefined) => (v == null || v === "" ? "—" : (Number(v) > 0 ? "+" : "") + Number(v).toFixed(2) + "%");
 export const unit = (market: string) => (market === "KR" ? "원" : " USD");

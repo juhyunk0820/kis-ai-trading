@@ -73,7 +73,7 @@ const orderStates: Record<string, string> = {
   cancelled: "취소",
   canceled: "취소",
   rejected: "거절",
-  unknown: "전송 결과 확인 중",
+  unknown: "최종 상태 확인 필요",
   pending: "대기",
   planned: "판단 저장",
   sending: "전송 중",

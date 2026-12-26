@@ -2,10 +2,12 @@ import { db } from './db.ts';
 import { mode } from './config.ts';
 import { currentBroker } from './worker.ts';
 import type { Instrument, Market } from './kis/types.ts';
-import { number } from './kis/http.ts';
+import { number, type KisHttp } from './kis/http.ts';
 import { issuerSources } from './market-detail-sources.ts';
 import { marketClock } from './market-calendar.ts';
-import { requestStreamBook } from './kis/book-stream.ts';
+import { demandedBooks, requestStreamBook } from './kis/book-stream.ts';
+import { checkUsInstrument, usBookTime, usVenue } from './kis/us-response.ts';
+import { focusQuote } from './quote-plan.ts';
 
 export async function searchInstruments(market: Market, query: string) {
   const term = query.trim().slice(0, 80);
@@ -32,11 +34,11 @@ export async function instrument(market: Market, symbol: string): Promise<Instru
   return rows[0] ?? null;
 }
 
-function cache<T>(ttl: number, task: (item: Instrument) => Promise<T>) {
+function cache<T>(ttl: number | ((value:T)=>number), task: (item: Instrument) => Promise<T>) {
   const entries = new Map<string, { until: number; value: T }>();
   const pending = new Map<string, Promise<T>>();
   return async (item: Instrument) => {
-    const key = item.market + '/' + item.symbol;
+    const key = item.market + '/' + item.exchange + '/' + item.symbol;
     const cached = entries.get(key);
     if (cached && cached.until > Date.now()) return cached.value;
     const inflight = pending.get(key);
@@ -45,7 +47,7 @@ function cache<T>(ttl: number, task: (item: Instrument) => Promise<T>) {
     if (pending.size >= 3) throw Error('다른 종목 자료를 조회 중입니다. 잠시 후 다시 조회하세요.');
     const request = task(item).then(value => {
       if (entries.size >= 128) entries.delete(entries.keys().next().value!);
-      entries.set(key, { value, until: Date.now() + ttl });
+      entries.set(key, { value, until: Date.now() + (typeof ttl==='number'?ttl:ttl(value)) });
       return value;
     }).finally(() => pending.delete(key));
     pending.set(key, request);
@@ -63,6 +65,7 @@ const fetchHistory = cache(15 * 60_000, async (item) => {
 export async function marketDetail(market: Market, symbol: string, includeHistory = true) {
   const item = await instrument(market,symbol);
   if (!item) return null;
+  if(mode!=='fixture')focusQuote(item);
   const [series, quote] = await Promise.all([
     includeHistory ? db.query<{day:string;close:number;volume:number|null}>(`SELECT day::text,close::float8,volume::float8 FROM daily_prices
       WHERE market=$1 AND symbol=$2 ORDER BY day DESC LIMIT 90`,[market,symbol]) : {rows:[]},
@@ -99,36 +102,44 @@ export function readBook(market: Market, body: Raw) {
   return { asks: levels('ask'), bids: levels('bid') };
 }
 
-const fetchBook = cache(2800, async (item) => {
-  const broker = currentBroker();
+export async function bookSnapshot(item:Instrument,http:Pick<KisHttp,'mode'|'request'>|undefined) {
   const kr = item.market === 'KR';
   const empty = { asks: [], bids: [], asOf:null, notice:null as string|null };
-  if (mode === 'fixture') return { ...empty, notice:'합성 계좌에는 호가 원장이 없습니다.' };
-  if (!kr && mode === 'paper') return { ...empty, notice:'KIS 모의계좌는 미국 주식 호가 조회를 지원하지 않습니다.' };
-  if (!broker) return { ...empty, notice:'한국투자증권 연결 대기' };
-  const codes: Record<string,string> = {NASD:'NAS',NYSE:'NYS',AMEX:'AMS'};
-  if (!kr && !codes[item.exchange]) return {...empty, notice:'호가를 조회할 미국 거래소 확인 대기'};
+  if(!http)return { ...empty, notice:'한국투자증권 연결 대기' };
   try {
-    const { body } = kr ? await broker.http.request('/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn',
+    const { body } = kr ? await http.request('/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn',
       'FHKST01010200',{FID_COND_MRKT_DIV_CODE:'J',FID_INPUT_ISCD:item.symbol}) :
-      await broker.http.request('/uapi/overseas-price/v1/quotations/inquire-asking-price','HHDFS76200100',
-        {AUTH:'',EXCD:codes[item.exchange],SYMB:item.symbol});
+      await http.request('/uapi/overseas-price/v1/quotations/inquire-asking-price','HHDFS76200100',
+        {AUTH:'',EXCD:usVenue(item),SYMB:item.symbol});
+    if(!kr)checkUsInstrument(item,body.output1,body.output2,body.output3);
     const book = readBook(item.market,body);
-    return { ...book, asOf:new Date().toISOString(), notice:book.asks.length || book.bids.length ? null : '현재 수신된 호가가 없습니다.' };
+    if(!book.asks.length && !book.bids.length)return {...empty,notice:'현재 수신된 호가가 없습니다.'};
+    const time=kr?null:usBookTime(Object.assign({},...[body.output1,body.output2,body.output3].flat()));
+    const notice=kr?null:'미국 1호가 · '+(time?'호가 시각 '+time+' (KIS 표기)':'원본 시각 미제공')+' · 지연 가능';
+    return { ...book, asOf:new Date().toISOString(), notice };
   } catch { return {...empty, notice:'한국투자증권 호가 조회에 실패했습니다. 다시 조회할 수 있습니다.'}; }
-});
+}
+// The client can check for the first stream message while an empty or failed
+// REST response cools down. Do not spend a KIS call on each of those checks.
+const fetchBook = cache<Awaited<ReturnType<typeof bookSnapshot>>>(
+  b=>b.asOf?2800:30_000,item=>bookSnapshot(item,currentBroker()?.http));
 export async function orderBook(market: Market, symbol: string) {
   const item = await instrument(market,symbol);
   if (!item) return null;
+  if(mode==='fixture')return {asks:[],bids:[],asOf:null,source:'unavailable',refreshAfterMs:0,notice:'합성 계좌에는 호가 원장이 없습니다.'};
+  focusQuote(item);
   const open=marketClock(market,new Date()).phase==='open';
   const broker=currentBroker();
-  if (open && broker && mode!=='fixture') {
+  let denied=false;
+  if (open && broker) {
     const book=requestStreamBook(broker.http,item);
     if (book) return {...book, notice:null, source:'stream',refreshAfterMs:1000};
+    denied=demandedBooks(broker.http).get(market+':'+symbol)?.denied===true;
   }
   const book=await fetchBook(item);
-  const supported=mode!=='fixture' && !(market==='US' && mode==='paper');
-  return {...book, source:book.asOf?'snapshot':'unavailable', refreshAfterMs:supported?(open?3000:30_000):0};
+  const status=!open?'정규장 외':denied?'구독 거절 · 조회로 전환':null;
+  return {...book, notice:[status,book.notice].filter(Boolean).join(' · ')||null,
+    source:book.asOf?'snapshot':'unavailable', refreshAfterMs:open?3000:30_000};
 }
 
 const sourceCache = cache(20 * 60_000, (item) => issuerSources(item,mode === 'fixture'));

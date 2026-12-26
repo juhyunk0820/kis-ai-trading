@@ -71,7 +71,21 @@ test("the book resumes after a transient empty read and ignores inflight data af
   assert.equal(delays.at(-1),1000);pushTimer();pending({asks:[],bids:[],asOf:null,notice:"대기",refreshAfterMs:3000});
   await new Promise(setImmediate);
   assert.equal(values.at(-1)[0].asks[0].price,10);assert.ok(values.at(-1)[1]);assert.equal(delays.at(-1),3000);
+  assert.equal(model.bookLabel(values.at(-1)[0]),"이전 호가");
   pushTimer();watcher.dispose();pending({asOf:"late",asks:[],bids:[]});await new Promise(setImmediate);assert.equal(values.length,2);
+});
+test("web and desktop drop a stale stream book during a prolonged outage and resume on the next snapshot",async()=>{
+  let now=0,answer={asks:[{price:10}],bids:[],asOf:"first",source:"stream",refreshAfterMs:1000};
+  const model=runInNewContext(script,{setTimeout(){return 1;},clearTimeout(){},Intl,Date:{now:()=>now},Error});
+  let shown;
+  const watcher=model.watchBook(async()=>{if(!answer)throw Error("offline");return answer;},book=>{shown=book;},()=>true);
+  watcher.active(true);await new Promise(setImmediate);
+  assert.match(model.bookLabel(shown),/구독/);
+  answer=null;now=5000;await watcher.refresh();assert.equal(shown.source,"cached");
+  now=30000;await watcher.refresh();assert.equal(shown,null);
+  answer={asks:[],bids:[{price:9}],asOf:"second",source:"snapshot",refreshAfterMs:3000};
+  await watcher.refresh();assert.match(model.bookLabel(shown),/조회/);
+  watcher.dispose();
 });
 
 test("chart motion overrides the price range and reveals bars from the left", () => {

@@ -12,16 +12,17 @@ try {
   await db.query(`INSERT INTO daily_prices(market,symbol,day,close) VALUES
     ('KR','005930','2026-12-02',200000),('KR','005930','2026-12-03',190000),('US','AAPL','2026-12-02',350),('US','AAPL','2026-12-03',346.85)`);
   // KOSPI: one snapshot after the 2026-12-03 close; Samsung trades on 12-04 at 9:10 KST.
-  await db.query(`INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of,source_day,daily_change_pct) VALUES
-    ('KR','KOSPI','코스피',5241.55,'POINT','지수 조회','2026-12-03T07:00Z','2026-12-03',-5.01),
-    ('KR','005930','삼성전자',195700,'KRW','체결','2026-12-04T00:10Z',NULL,NULL),
-    ('US','AAPL','Apple',346.85,'USD','조회','2026-12-03T22:00Z',NULL,NULL)`);
+  await db.query(`INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of,source_day,daily_change_pct,source_time) VALUES
+    ('KR','KOSPI','코스피',5241.55,'POINT','지수 조회','2026-12-03T07:00Z','2026-12-03',-5.01,NULL),
+    ('KR','005930','삼성전자',195700,'KRW','체결','2026-12-04T00:10Z',NULL,NULL,'2026-12-04T00:09:59Z'),
+    ('US','AAPL','Apple',346.85,'USD','조회','2026-12-03T22:00Z',NULL,NULL,NULL)`);
   const tape = await marketTape(db, [{ market: 'KR', symbol: '035420', name: 'NAVER' }, { market: 'KR', symbol: '005930' }],
     new Date('2026-12-04T00:11Z'));
   const by = (s) => tape.items.find((i) => i.symbol === s);
   assert.deepEqual(tape.items.slice(0, 5).map((i) => i.symbol), ['KOSPI', 'KOSDAQ', 'NASDAQ', 'DOW', 'SP500']);
   assert.equal(by('KOSPI').price, 5241.55); assert.equal(by('KOSPI').changePct, -5.01);
   assert.equal(by('KOSDAQ').price, null);
+  assert.equal(by('KOSDAQ').statusLabel, '수신 대기');
   assert.equal(by('005930').changePct, 3); assert.equal(by('005930').held, true); assert.equal(by('005930').live, true);
   assert.equal(by('035420').held, true); assert.equal(by('035420').price, null);
   assert.equal(by('AAPL').changePct, -0.9, 'compared with the close before the quote day');
@@ -39,11 +40,30 @@ try {
     ('KR','KOSDAQ','코스닥',801,'POINT','지수 조회','2026-12-04T00:10Z',0,'2026-12-03',NULL)`);
   const updated = await marketTape(db, [], new Date('2026-12-04T00:11Z'));
   assert.equal(updated.items[0].price, 5255);
-  assert.equal(updated.items[0].live, true);
+  assert.equal(updated.items[0].live, false);
+  assert.equal(updated.items[0].statusLabel, '구독 · 시각 미확인');
   assert.equal(updated.items[0].changePct, null);
   assert.equal(updated.items[1].live, false);
   assert.deepEqual(updated.closes.KR.rows.slice(0,2).map(i => [i.symbol, i.close, i.changePct]),
     [['KOSPI',5241.55,-5.01],['KOSDAQ',801,null]]);
+
+  // A same-day index snapshot and an actual stream tick both carry their own day and change.
+  // Neither may replace the previous session's verified close.
+  await db.query(`INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of,tick_no,source_day,daily_change_pct,source_time) VALUES
+    ('KR','KOSPI','코스피',5260,'POINT','지수 조회 · 20261204','2026-12-04T00:12Z',0,'2026-12-04',0.35,NULL),
+    ('KR','KOSPI','코스피',5261,'POINT','지수 구독','2026-12-04T00:12Z',1,'2026-12-04',0.37,'2026-12-04T00:12Z'),
+    ('KR','KOSDAQ','코스닥',810,'POINT','지수 조회 · 20261204','2026-12-04T00:12Z',0,'2026-12-04',1.12,NULL)`);
+  const current = await marketTape(db, [], new Date('2026-12-04T00:13Z'));
+  assert.deepEqual(current.items.slice(0,2).map(i => [i.price,i.changePct,i.sourceDay,i.live]),
+    [[5261,0.37,'2026-12-04',true],[810,1.12,'2026-12-04',false]]);
+  assert.deepEqual(current.closes.KR, updated.closes.KR);
+
+  // A missing prior trading day is not a zero move and not a two-day comparison.
+  await db.query("INSERT INTO daily_prices(market,symbol,day,close) VALUES ('KR','000660','2026-12-02',100)");
+  await db.query(`INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of) VALUES
+    ('KR','000660','SK하이닉스',120,'KRW','최근 조회','2026-12-04T00:14Z')`);
+  const gap = await marketTape(db, [], new Date('2026-12-04T00:15Z'));
+  assert.equal(gap.items.find(i => i.symbol==='000660').changePct,null);
 
   // Overview: only instruments whose newest close is the market's newest day are measured.
   await db.query(`INSERT INTO instruments(market,symbol,exchange,name) VALUES('KR','111111','KOSDAQ','신고가 회사'),('KR','222222','KOSDAQ','지난 자료 회사')`);

@@ -31,3 +31,10 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER project_quotes_after_insert AFTER INSERT ON quotes
   REFERENCING NEW TABLE AS inserted_quotes FOR EACH STATEMENT EXECUTE FUNCTION project_inserted_quotes();
+-- Streamed index events and REST snapshots share a price, source day and change per tick.
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS source_day date;
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS daily_change_pct numeric;
+-- A full session of streamed index ticks can precede the first eligible
+-- closing snapshot. Keep the historical close lookup off that hot path.
+CREATE INDEX IF NOT EXISTS quotes_index_snapshots ON quotes(market,symbol,as_of DESC,tick_no DESC)
+  WHERE currency='POINT' AND price>0 AND quality LIKE '지수 조회%';

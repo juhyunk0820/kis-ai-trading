@@ -1002,9 +1002,13 @@ button.tape-item:hover {
 .tape-change {
   font-size: 13px;
 }
+.tape-status {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
 .tape-live {
   color: var(--mint);
-  font-size: 9px;
 }
 .up {
   color: var(--up);
@@ -1036,13 +1040,24 @@ button.tape-item:hover {
 .market-quotes {
   margin-bottom: 18px;
 }
+.tape-feed {
+  font-size: 12px;
+  background: var(--nav);
+  border-radius: 6px;
+  margin: 4px 0;
+  padding: 8px;
+  font-variant-numeric: tabular-nums;
+}
 .quote-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 192px), 1fr));
   gap: 8px;
 }
 .quote-card {
   display: grid;
+  align-content: start;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
   gap: 3px;
   padding: 12px;
   border: 1px solid var(--line);
@@ -1053,6 +1068,11 @@ button.tape-item:hover {
 .quote-card small {
   color: var(--muted);
   font-size: 11px;
+}
+.quote-card .tape-status {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
 }
 .quote-card strong {
   font-size: 18px;

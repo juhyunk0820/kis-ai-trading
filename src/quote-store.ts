@@ -16,11 +16,14 @@ export async function writeQuoteBatch(client: QueryClient, orderedQuotes: readon
     ordinals.set(key,ordinal);
     items.push({market:q.market,symbol:q.symbol,name:q.name ?? q.symbol,price:q.price,currency:q.currency,
       quality:q.quality ?? (q.kind === 'index' ? '지수 구독' : q.kind === 'trade' ? '체결 구독' : '최근 조회'),
-      as_of:q.receivedAt,source_time:q.sourceTime,tick_no:ordinal});
+      as_of:q.receivedAt,source_time:q.sourceTime,tick_no:ordinal,
+      daily_change_pct:q.kind==='index' && Number.isFinite(q.changePercent) ? q.changePercent : null});
   }
   if (!items.length) return;
-  await client.query(`INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of,source_time,tick_no)
-    SELECT market,symbol,name,price,currency,quality,as_of,source_time,tick_no FROM jsonb_to_recordset($1)
-      AS q(market text,symbol text,name text,price numeric,currency text,quality text,as_of timestamptz,source_time timestamptz,tick_no bigint)
+  await client.query(`INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of,source_time,tick_no,source_day,daily_change_pct)
+    SELECT market,symbol,name,price,currency,quality,as_of,source_time,tick_no,
+      CASE WHEN currency='POINT' THEN (source_time AT TIME ZONE CASE WHEN market='KR' THEN 'Asia/Seoul' ELSE 'America/New_York' END)::date END,
+      daily_change_pct FROM jsonb_to_recordset($1)
+      AS q(market text,symbol text,name text,price numeric,currency text,quality text,as_of timestamptz,source_time timestamptz,tick_no bigint,daily_change_pct numeric)
     ON CONFLICT DO NOTHING`,[JSON.stringify(items)]);
 }

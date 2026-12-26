@@ -222,9 +222,12 @@ function fromKis(feed:ChartFeed|undefined,item:Instrument,interval:Interval,unti
   const minutes=minuteCount[interval], domesticMinutes=item.market==='KR' && !!minutes;
   let end = new Date(Date.parse(until)-1);
   if(minutes) {
-    end=latestMinuteEnd(item,end);
+    // KIS can return 120 US bars all after the regular close (including short
+    // sessions). Clamping the cursor to that close would discard the entire
+    // page and its continuation. Retain observed extended-hours bars.
+    end=domesticMinutes?latestMinuteEnd(item,end):new Date(Math.min(+end,+now));
     end=new Date(Math.floor(+end/minute)*minute);
-    if(mode==='paper' && (item.market==='US'|| exchangeStamp('KR',end).slice(0,8)!==exchangeStamp('KR',now).slice(0,8)))return blank;
+    if(mode==='paper' && domesticMinutes && exchangeStamp('KR',end).slice(0,8)!==exchangeStamp('KR',now).slice(0,8))return blank;
   }
   const session=marketClock(item.market,end);
   const latest=first || !session.close ? +end : Math.min(Math.floor(+now/minute)*minute,Date.parse(session.close));
@@ -238,7 +241,7 @@ function fromKis(feed:ChartFeed|undefined,item:Instrument,interval:Interval,unti
     // A forming minute has a stable key throughout that minute. Non-intraday latest pages use
     // the exchange date. A historical US continuation and latest use different KIS parameters.
     const stamp=minutes ? date.toISOString() : date.toISOString().slice(0,10);
-    const key=[item.market,item.symbol,unit,stamp,item.market==='US'&&minutes?current:''].join(':');
+    const key=[item.market,item.exchange,item.symbol,unit,stamp,item.market==='US'&&minutes?current:''].join(':');
     const forming=minutes ? edge>=+now-minute : current;
     const page=requestPage(key,forming?(minutes?12_000:70_000):6*3_600_000,async()=>{
       const result=await kisChartPage(feed,item,unit,date,current);
@@ -310,8 +313,15 @@ export async function chartPage(market:Market,symbol:string,params:URLSearchPara
   }
   const bars=[...all.values()].sort((a,b)=>a.at.localeCompare(b.at));
   const limited=bars.slice(-pageSize), constraints=[];
-  if (mode==='paper' && market==='US' && intraday)constraints.push('미국 모의 분봉은 저장된 시세 관측 구간을 표시합니다.');
-  else if(mode==='paper' && intraday)constraints.push('국내 모의 분봉은 당일 조회 및 이전에 저장한 구간을 제공합니다.');
+  if (market==='US' && intraday && mode!=='fixture') {
+    const sessions=limited.map(b=>marketClock('US',new Date(b.at)));
+    const outOfHours=sessions.some(s=>s.phase!=='open' && s.phase!=='unknown');
+    const gap=limited.some((b,i)=>i>0 && sessions[i].date===sessions[i-1].date &&
+      Date.parse(b.at)-Date.parse(limited[i-1].at)>minuteCount[interval]!*minute);
+    constraints.push(['뉴욕 현지 시간',mode==='paper'?'모의 시세 지연 가능':null,
+      outOfHours?'정규장 외 포함':null,gap?'자료가 없는 구간은 생략':null].filter(Boolean).join(' · '));
+    if (samples.some(b=>all.get(b.at)===b))constraints.push('저장된 시세는 구간별 마지막 관측점만 표시합니다.');
+  } else if(mode==='paper' && intraday)constraints.push('국내 모의 분봉은 당일 조회 및 이전에 저장한 구간을 제공합니다.');
   if(fetched.error)constraints.push('KIS 자료 재조회 대기.');
   if(!bars.length && !fetched.loading)constraints.push('이 구간에 확인된 자료가 없습니다.');
   if(bars.some(b=>b.open===null||b.high===null||b.low===null))constraints.push('가격만 확인된 구간은 마지막 관측점으로 표시합니다.');
@@ -319,7 +329,7 @@ export async function chartPage(market:Market,symbol:string,params:URLSearchPara
     saved.length?'저장한 KIS 봉':samples.length?'저장된 시세 관측':fetched.loading?'KIS 조회 중':'한국투자증권';
   let nextBefore:string|null=limited[0]?.at ?? null;
   if(nextBefore && bars.length<=pageSize) {
-    const canAskProvider=fetched.bars.length>0 && (!intraday || mode!=='paper' ||
+    const canAskProvider=fetched.bars.length>0 && (!intraday || mode!=='paper' || market==='US' ||
       (market==='KR'&& exchangeStamp('KR',new Date(nextBefore)).slice(0,8)===exchangeStamp('KR',now).slice(0,8) &&
         Date.parse(nextBefore)>Date.parse(marketClock('KR',new Date(nextBefore)).open??'')));
     if(!canAskProvider) {

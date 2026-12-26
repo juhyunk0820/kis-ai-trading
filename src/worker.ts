@@ -101,6 +101,7 @@ export async function startWorker(changed: () => void) {
     if (mode === 'fixture') return;
     sbh.tick();
     const secrets = await credentials();
+    if(closed||leader!==owner)return;
     // Financial downloads use neither broker nor trading connections.
     if (mode === 'paper' && !closed && leader === owner && !financialRun) {
       financialStop = new AbortController();
@@ -121,14 +122,23 @@ export async function startWorker(changed: () => void) {
         .finally(() => { kbRun = null; });
     }
     if (!secrets.kis) {
+      if(feed){
+        const previous=feed;
+        current=null;
+        feed=null;
+        loaded='';
+        await previous.stop();
+      }
       await setState('worker', { ok: true, message: 'KIS 자격 등록 대기' });
       return;
     }
     const id = JSON.stringify(secrets.kis);
     if (id !== loaded) {
       await feed?.stop();
+      if(closed||leader!==owner)return;
       current = new KisClient(mode, secrets.kis);
       feed = new MarketFeed(current, changed);
+      feed.start();
       loaded = id;
     }
     const gateway = current!,

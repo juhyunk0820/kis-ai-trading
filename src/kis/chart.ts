@@ -1,5 +1,6 @@
 import {rows,number,type KisHttp} from './http.ts';
-import {dateValue,exchangeCode,validateInstrument} from './client.ts';
+import {dateValue,validateInstrument} from './client.ts';
+import {checkUsInstrument,usVenue} from './us-response.ts';
 import type {Instrument, Market} from './types.ts';
 
 export const chartIntervals=['1m','5m','15m','1h','1d','1w','1mo','1y'] as const;
@@ -21,11 +22,21 @@ function minuteStamp(d:unknown,t:unknown) {
   if(!day || typeof t!=='string'|| !/^(?:[01]\d|2[0-3])[0-5]\d[0-5]\d$/.test(t))return null;
   return new Date(day+'T'+t.slice(0,2)+':'+t.slice(2,4)+':00+09:00').toISOString();
 }
+function usMinuteStamp(row:Record<string,unknown>) {
+  const stamp=minuteStamp(row.kymd,row.khms);
+  if(!stamp)return null;
+  // The Korean date can be a day ahead. Compare both fields in New York
+  // time even across a DST boundary before admitting a bar to the archive.
+  const local=exchangeStamp('US',new Date(stamp));
+  if(row.xymd && row.xymd!==local.slice(0,8))return null;
+  if(row.xhms && (typeof row.xhms!=='string'||!/^\d{4}[0-5]\d$/.test(row.xhms)||row.xhms.slice(0,4)!==local.slice(8,12)))return null;
+  return stamp;
+}
 export function parseChartRows(input:unknown,market:Market,minute:boolean):Bar[] {
   const kr=market==='KR', out=new Map<string,Bar>();
   for (const row of rows(input)) {
     const date=validDay(row[kr?'stck_bsop_date':'xymd']);
-    const at=minute?minuteStamp(row[kr?'stck_bsop_date':'kymd'],row[kr?'stck_cntg_hour':'khms']):date&&date+'T00:00:00.000Z';
+    const at=minute?(kr?minuteStamp(row.stck_bsop_date,row.stck_cntg_hour):usMinuteStamp(row)):date&&date+'T00:00:00.000Z';
     if (!at) continue;
     const close=number(row[kr?(minute?'stck_prpr':'stck_clpr'):(minute?'last':'clos')]);
     if(close===null||close<=0)continue;
@@ -37,14 +48,12 @@ export function parseChartRows(input:unknown,market:Market,minute:boolean):Bar[]
   return [...out.values()].sort((a,b)=>a.at.localeCompare(b.at));
 }
 const kr='/uapi/domestic-stock/v1/quotations/', us='/uapi/overseas-price/v1/quotations/';
-const exchanges={NASD:'NAS',NYSE:'NYS',AMEX:'AMS'};
 export async function kisChartPage(http:Pick<KisHttp,'mode'|'request'>,item:Instrument,interval:Interval,end:Date,first:boolean) {
   validateInstrument(item.market,item.symbol,item.exchange);
   const domestic=item.market==='KR', minutes=minuteCount[interval], params={FID_COND_MRKT_DIV_CODE:'J',FID_INPUT_ISCD:item.symbol};
-  const sym={AUTH:'',EXCD:domestic?'':exchanges[exchangeCode(item.exchange)],SYMB:item.symbol};
+  const sym={AUTH:'',EXCD:domestic?'':usVenue(item),SYMB:item.symbol};
   const stamp=exchangeStamp(item.market,end);
   if(minutes) {
-    if(!domestic && http.mode==='paper') return {unit:interval, bars:[]};
     const day=stamp.slice(0,8), hour=stamp.slice(8);
     const response=domestic
       ? http.mode==='paper' ? await http.request(kr+'inquire-time-itemchartprice','FHKST03010200',
@@ -53,6 +62,7 @@ export async function kisChartPage(http:Pick<KisHttp,'mode'|'request'>,item:Inst
           {...params,FID_INPUT_DATE_1:day,FID_INPUT_HOUR_1:hour,FID_PW_DATA_INCU_YN:'Y',FID_FAKE_TICK_INCU_YN:''})
       : await http.request(us+'inquire-time-itemchartprice','HHDFS76950200',
         {...sym,NMIN:String(minutes),PINC:'1',NEXT:first?'':'1',NREC:'120',FILL:'',KEYB:first?'':stamp});
+    if(!domestic)checkUsInstrument(item,response.body.output1,response.body.output2);
     return {unit:domestic?'1m' as const:interval,bars:parseChartRows(response.body.output2,item.market,true)};
   }
   const day=end.toISOString().slice(0,10).replaceAll('-',''), from=dateValue(day);
@@ -62,5 +72,6 @@ export async function kisChartPage(http:Pick<KisHttp,'mode'|'request'>,item:Inst
   const response=domestic ? await http.request(kr+'inquire-daily-itemchartprice','FHKST03010100',
     {...params,FID_INPUT_DATE_1:from.toISOString().slice(0,10).replaceAll('-',''), FID_INPUT_DATE_2:day,FID_PERIOD_DIV_CODE:div,FID_ORG_ADJ_PRC:'0'})
     : await http.request(us+'dailyprice','HHDFS76240000',{...sym,BYMD:day,GUBN:interval==='1d'?'0':interval==='1w'?'1':'2',MODP:'1'});
+  if(!domestic)checkUsInstrument(item,response.body.output1,response.body.output2);
   return {unit:!domestic && interval==='1y'?'1mo' as const:interval,bars:parseChartRows(response.body.output2,item.market,false)};
 }

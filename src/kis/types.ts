@@ -45,6 +45,8 @@ export interface Quote {
   sourceTime: string | null;
   receivedAt: string;
   kind: 'snapshot' | 'trade' | 'index';
+  /** Percentage from this index event, never borrowed from another observation. */
+  changePercent?: number | null;
   /** Receive order for ticks that share the same local millisecond. */
   sequence?: number;
 }

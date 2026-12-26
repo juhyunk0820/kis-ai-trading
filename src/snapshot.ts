@@ -5,7 +5,7 @@ import { dailySchedule, scheduleText } from './report-schedule.ts';
 import { reportListFields } from './report-store.ts';
 import { readAutomationStatus } from './automation-status.ts';
 import { assetAllocation } from './asset-allocation.ts';
-import { marketTape } from './market-tape.ts';
+import { formatFeedStatus, marketTape } from './market-tape.ts';
 import { readMandate } from './mandate.ts';
 import { readFileSync } from 'node:fs';
 const release = JSON.parse(readFileSync(new URL('../web/releases.json', import.meta.url), 'utf8')) as {
@@ -96,7 +96,7 @@ export async function snapshot() {
       holdings: v?.holdings ?? [],
       orders,
       quotes,
-      tape,
+      tape: { ...tape, feedStatus: formatFeedStatus(state.find(r => r.key === 'quote-feed')) },
       candidates,
       reports,
       history,

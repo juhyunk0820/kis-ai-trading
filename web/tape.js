@@ -5,14 +5,26 @@ const tapeView = (() => {
   const change = (v) => (v == null ? "—" : (v > 0 ? "▲ " : v < 0 ? "▼ " : "") + percent(v));
   const price = (item) => fmt(item.price) + (item.currency === "KRW" ? "원" : item.currency === "USD" ? " USD" : "");
   const key = (item) => item.market + ":" + item.symbol;
+  const status = (i) => i.statusLabel || (i.live ? "구독" : "최근 수신");
+  const badge = (i) => '<span class="tape-status' + (i.live ? " tape-live" : "") + '">' +
+    (i.live ? "● " : "") + esc(status(i)) + "</span>";
+  const details = (i) => {
+    if (!i.receivedAt) return i.asOf ? ["기준 " + clock(i.asOf)] : [];
+    return [
+      (i.quality?.split(" · ")[0] || "KIS") + " · " + (i.sourceDay || "기준일 미제공"),
+      i.sourceTime ? "원본 " + clock(i.sourceTime) : "원본 시각 미제공",
+      "수신 " + clock(i.receivedAt),
+    ];
+  };
   function itemMarkup(item) {
     const inner = '<span class="tape-name">' + esc(item.name) + (item.held ? ' <i>보유</i>' : "") + "</span>" +
       '<span class="tape-price">' + esc(price(item)) + "</span>" +
       '<span class="tape-change ' + tone(item.changePct) + '">' + esc(change(item.changePct)) + "</span>" +
-      (item.live ? '<span class="tape-live" title="실시간">●</span>' : "");
+      badge(item);
+    const title = ' title="' + esc(details(item).join(" / ")) + '"';
     return item.kind === "stock"
-      ? '<button type="button" class="tape-item" data-tape-market="' + esc(item.market) + '" data-tape-symbol="' + esc(item.symbol) + '">' + inner + "</button>"
-      : '<span class="tape-item">' + inner + "</span>";
+      ? '<button type="button" class="tape-item"' + title + ' data-tape-market="' + esc(item.market) + '" data-tape-symbol="' + esc(item.symbol) + '">' + inner + "</button>"
+      : '<span class="tape-item"' + title + '>' + inner + "</span>";
   }
   // The strip is a ring: the run of items is repeated until it covers the strip plus one run, and the track moves
   // by pixels from script, wrapping by exactly one run width. The first item therefore always follows the last one,
@@ -90,7 +102,8 @@ const tapeView = (() => {
     return '<div class="quote-cards">' + items.map((i) =>
       '<div class="quote-card ' + tone(i.changePct) + '"><small>' + esc(i.name) + (i.kind === "index" ? "" : " · " + esc(i.symbol)) +
       "</small><strong>" + esc(i.price == null ? "—" : price(i)) + '</strong><span class="tape-change ' + tone(i.changePct) + '">' +
-      esc(change(i.changePct)) + "</span><small>" + esc(i.asOf ? clock(i.asOf) : "수신 전") + (i.live ? " · 실시간" : "") + "</small></div>").join("") + "</div>";
+      esc(change(i.changePct)) + "</span>" + badge(i) +
+      details(i).map((line) => "<small>" + esc(line) + "</small>").join("") + "</div>").join("") + "</div>";
   }
   function closes(tape) {
     const block = (label, m) => {
@@ -105,8 +118,23 @@ const tapeView = (() => {
       "종목은 KIS 일봉, 지수는 장 마감 뒤 조회한 KIS 지수 값입니다.</p>" + block("국내", "KR") + block("미국", "US") + "</details>";
   }
   function section(tape) {
-    return '<section class="panel market-quotes"><div class="panel-head"><h2>시장 시세</h2></div><p class="caption">' + esc(tape?.source || "KIS") +
-      " · ●는 최근 5분 이내의 장중 구독 시세입니다. 조회 시세는 지연될 수 있습니다.</p>" + cards(tape) + closes(tape) + "</section>";
+    const status = tape?.feedStatus ? '<p class="tape-feed">' + esc(tape.feedStatus) + '</p>' : "";
+    return '<section class="panel market-quotes"><div class="panel-head"><h2>시장 시세</h2></div>' + status + '<p class="caption">' + esc(tape?.source || "KIS") +
+      " · 기준일은 거래소 현지 날짜입니다. ●는 원본과 수신 시각이 모두 최근 5분 이내인 장중 구독입니다. 조회 시세는 지연될 수 있습니다.</p>" + cards(tape) + closes(tape) + "</section>";
+  }
+  function renderSection(el, tape) {
+    const html = section(tape);
+    if (el._markup === html) return;
+    // A tick must not collapse the close table or steal keyboard focus from its toggle.
+    const previous = el.querySelector(".quote-details");
+    const open = previous?.open;
+    const focused = previous && previous.querySelector("summary") === document.activeElement;
+    el.innerHTML = el._markup = html;
+    if (open || focused) {
+      const details = el.querySelector(".quote-details");
+      details.open = open;
+      if (focused) details.querySelector("summary").focus({preventScroll:true});
+    }
   }
   document.addEventListener("click", (e) => {
     const el = e.target.closest("[data-tape-symbol]");
@@ -114,5 +142,5 @@ const tapeView = (() => {
     navigate("markets");
     marketView.show(el.dataset.tapeMarket, el.dataset.tapeSymbol);
   });
-  return { draw, section };
+  return { draw, section, renderSection };
 })();

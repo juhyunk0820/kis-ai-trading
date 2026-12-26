@@ -1,6 +1,6 @@
 import { KisHttp, object, rows, number, requiredNumber, string } from './http.ts';
 import type { KisOptions } from './http.ts';
-import { streamTrades } from './stream.ts';
+import { streamTrades, type StreamStatus } from './stream.ts';
 import type { AccountBalances, AccountMode, BrokerGateway, BrokerOrder, DailyPrice, ExecutionQuery, Holding, Instrument, KisCredentials, Market, OrderReceipt, OrderRequest, Quote, UsExchange } from './types.ts';
 
 export const KR = '/uapi/domestic-stock/v1/';
@@ -169,8 +169,8 @@ export class KisClient implements BrokerGateway {
       kr ? 'FHKUP03500100':'FHKST03030100', {...dates(asOf,140), FID_COND_MRKT_DIV_CODE:kr ? 'U':'N', FID_INPUT_ISCD:indexCodes[symbol]});
     return parseIndexDays(body.output2, p, asOf);
   }
-  stream(items: Instrument[], onQuote:(quote:Quote)=>void, signal:AbortSignal) {
-    return streamTrades(this.http, items, onQuote, signal);
+  stream(items: Instrument[], onQuote:(quote:Quote)=>void, signal:AbortSignal, report?:(event:StreamStatus)=>void) {
+    return streamTrades(this.http, items, onQuote, signal, report);
   }
   async usBuyingPower(req: OrderRequest): Promise<UsBuyingPower> {
     validateOrder(req);

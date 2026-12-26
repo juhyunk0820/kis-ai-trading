@@ -79,7 +79,7 @@ const marketView = (() => {
       const a=book.asks.find(x=>x.level===n), b=book.bids.find(x=>x.level===n);
       return [String(n),esc(fmt(a?.price)),esc(fmt(a?.quantity)),esc(fmt(b?.price)),esc(fmt(b?.quantity))];
     })) : "";
-    return table+(book.notice?note(book.notice):"")+(bookError?note(bookError):"")+(book.asOf?note((book.source==="stream"?"KIS 실시간 구독":"KIS 조회")+" · "+clock(book.asOf)+" · "+(market==="KR"?"원":"USD")+" / 주"):"");
+    return table+(book.notice?note(book.notice):"")+(bookError?note(bookError):"")+(book.asOf?note(stockChart.bookLabel(book)+" "+clock(book.asOf)+" · "+(market==="KR"?"원":"USD")+" / 주"):"");
   }
   function sourceLinks(list) {
     return (list||[]).map(x=>'<div class="market-source">'+external(x)+(x.date?'<small>'+esc(x.date)+'</small>':'')+'</div>').join("");

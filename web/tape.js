@@ -106,7 +106,7 @@ const tapeView = (() => {
   }
   function section(tape) {
     return '<section class="panel market-quotes"><div class="panel-head"><h2>시장 시세</h2></div><p class="caption">' + esc(tape?.source || "KIS") +
-      " · 국내 지수와 종목은 실시간 구독, 미국은 조회 주기에 따라 늦을 수 있습니다.</p>" + cards(tape) + closes(tape) + "</section>";
+      " · ●는 최근 5분 이내의 장중 구독 시세입니다. 조회 시세는 지연될 수 있습니다.</p>" + cards(tape) + closes(tape) + "</section>";
   }
   document.addEventListener("click", (e) => {
     const el = e.target.closest("[data-tape-symbol]");

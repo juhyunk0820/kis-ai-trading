@@ -72,13 +72,15 @@ function reviewReason(o:PriorOrder,ymd:string,history:BrokerOrder[],current:Brok
   if(history.some(related)||current?.some(related))return '정정·취소 연계 내역 확인 필요';
   if(!history.some(id))return '해당 거래일 주문 이력 누락';
   if(!history.some(same))return '주문 이력 식별 정보 불일치';
-  const fills=history.filter(r=>same(r)&&newFill(o.filled,o.quantity,r)&&(r.status==='open'||r.status==='partial')).map(r=>r.filledQuantity);
+  const working=(r:BrokerOrder)=>same(r)&&(r.status==='open'||r.status==='partial');
+  const fills=history.filter(r=>working(r)&&newFill(o.filled,o.quantity,r));
   if(!fills.length)return '이력 체결 수량 또는 상태 미확인';
-  const filled=Math.max(...fills);
+  const filled=Math.max(...fills.map(r=>r.filledQuantity));
+  if(fills.some(r=>r.filledQuantity===filled&&r.remainingQuantity!==o.quantity-filled))return '주문 이력 잔량 미확인 또는 불일치';
   if(!current)return '현재 미체결 목록 조회 실패';
   if(!current.some(id))return '과거 이력에 잔량이 있으나 현재 미체결 목록에 없음';
   if(!current.some(same))return '미체결 목록 식별 정보 불일치';
-  if(!current.some(r=>same(r)&&r.filledQuantity===filled&&r.remainingQuantity===o.quantity-filled&&r.remainingQuantity>0))
+  if(!current.some(r=>working(r)&&r.filledQuantity===filled&&r.remainingQuantity===o.quantity-filled&&r.remainingQuantity>0))
     return '이력과 현재 미체결 수량 불일치';
   return null;
 }
@@ -87,17 +89,26 @@ export async function reconcile(gw:ExecutionGateway,market:Market,day:string,cha
   const dates=[...new Set([day,...pending.map(r=>String(r.day))])];
   const current=market==='US'&&dates.some(d=>d<day)&&gw.paperUsOutstanding
     ? await gw.paperUsOutstanding().catch(()=>null) : undefined;
+  let historyFailed=false;
+  const notify=()=>{try { changed?.(); } catch { console.error('주문 대사 알림 대기'); }};
   for(const date of dates){
     const ymd=date.replaceAll('-','');
-    const captured=await gw.executions({market,from:ymd,to:ymd});
+    const review=current!==undefined&&date<day;
+    let captured:BrokerOrder[]|null;
+    try { captured=await gw.executions({market,from:ymd,to:ymd}); }
+    catch(error){
+      if(!review)throw error;
+      captured=null;
+      historyFailed=true;
+    }
     const reviewed=new Set<string>();
     // Only paper US orders from a previous exchange date. Re-read each cycle
     // so later definitive fills/cancellations can still supersede a warning.
-    const prior=current!==undefined&&date<day
+    const prior=review
       ? (await db.query<PriorOrder>(`SELECT id,broker_id,branch,symbol,side,quantity,price,filled FROM orders
           WHERE market='US' AND trading_date=$1 AND status IN ('open','partial','unknown') AND broker_id IS NOT NULL`,[date])).rows : [];
-    const warnings=new Map(prior.map(o=>[o.id,reviewReason(o,ymd,captured,current??null)]));
-    for(const row of captured){
+    const warnings=new Map(prior.map(o=>[o.id,captured===null?'과거 거래일 주문 이력 조회 실패':reviewReason(o,ymd,captured,current??null)]));
+    for(const row of captured??[]){
       if(row.market!==market||row.tradingDate.replaceAll('-','')!==ymd||!row.brokerOrderId)continue;
       const updated=await transaction(async c=>{
         const found=await c.query(`SELECT * FROM orders WHERE market=$1 AND trading_date=$2 AND kis_broker_key(broker_id)=kis_broker_key($3) AND
@@ -110,6 +121,7 @@ export async function reconcile(gw:ExecutionGateway,market:Market,day:string,cha
         const o=found.rows[0];
         if(o.symbol!==row.symbol||o.side!==row.side||
           (row.limitPrice!=null&&Number(o.price)!==row.limitPrice))return;
+        if(warnings.has(o.id)&&row.status==='filled'&&row.remainingQuantity!=null&&row.remainingQuantity!==0)return;
         const delta=newFill(o.filled,o.quantity,row);
         if(!delta||row.status==='unknown')return;
         const terminal=['filled','cancelled','rejected'].includes(o.status);
@@ -123,22 +135,24 @@ export async function reconcile(gw:ExecutionGateway,market:Market,day:string,cha
         if(!reason)await c.query('INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),$3,$4) ON CONFLICT(event_key) DO UPDATE SET detail=excluded.detail',[o.id+'-'+status+'-'+delta.filled,o.id,status,'누적 '+delta.filled+'/'+o.quantity+'주 · 체결대금 '+(amount??'미제공')]);
         return true;
       });
-      if(updated) {
-        try { changed?.(); } catch { console.error('주문 대사 알림 대기'); }
-      }
+      if(updated)notify();
     }
     for(const [id,reason] of warnings){
       if(!reason||reviewed.has(id))continue;
-      await transaction(async c=>{
+      const updated=await transaction(async c=>{
         const o=(await c.query("SELECT * FROM orders WHERE id=$1 AND status IN ('open','partial','unknown') FOR UPDATE",[id])).rows[0];
         if(!o)return;
         if(o.status!=='unknown')await c.query("UPDATE orders SET status='unknown',updated_at=now() WHERE id=$1",[id]);
         const detail=date+' 미국 '+o.symbol+' · '+reason+' · 확인된 체결 '+o.filled+'/'+o.quantity+'주 · 취소·만료 미확정';
-        await c.query(`INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'최종 상태 확인 필요',$3)
+        const logged=await c.query(`INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'최종 상태 확인 필요',$3)
           ON CONFLICT(event_key) DO NOTHING`,[id+'-review-'+o.filled+'-'+reason,id,detail]);
+        return o.status!=='unknown'||!!logged.rowCount;
       });
+      if(updated)notify();
     }
   }
+  // Keep collecting evidence for other dates, but never let this failed round proceed to tradeSession.
+  if(historyFailed)throw Error('미국 모의 과거 주문 이력 조회 실패');
 }
 export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',intent:Intent,clock=()=>new Date(),record?:CheckObserver){
   if(!['KR','US'].includes(intent.market)||!['buy','sell'].includes(intent.side)||!Number.isSafeInteger(intent.quantity)||

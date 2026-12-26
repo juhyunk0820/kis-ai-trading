@@ -32,6 +32,19 @@ try {
   ] });
   assert.deepEqual(tape.closes.US.rows.map((r) => [r.symbol, r.close, r.changePct]), [['AAPL', 346.85, -0.9]]);
 
+  // A delayed prior-day snapshot and a streamed tick may share a receive time.
+  await db.query(`INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of,tick_no,source_day,daily_change_pct) VALUES
+    ('KR','KOSPI','코스피',5241.55,'POINT','지수 조회','2026-12-04T00:10Z',0,'2026-12-03',-5.01),
+    ('KR','KOSPI','코스피',5255,'POINT','지수 구독','2026-12-04T00:10Z',1,NULL,NULL),
+    ('KR','KOSDAQ','코스닥',801,'POINT','지수 조회','2026-12-04T00:10Z',0,'2026-12-03',NULL)`);
+  const updated = await marketTape(db, [], new Date('2026-12-04T00:11Z'));
+  assert.equal(updated.items[0].price, 5255);
+  assert.equal(updated.items[0].live, true);
+  assert.equal(updated.items[0].changePct, null);
+  assert.equal(updated.items[1].live, false);
+  assert.deepEqual(updated.closes.KR.rows.slice(0,2).map(i => [i.symbol, i.close, i.changePct]),
+    [['KOSPI',5241.55,-5.01],['KOSDAQ',801,null]]);
+
   // Overview: only instruments whose newest close is the market's newest day are measured.
   await db.query(`INSERT INTO instruments(market,symbol,exchange,name) VALUES('KR','111111','KOSDAQ','신고가 회사'),('KR','222222','KOSDAQ','지난 자료 회사')`);
   await db.query(`INSERT INTO instrument_meta(market,symbol,sector_large,market_cap_krw) VALUES

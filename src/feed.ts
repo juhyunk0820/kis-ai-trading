@@ -24,6 +24,15 @@ const indices: Record<IndexSymbol, string> = {
   DOW: '다우 산업평균',
   SP500: 'S&P 500',
 };
+
+export function indexPollInterval(market: Market, now: Date) {
+  const session = marketClock(market, now);
+  if (session.phase === 'open') return 30_000;
+  // A pre-open snapshot must not defer the first regular-session refresh for 15 minutes.
+  if (session.phase === 'pre' && session.open) return Math.min(900_000, Date.parse(session.open) - +now);
+  return 900_000;
+}
+
 export class MarketFeed {
   client: KisClient;
   next = new Map<string, number>();
@@ -127,8 +136,7 @@ export class MarketFeed {
     const symbols = Object.keys(indices) as IndexSymbol[];
     for (const symbol of symbols) {
       const market = symbol === 'KOSPI' || symbol === 'KOSDAQ' ? 'KR' : 'US';
-      const intraday = marketClock(market, now).phase === 'open';
-      await this.task('index-' + symbol, intraday ? 30_000 : 900_000, async () => {
+      await this.task('index-' + symbol, indexPollInterval(market, new Date()), async () => {
         const ix = await this.client.index(symbol);
         await db.query(
           'INSERT INTO quotes(market,symbol,name,price,currency,quality,as_of,source_day,daily_change_pct) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING',

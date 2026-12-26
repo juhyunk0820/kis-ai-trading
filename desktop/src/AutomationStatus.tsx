@@ -12,7 +12,7 @@ type UsBuyingPower = {
   day: string; status: keyof typeof powerStatus;
   cashKrw: number | null; cashUsd: number | null; exchangeRate: number | null; budgetUsd: number | null;
   checkedAt: string | null; total: number; checked: number; verified: number; buyable: number; blocked: number;
-  selectedBuys: number; selectedSells: number; reviewed?: boolean; reason: string;
+  selectedBuys: number; selectedSells: number; reviewed?: boolean; previousDay?: boolean; reason: string;
   items: {symbol: string; price: number; quantity: number | null; afterExchangeQuantity: number | null; checkedAt: string | null}[];
 };
 const amount = (n: number | null, unit: string) => n == null ? "미확인" : n.toLocaleString("ko-KR") + unit;
@@ -48,7 +48,7 @@ function PowerPanel({p, action}: {p: UsBuyingPower; action: CheckAction}) {
     </View>
     {p.total > 0 && <View style={s.head}>
       <Text style={s.metric}>{stale ? "이전 결과 · " : ""}KIS 확인 {p.verified} / {p.total}종목 · 1주 이상 매수 가능 {p.buyable}종목</Text>
-      <Text style={s.metric}>{p.reviewed === false ? "장전 GPT 판단 대기" :
+      <Text style={s.metric}>{p.previousDay ? "이전 거래일 구매력 기록" : p.reviewed === false ? "장전 GPT 판단 대기" :
         "GPT 선정 매수 " + p.selectedBuys + " · 매도 " + p.selectedSells + " · 구매력으로 보류 " + p.blocked + "건"}</Text>
     </View>}
     {p.reason ? <Text style={s.metric}>{p.reason}</Text> : null}

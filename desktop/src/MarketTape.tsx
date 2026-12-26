@@ -91,7 +91,7 @@ export function MarketQuotes({ tape }: { tape?: MarketTape }) {
   };
   return (
     <Box title="시장 시세">
-      <Text style={s.empty}>{tape?.source ?? "KIS"} · 국내는 실시간 구독, 미국은 조회 주기에 따라 늦을 수 있습니다.</Text>
+      <Text style={s.empty}>{tape?.source ?? "KIS"} · ●는 최근 5분 이내의 장중 구독 시세입니다. 조회 시세는 지연될 수 있습니다.</Text>
       <View style={s.cards}>{items.map((i) => (
         <View key={i.market + i.symbol} style={[s.card, i.changePct ? { borderTopColor: tone(i.changePct) } : null]}>
           <Text style={s.name}>{i.name}{i.kind === "stock" ? " · " + i.symbol : ""}</Text>

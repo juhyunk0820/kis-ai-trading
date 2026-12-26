@@ -16,6 +16,8 @@ export type AxContext = {
   mode: Mode;
   /** true for the owner session. Viewer (demo) sessions only get tools without ownerOnly. */
   owner: boolean;
+  /** Set by the supervisor for an authenticated owner's interactive turn only. */
+  ownerChat?: boolean;
   now: () => Date;
 };
 export type AxTool<I = Record<string, unknown>> = {
@@ -25,6 +27,8 @@ export type AxTool<I = Record<string, unknown>> = {
   description: string;
   input: InputSchema;
   ownerOnly?: boolean;
+  /** This excludes both delegated MCP clients and background reports. */
+  ownerChatOnly?: boolean;
   run(input: I, ctx: AxContext): Promise<unknown>;
 };
 export type AxCard = {
@@ -64,8 +68,12 @@ export function registerTools(...list: AxTool<any>[]) {
 export function registerActions(...list: AxAction<any>[]) {
   for (const a of list) { checkName('카드', a.name, actions); actions.set(a.name, a); }
 }
-export function axTools(ctx: Pick<AxContext, 'owner'>) {
-  return [...tools.values()].filter((t) => ctx.owner || !t.ownerOnly);
+type ToolAccess = Pick<AxContext, 'owner' | 'ownerChat'>;
+function canRead(tool: AxTool<any>, ctx: ToolAccess) {
+  return tool.ownerChatOnly ? ctx.owner && ctx.ownerChat === true : ctx.owner || !tool.ownerOnly;
+}
+export function axTools(ctx: ToolAccess) {
+  return [...tools.values()].filter((t) => canRead(t, ctx));
 }
 export const axTool = (name: string) => tools.get(name);
 export const axActions = () => [...actions.values()];
@@ -109,13 +117,13 @@ export function setResultShaper(fn: ResultShaper) { shaper = fn; }
 /** Runs a read tool for the supervisor AI. Errors come back as {error} so the model can say what failed. */
 export async function runTool(name: string, raw: unknown, ctx: AxContext): Promise<unknown> {
   const tool = tools.get(name);
-  if (!tool || (tool.ownerOnly && !ctx.owner)) return { error: '사용할 수 없는 도구입니다: ' + name };
+  if (!tool || !canRead(tool, ctx)) return { error: '사용할 수 없는 도구입니다: ' + name };
   const input = checkInput(tool.input, raw);
   if (typeof input === 'string') return { error: input };
   return shaper(name, await tool.run(input, ctx));
 }
 
 /** The tool list in the shape model APIs take (name, description, JSON Schema parameters). */
-export function toolSpecs(ctx: Pick<AxContext, 'owner'>) {
+export function toolSpecs(ctx: ToolAccess) {
   return axTools(ctx).map((t) => ({ name: t.name, description: t.description, parameters: t.input }));
 }

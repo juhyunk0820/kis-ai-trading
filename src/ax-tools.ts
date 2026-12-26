@@ -1,6 +1,8 @@
 // AX 쪽이 맡은 조회 도구와 작업 카드: 이벤트 기록, 주문, 제안, 운용 제어·위임 한도, 포트폴리오.
 // 시그널·전략·데이터 도구와 카드는 그 기능 모듈이 같은 방식으로 등록한다(src/ax-registry.ts).
 import { db } from './db.ts';
+import { evaluationTool } from './evaluation-ax.ts';
+import { currentEvaluation } from './evaluation-service.ts';
 import { listEvents, type EventSeverity } from './events.ts';
 import { decideProposal, MandateError, readMandate, saveMandate, validateMandate, type Mandate } from './mandate.ts';
 import { AxActionError, registerActions, registerTools, type AxAction, type AxTool } from './ax-registry.ts';
@@ -220,5 +222,6 @@ const mandateSet: AxAction<MandateInput> = {
   },
 };
 
-registerTools(eventsRecent, ordersRecent, proposalsPending, controlsGet, portfolioLatest, reportsRecent, reportRead, candidatesRecent);
+registerTools(eventsRecent, ordersRecent, proposalsPending, controlsGet, portfolioLatest, reportsRecent, reportRead, candidatesRecent,
+  evaluationTool(currentEvaluation));
 registerActions(proposalAccept, proposalDismiss, mandateSet);

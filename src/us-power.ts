@@ -127,15 +127,22 @@ export function checkBasket<T extends {pick:{ref:string;side:string;quantity:num
 ){
   let left=Math.round((budgetUsd??0)*10000);
   const excluded={unknown:0,quantity:0,budget:0};
+  // Reuse the exact first failed check in the decision history, including the running basket budget.
+  const blockedByRef=new Map<string,keyof typeof excluded>();
+  function block(ref:string,reason:keyof typeof excluded) {
+    excluded[reason]++;
+    blockedByRef.set(ref,reason);
+    return false;
+  }
   const allowed=decisions.filter(({pick,price,gate})=>{
     if(pick.side!=='buy'||gate==='stopped')return true;
     const qty=quantities.get(pick.ref);
-    if(qty==null){excluded.unknown++;return false;}
-    if(pick.quantity>qty){excluded.quantity++;return false;}
+    if(qty==null)return block(pick.ref,'unknown');
+    if(pick.quantity>qty)return block(pick.ref,'quantity');
     const cost=Math.round(price*10000)*pick.quantity;
-    if(!Number.isSafeInteger(cost)||cost<=0||!Number.isSafeInteger(left)||cost>left){excluded.budget++;return false;}
+    if(!Number.isSafeInteger(cost)||cost<=0||!Number.isSafeInteger(left)||cost>left)return block(pick.ref,'budget');
     left-=cost;
     return true;
   });
-  return {allowed,excluded,blocked:decisions.length-allowed.length};
+  return {allowed,excluded,blocked:decisions.length-allowed.length,blockedByRef};
 }

@@ -27,6 +27,20 @@ let initial, saved;
 try {
   assert.equal((await ok('/api/snapshot', owner)).canManageStrategy, true);
   assert.equal((await ok('/api/snapshot', demo)).canManageStrategy, false);
+  for(const endpoint of ['/api/evaluation-summary','/api/evaluations','/api/evaluations/unknown']){
+    assert.equal((await call(endpoint,null)).status,401);
+    assert.equal((await call(endpoint,demo)).status,403);
+    assert.equal((await call(endpoint,owner,{})).status,405);
+  }
+  const page=await ok('/api/evaluations?market=US&kind=buy&limit=1',owner);
+  assert.equal(page.total,1);
+  assert.equal(page.records[0].symbol,'NVDA');
+  assert.equal(page.records[0].avg,101);
+  assert.equal(page.records[0].order.filled,3);
+  assert.equal(page.revision,(await ok('/api/evaluation-summary',owner)).revision);
+  assert.equal((await ok('/api/evaluations/'+encodeURIComponent(page.records[0].id),owner)).record.name,'엔비디아');
+  assert.equal((await call('/api/evaluations?revision=stale',owner)).status,409);
+  assert.equal((await call('/api/evaluations?limit=-1',owner)).status,400);
   // The real purchasing-power endpoint cannot be used on fixture accounts.
   for (const [session,code] of [[null,401],[demo,403],[owner,403]])
     assert.equal((await call(us+'/power',session,{})).status,code);

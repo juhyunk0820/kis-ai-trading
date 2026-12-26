@@ -86,6 +86,8 @@ try {
     assert.equal(body.instructions, preview.instructions);
     assert.ok(body.text.format.schema.required.includes('holdReasons'));
     assert.deepEqual(body.text.format.schema.properties.holdReasons.required, ['buy', 'sell']);
+    assert.ok(body.text.format.schema.required.includes('holds'));
+    assert.deepEqual(body.text.format.schema.properties.holds.items.required, ['ref', 'side', 'reason']);
     return Response.json({status:'completed', output:[{type:'message', content:[
       {type:'output_text', text:JSON.stringify({picks:[], holdReasons:reasons, feedbackUsed:''})}
     ]}]});
@@ -118,14 +120,34 @@ try {
   assert.doesNotMatch(JSON.stringify(failed), /private provider details|synthetic/);
   // A monitoring-only write failure must not cancel the decision or produce duplicate calls on retry.
   await db.query("ALTER TABLE worker_state ADD CONSTRAINT simulate_outage CHECK (key <> 'planning-KR') NOT VALID");
+  assert.equal((await db.query('SELECT 1 FROM evaluation_runs')).rowCount, 0, 'previews and failed calls are not decisions');
+  const {setRoleModel} = await import('../../src/ai-roles.ts');
+  await setRoleModel('preopen', 'synthetic-routed');
+  const holds = [{ref:ref('000002'), side:'buy', reason:'신호 대기'}, {ref:ref('000003'), side:'buy', reason:'모순'}];
   assert.deepEqual(await run(async () => Response.json({
-    status: 'completed', output: [{ type:'message', content:[{ type:'output_text', text:JSON.stringify({picks, holdReasons:reasons}) }] }],
+    status: 'completed', model:'routed-snapshot', output: [{ type:'message', content:[{ type:'output_text', text:JSON.stringify({picks, holds, holdReasons:reasons}) }] }],
   })), {picks:1});
   const marker = (await db.query("SELECT value FROM worker_state WHERE key='plan-KR-2026-12-04'")).rows[0].value;
   assert.deepEqual([marker.proposedBuys, marker.proposedSells, marker.riskBlocked, marker.picks], [2, 0, 1, 1]);
   assert.deepEqual(marker.holdReasons, {buy:'', sell:reasons.sell}, 'a risk exclusion is not a model hold');
   assert.deepEqual(marker.estimate, {total:3, known:3, buyable:3});
   assert.equal(marker.power, undefined);
+  const [event] = (await db.query('SELECT event FROM evaluation_runs')).rows.map(r => r.event);
+  const {call} = event;
+  assert.equal(marker.model, 'synthetic-routed');
+  assert.deepEqual([call.model,call.resolvedModel], ['synthetic-routed','routed-snapshot']);
+  assert.equal((await db.query('SELECT 1 FROM ai_calls WHERE id=$1 AND trace_id=$2 AND model=$3 AND prompt_version=$4 AND ok',
+    [call.callId, call.traceId, call.model, call.promptVersion])).rowCount, 1);
+  assert.deepEqual(event.holdReasons, marker.holdReasons);
+  assert.equal(event.invalidHolds, 1);
+  const bySymbol = Object.fromEntries(event.inputs.map(i => [i.symbol, i]));
+  assert.equal(bySymbol['000002'].kind, 'hold');
+  assert.equal(bySymbol['000002'].reason, '신호 대기');
+  assert.equal(bySymbol['000003'].kind, 'buy');
+  assert.ok(bySymbol['000003'].candidateId);
+  const excluded = bySymbol['000004'];
+  assert.deepEqual([excluded.kind, excluded.blocked, excluded.quantity, excluded.effectiveQuantity, excluded.candidateId],
+    ['buy','risk',1,0,null]);
   const complete = events;
   assert.equal(await run(), undefined);
   assert.equal(events, complete);

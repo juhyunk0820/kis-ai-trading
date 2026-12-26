@@ -46,7 +46,7 @@ async function overrides() {
 
 setModelRouting({
   model: async (task, fallback) => (await overrides()).get(roleOf(task)) ?? fallback,
-  record: async (r) => { await recordCall(roleOf(r.task), r); },
+  record: (r) => recordCall(roleOf(r.task), r),
   trace: (task, run) => withTrace(task, run),
 });
 

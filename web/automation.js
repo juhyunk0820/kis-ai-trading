@@ -86,7 +86,7 @@ function legacyAutomationSummary(m) {
     '</dl>' + m.details.map(line => '<p class="auto-note">' + esc(line) + '</p>').join("");
 }
 
-function automationPanel(status, showPower = false) {
+function automationPanel(status, showPower = false, showEvaluations = false) {
   if (!status) return "";
   function marketCard(m) {
     return '<article class="auto-market"><div class="auto-heading"><h3>' +
@@ -97,5 +97,6 @@ function automationPanel(status, showPower = false) {
   return panel("자동매매 진행", '<div class="auto-state"><strong>' + esc(status.permission) +
     '</strong><small>' + esc(status.heartbeat) + '</small></div><div class="auto-markets">' +
     status.markets.map(marketCard).join("") + '</div>' +
-    (showPower && status.usBuyingPower ? buyingPowerPanel(status.usBuyingPower) : ""), go("journal","거래 일지"));
+    (showPower && status.usBuyingPower ? buyingPowerPanel(status.usBuyingPower) : ""),
+    '<div class="controls">' + (showEvaluations ? go("evaluations","AI 판단 평가") : "") + go("journal","거래 일지") + '</div>');
 }

@@ -6,6 +6,25 @@ import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import {parseIndexDays} from '../src/kis/client.ts';
 import {lastClosedSession} from '../src/chart.ts';
+import {closedPrices} from '../src/price-revisions.ts';
+
+test('price revisions need an actual calendar close, including delayed and shortened sessions',()=>{
+  const kr=[{tradingDate:'20261119',open:109,close:111}];
+  assert.deepEqual(closedPrices('KR',kr,new Date('2026-11-19T16:29:59+09:00')),[]);
+  assert.deepEqual(closedPrices('KR',kr,new Date('2026-11-19T16:30:00+09:00')),
+    [{day:'2026-11-19',open:109,close:111,session_close:'2026-11-19T07:30:00.000Z'}]);
+  const us=[{tradingDate:'2026-11-27',open:null,close:103.51}];
+  assert.deepEqual(closedPrices('US',us,new Date('2026-11-27T12:59:59-05:00')),[]);
+  assert.deepEqual(closedPrices('US',us,new Date('2026-11-27T13:00:00-05:00')),
+    [{day:'2026-11-27',open:null,close:103.51,session_close:'2026-11-27T18:00:00.000Z'}]);
+});
+test('unknown, closed, malformed or future sessions never become post-close prices',()=>{
+  const prices=['20251201','2026-12-06','20260230','20261225','20261231','20270104','20270105']
+    .map(tradingDate=>({tradingDate,open:5,close:6}));
+  const now=new Date('2027-01-04T20:00:00+09:00');
+  assert.deepEqual(closedPrices('KR',prices,now),[]);
+  assert.deepEqual(closedPrices('KR',[{tradingDate:'20261204',open:1,close:Infinity}],now),[]);
+});
 
 test('index daily rows keep consistent OHLC, drop future and invalid days, and sort oldest first',()=>{
   const rows=[

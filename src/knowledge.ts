@@ -57,7 +57,7 @@ const sources: Source[] = [
     // A pending daily report gets its analysis later; it is indexed once ready. Its analysis is written for as_of.
     where: "analysis_status='ready'",
     doc: (r) => ({ id: 'report:' + r.id, kind: 'report', title: r.title, body: r.body, market: null, symbol: null, knownAt: r.as_of }) },
-  { kind: 'news', select: 'id,market,title,summary,greatest(as_of,received_at) AS known', from: 'research', time: 'received_at', id: 'id', where: 'model_allowed',
+  { kind: 'news', select: 'id,market,title,summary,greatest(as_of,received_at,source_updated_at) AS known', from: 'research', time: 'received_at', id: 'id', where: 'model_allowed',
     doc: (r) => ({ id: 'news:' + r.id, kind: 'news', title: r.title, body: r.title + '\n' + r.summary, market: r.market, symbol: null, knownAt: r.known }) },
   { kind: 'disclosure', select: 'receipt_no,market,symbol,corp_name,report_name,filer,received_date,remark,category,fetched_at', from: 'disclosures',
     time: 'fetched_at', id: 'receipt_no', where: 'true',
@@ -111,7 +111,7 @@ export async function indexDocs(docs: Doc[]) {
     try {
       await client.query('BEGIN');
       await client.query(`INSERT INTO kb_docs(id,kind,title,market,symbol,known_at,hash) VALUES($1,$2,$3,$4,$5,$6,$7)
-        ON CONFLICT(id) DO UPDATE SET title=$3,market=$4,symbol=$5,known_at=$6,hash=$7,indexed_at=now()`,
+        ON CONFLICT(id) DO UPDATE SET title=$3,market=$4,symbol=$5,known_at=$6,hash=$7,indexed_at=clock_timestamp()`,
         [d.id, d.kind, d.title.slice(0, 300), d.market, d.symbol, d.knownAt, hash]);
       await client.query('DELETE FROM kb_chunks WHERE doc_id=$1', [d.id]);
       const pieces = chunk(body);
@@ -196,7 +196,10 @@ export type SearchInput = { query: string; asOf?: Date | null; kinds?: KbKind[];
 export async function searchKnowledge(input: SearchInput, key: ModelKey | null = null, fetcher: typeof fetch = fetch): Promise<Hit[]> {
   const limit = Math.min(Math.max(input.limit ?? 6, 1), 20);
   const terms = bigrams(input.query).map((t) => t.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).slice(0, 60);
-  const filter = `d.known_at <= coalesce($2::timestamptz, now()) AND (cardinality($3::text[])=0 OR d.kind = ANY($3)) AND ($4::text IS NULL OR d.symbol=$4) AND ${eligible}`;
+  // The cache only stores the latest text. A corrected document cannot be
+  // backdated to the event it describes. Omit editions we cannot establish.
+  const filter = `d.known_at <= least($2::timestamptz,now()) AND ($2 IS NULL OR d.indexed_at <= $2)
+    AND (cardinality($3::text[])=0 OR d.kind = ANY($3)) AND ($4::text IS NULL OR d.symbol=$4) AND ${eligible}`;
   const args = [input.asOf?.toISOString() ?? null, input.kinds ?? [], input.symbol ?? null];
   const lists: { by: string; ids: string[] }[] = [];
   if (terms.length) {

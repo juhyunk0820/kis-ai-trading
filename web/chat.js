@@ -55,9 +55,25 @@ const chatView = (() => {
     box.innerHTML=turns.length ? turns.map(t=>'<article class="thread-turn"><div class="thread-user"><small>나</small><p>'+
       esc(t.question)+'</p></div><div class="thread-answer"><small>AX</small>'+
       (t.status==="pending"?note("답변을 작성하고 있습니다…"):t.status==="interrupted"?note("이전 답변이 중단되었습니다."):
-        archiveView.markdown(t.blocks,t.answer))+(t.status==="failed"?note("답변 실패"):"")+refList(t.sources)+actionCard(t.action)+
+        archiveView.markdown(t.blocks,t.answer))+(t.status==="failed"?note("답변 실패"):"")+refList(t.sources)+
+      (owner&&t.status==="answered"&&/^\d+$/.test(t.id)&&t.sources?.length?'<details class="audit"><summary>근거 보기</summary><div></div></details>':"")+actionCard(t.action)+
       '</div></article>').join("") : note("보유 종목을 물어보거나 “SK하이닉스 1주만 매수해봐”, “국내 후보 수를 10개로 변경해줘”, “자율 매매 일시중지”, “비상 정지”처럼 요청하세요. 변경 사항은 대화에서 승인한 후 적용됩니다.");
-    if(owner)for(const el of box.querySelectorAll(".thread-answer"))lineageView.linkify(el);
+    if(owner)for(const [i,el] of Array.from(box.querySelectorAll(".thread-answer")).entries()){
+      lineageView.linkify(el);
+      const details=el.querySelector("details.audit"),id=turns[i].id;
+      if(details)details.ontoggle=async()=>{
+        if(!details.open||details.dataset.loaded)return;
+        const panel=details.querySelector("div");
+        panel.textContent="자료 확인 중…";
+        try {
+          const r=await request("/api/ai/quality/checks/"+id);
+          if(!details.isConnected)return;
+          details.dataset.loaded="1";
+          panel.innerHTML=r.then.map(s=>note(s)).join("")+(r.now.length?
+            '<details><summary>현재 저장된 같은 날짜의 종가와 비교</summary>'+r.now.map(s=>note(s)).join("")+'</details>':"");
+        }catch(e){panel.textContent=e.message;}
+      };
+    }
     for (const el of box.querySelectorAll("[data-card-password]")) el.value=passwords.get(el.dataset.cardPassword)||"";
     box.scrollTop=scroll ? box.scrollHeight : pos;
     updateControls();
@@ -112,6 +128,7 @@ const chatView = (() => {
   async function submit() {
     const textarea=byId("threadQuestion"), question=textarea.value.trim();
     if(!current || !question || busy())return;
+    if(question==="[조회]"){err("조회할 내용을 입력하세요.");return;}
     const id=current, run=generation;
     const ticket=tickets.get(id);
     const requestId=ticket?.question===question ? ticket.requestId : freshKey();
@@ -180,12 +197,17 @@ const chatView = (() => {
       '<section class="thread-room"><h2 id="threadTitle">새 대화</h2><button type="button" id="earlierTurns" hidden>이전 메시지 더 보기</button>'+
       '<div id="threadTurns" aria-label="메시지" tabindex="0"></div><p role="status" id="threadError"></p>'+
       '<div id="threadChips" class="dock-chips" aria-label="추천 질문" hidden></div>'+
-      '<form id="threadForm"><textarea aria-label="AX 메시지" id="threadQuestion" rows="2" maxlength="3000" placeholder="계좌에 대해 물어보세요"></textarea>'+
+      '<form id="threadForm">'+(owner?'<button id="threadRead" type="button" title="이번 질문에서 주문·변경 카드 생성 금지">조회 전용</button>':'')+'<textarea aria-label="AX 메시지" id="threadQuestion" rows="2" maxlength="3000" placeholder="계좌에 대해 물어보세요"></textarea>'+
       '<button type="submit" class="primary" id="threadSend" aria-label="메시지 보내기" title="메시지 보내기 (Enter)" disabled>'+
       '<svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M3 9.6 21 3l-6.2 18-4.1-7.7L3 9.6ZM10.7 13.3 21 3"/></svg></button></form></section></div>';
     byId("threadNew").onclick=()=>select(freshKey(),false);
     byId("threadMore").onclick=()=>void list(true);
     byId("earlierTurns").onclick=()=>void read(true);
+    if(owner) byId("threadRead").onclick=()=>{
+      const q=byId("threadQuestion");
+      if(!/^\[조회\]/.test(q.value))q.value="[조회] "+q.value;
+      q.focus();updateControls();
+    };
     byId("threadQuestion").oninput=updateControls;
     byId("threadQuestion").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing && e.keyCode!==229){e.preventDefault();void submit();}};
     byId("threadForm").onsubmit=e=>{e.preventDefault();void submit();};

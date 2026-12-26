@@ -198,15 +198,15 @@ function feedback(message, error = false) {
   f.hidden = !message;
   if (!error) toastTimer = setTimeout(() => (f.hidden = true), 4500);
 }
-async function request(path, body, credential = session) {
+async function request(path, body, credential = session, method) {
   const ac = new AbortController(),
-    timeout = setTimeout(() => ac.abort(), path === "/api/ax" || path.endsWith("/confirm") || path.endsWith("/commentary") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
+    timeout = setTimeout(() => ac.abort(), path.endsWith('/run') && path.startsWith('/api/ai/quality/grants/') ? 3700000 : path === "/api/ax" || path.endsWith("/confirm") || path.endsWith("/commentary") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
   try {
     const headers = { Accept: "application/json" };
     if (credential) headers.Authorization = "Bearer " + credential;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const response = await fetch(path, {
-      method: body === undefined ? "GET" : "POST",
+      method: method ?? (body === undefined ? "GET" : "POST"),
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: ac.signal,

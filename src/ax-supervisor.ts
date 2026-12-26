@@ -20,6 +20,21 @@ import './semantic/index.ts';
 
 export const cardPrefix = 'card_';
 const maxOutput = 12_000;
+// Only complete records get a citable identifier. A partial JSON byte slice is never evidence.
+export function toolEvidence(id:string,raw:unknown){
+  const unavailable={text:JSON.stringify({error:'유효한 근거가 없습니다. 조회 범위를 좁혀 주세요.'}),data:null};
+  if(raw==null||typeof raw!=='object'||('error' in raw)||('found' in raw&&raw.found===false)||
+      ('ok' in raw&&raw.ok===false)||('truncated' in raw&&raw.truncated===true))return unavailable;
+  const text=JSON.stringify({sourceId:id,result:raw});
+  if(text.length<=maxOutput)return {text,data:JSON.parse(text).result as unknown};
+  if(!Array.isArray(raw))return unavailable;
+  const rows:unknown[]=[];
+  for(const item of raw){
+    if(JSON.stringify({sourceId:id,result:[...rows,item],more:true}).length>maxOutput)break;
+    rows.push(item);
+  }
+  return rows.length?{text:JSON.stringify({sourceId:id,result:rows,more:true}),data:rows}:unavailable;
+}
 export type ToolSource = { id: string; label: string };
 
 export function supervisorTools(ctx: Pick<AxContext, 'owner'>, cards: boolean): ModelTool[] {
@@ -58,14 +73,16 @@ export async function supervise(
   turn: { threadId: string; messageId: string } | null,
   fetcher: typeof fetch = fetch,
 ) {
+  const allowCards=!!turn && schemaName!=='ax_read' && schemaName!=='portfolio_report';
   const ctx: AxContext = { mode, owner: true, ownerChat: !!turn, now: () => new Date() };
   const sources: ToolSource[] = [];
+  const delivered:{id:string;label:string;data:unknown}[]=[];
   let card: ChatActionView | undefined;
   const call = async ({ name, arguments: args }: { name: string; arguments: string }) => {
     let raw: unknown;
     try { raw = JSON.parse(args || '{}'); } catch { return JSON.stringify({ error: '인자가 JSON이 아닙니다.' }); }
     if (name.startsWith(cardPrefix)) {
-      if (!turn) return JSON.stringify({ error: '이 답변에서는 카드를 만들 수 없습니다.' });
+      if (!turn || !allowCards) return JSON.stringify({ error: '이 답변에서는 카드를 만들 수 없습니다.' });
       if (card) return JSON.stringify({ error: '이번 대화 차례에는 이미 카드가 있습니다: ' + card.title });
       const made = await traceSpan('tool', name, raw, () => draftActionCard(turn, name.slice(cardPrefix.length), raw, true));
       if (typeof made === 'string') return JSON.stringify({ error: made });
@@ -89,11 +106,14 @@ export async function supervise(
     } catch { result = { error: '도구를 실행하지 못했습니다: ' + name }; }
     const label = name === evaluationToolName && result && typeof result === 'object' &&
       'sourceLabel' in result && typeof result.sourceLabel === 'string' ? result.sourceLabel : '도구 · ' + name;
-    sources.push({ id, label });
-    const text = JSON.stringify({ sourceId: id, result });
-    return text.length > maxOutput ? text.slice(0, maxOutput) + ' …(잘림)' : text;
+    const valid=toolEvidence(id,result);
+    if(valid.data!==null){
+      sources.push({id,label});
+      delivered.push({id,label,data:valid.data});
+    }
+    return valid.text;
   };
-  const out = await askModelWithTools(key, schemaName, schema, instructions + readRules + (turn ? cardRules : ''), input,
-    supervisorTools(ctx, !!turn), call, { fetcher });
-  return { out, sources, card };
+  const out = await askModelWithTools(key, schemaName, schema, instructions + readRules + (allowCards ? cardRules : ''), input,
+    supervisorTools(ctx, allowCards), call, { fetcher });
+  return { out, sources, delivered, card };
 }

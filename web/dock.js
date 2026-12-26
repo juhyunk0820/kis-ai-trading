@@ -137,7 +137,7 @@ const axDock = (() => {
   }
   async function saveRole(role, model) {
     rolesBusy = role; drawRoles();
-    try { roles = await request("/api/ai-roles", { role, model }); rolesError = ""; } catch (e) { rolesError = e.message; }
+    try { roles = await request("/api/ai-roles", { role, model, revision: roles?.roles?.find(r=>r.id===role)?.revision }); rolesError = ""; } catch (e) { rolesError = e.message; }
     rolesBusy = ""; drawRoles();
   }
   async function poll() {

@@ -1,0 +1,49 @@
+#qualityPanel, #qualityPanel .q-content, #qualityPanel .q-card, #qualityPanel .panel {
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#qualityPanel .q-content[inert] { opacity: .68; }
+#qualityPanel [role="status"]:empty { display:none; }
+#qualityPanel h2, #qualityPanel h3, #qualityPanel h4, #qualityPanel p { margin: 0; }
+#qualityPanel h3 { font-size: 16px; }
+#qualityPanel h4, #qualityPanel label { font-size: 14px; color: var(--muted); }
+#qualityPanel .q-row, #qualityPanel form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+#qualityPanel .q-row > :first-child:not(button) { margin-right: auto; }
+#qualityPanel form { align-items: end; }
+#qualityPanel label { display:grid; gap: 6px; flex: 1 1 155px; min-width: 0; }
+#qualityPanel input, #qualityPanel select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+#qualityPanel button { justify-self: start; }
+#qualityPanel .q-grid {
+  display:grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 355px), 1fr));
+  gap: 12px;
+}
+#qualityPanel .q-card, #qualityPanel details {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+#qualityPanel details > summary { cursor: pointer; font-size: 14px; }
+#qualityPanel details[open] > * + * { margin-top: 12px; }
+#qualityPanel .ops-scroll { max-width: 100%; min-width: 0; }
+#qualityPanel .ops-table td { min-width: 64px; }
+#qualityPanel .ops-table td:first-child { min-width: 90px; }
+#qualityPanel .q-ok { color: var(--mint); }
+#qualityPanel .q-warn { color: var(--gold); }
+#qualityPanel .q-ok, #qualityPanel .q-warn { font-size:14px; }
+#qualityPanel [data-q=paid], #qualityPanel [data-q=promote] { color:var(--gold); border-color:var(--gold); }
+#qualityPanel [data-q=simulation], #qualityPanel [data-q=reports], #qualityPanel [data-q=study-save] {
+  background: var(--mint);
+  color: var(--nav);
+}

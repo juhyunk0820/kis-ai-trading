@@ -146,15 +146,15 @@ docker compose start app gateway
 
 ### 교차 질문 평가 (앱 데이터 이해 계층)
 
-여러 표에 걸친 질문 30개(`eval/semantic-questions.json`)를 AX 총괄 AI와 같은 도구·규칙으로 물어, 기대한 도구를 불렀는지와 도구 호출·모델 왕복·토큰·시간을 잰다. 카드는 만들지 않고 조회만 한다. 질문마다 모델을 최대 6번 부르므로 30문항이면 OpenAI 비용이 든다.
+v0.5.0부터 30개 문항과 고정 합성 자료를 사용한다. CLI는 운영 계좌 조회나 과금 없이 모사 결과만 비교한다.
 
 ```powershell
 docker compose exec app node ops/eval-semantic.mjs                  # 지금 구조
-docker compose exec app node ops/eval-semantic.mjs --baseline       # 합성 도구·ref 없이(이전 구조)
+docker compose exec app node ops/eval-semantic.mjs --baseline       # 이전 구조 모사
 docker compose exec app node ops/eval-semantic.mjs --only Q01,Q08   # 몇 문항만
 ```
 
-결과는 앱 데이터 폴더의 `eval/semantic-<날짜>-<now|baseline>.json`에 저장되고 요약(적중률, 평균 도구 호출, 평균 토큰)이 출력된다. 두 결과의 요약을 나란히 보면 이해 계층이 도구 호출과 토큰을 얼마나 줄였는지 알 수 있다.
+요약은 표준 출력에 표시한다. `--out <새 파일>`로 상세 행을 별도 저장할 수 있다. 실제 모델 비교는 오너 화면에서 정확한 단가 등록 후 해당 회차별 승인과 실행을 따로 거친다.
 
 ### 실전 계좌
 

@@ -30,3 +30,7 @@
 #threadSend:focus-visible {outline:3px solid var(--gold);outline-offset:2px;}
 @media(max-width:740px){.thread-layout{grid-template-columns:minmax(0,1fr)}#threadList{max-height:110px}.thread-sidebar h2{margin:6px 0}.thread-sidebar,.thread-room{padding:10px;}}
 .card-password {margin-top:8px;font-size:13px;}
+#threadRead{white-space:nowrap;flex:none;font-size:12px;padding:8px 9px;}
+.thread-answer .audit {margin-top:10px;line-height:1.6;overflow-wrap:anywhere;}
+.thread-answer .audit summary {cursor:pointer;color:var(--mint);font-size:14px;}
+.thread-answer .audit .meta {margin:4px 0;}

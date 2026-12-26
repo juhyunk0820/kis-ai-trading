@@ -76,6 +76,18 @@ export async function refreshChatReports(labels:Record<string,string>) {
   return rows.length>0;
 }
 
+/** An exhausted role has a Seoul calendar-day budget, independent of the worker timezone.
+ * Never treat an upstream rate limit or a normal provider failure as a budget veto. */
+export function budgetPause(error:unknown,now=Date.now()) {
+  if(!(error instanceof Error)||error.name!=='BudgetError'||!('status' in error)||error.status!==429)return null;
+  const day=86_400_000,offset=9*3_600_000;
+  const until=(Math.floor((now+offset)/day)+1)*day-offset;
+  const date=new Date(until+offset).toISOString().slice(0,10);
+  const reason=error.message==='AI 비용 미확정으로 보류했습니다.'?'비용 미확정':
+    error.message==='AI 일별 비용 한도 초과로 보류했습니다.'?'일별 비용 한도 초과':'역할별 예산 차단';
+  return {until,nextAttempt:new Date(until).toISOString(),message:'AI '+reason+' · '+date+' 00:00 KST부터 예산 재확인'};
+}
+
 export async function enrichChatReport(labels:Record<string,string>,now:Date) {
   if (mode==='fixture') return false;
   const {rows:[item]}=await db.query<{message:string;seq:number;market:Market|null;report_basis:string}>(`SELECT message_id::text AS message,seq,
@@ -99,6 +111,13 @@ export async function enrichChatReport(labels:Record<string,string>,now:Date) {
     });
     return true;
   } catch(e) {
+    const pause=budgetPause(e);
+    if(pause){
+      await db.query('UPDATE chat_action_items SET report_retry_at=$3 WHERE message_id=$1 AND seq=$2',
+        [item.message,item.seq,pause.nextAttempt]);
+      // Pause the other report-role enrichments too. Order reconciliation runs separately.
+      throw e;
+    }
     await retry(e instanceof ModelRequestError?Math.max(60,e.retrySeconds):60);
     return false;
   }

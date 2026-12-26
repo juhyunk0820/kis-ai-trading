@@ -69,6 +69,15 @@ test('총괄 AI는 도구로 조회하고 카드는 하나만 만든다', { skip
       assert.match(outputs(2)[2].error, /이미 카드가 있습니다/);
       assert.ok(bodies[1].input.some((i: any) => i.type === 'reasoning' && i.encrypted_content === 'x'));
       assert.match(bodies[0].instructions, /card_로 시작하는 도구/);
+      // Read-only route never offers a card and rejects hallucinated card calls.
+      const restricted = await supervise({ apiKey: 'k', model: 'm' },'ax_read',schema,'조회 전용',{}, {threadId:'t',messageId:id},async (_url,init)=>{
+        const body=JSON.parse(String(init?.body));
+        assert.ok(body.tools.every((tool:any)=>!tool.name.startsWith('card_')));
+        const output=Array.isArray(body.input)&&body.input.find((v:any)=>v.type==='function_call_output');
+        if(output)assert.match(JSON.parse(output.output).error,/만들 수 없습니다/);
+        return Response.json({status:'completed',output:output?replies[2]:[replies[0]![2]]});
+      });
+      assert.equal(restricted.card,undefined);
       // Nothing changed until the button.
       assert.equal((await c.query('SELECT running FROM settings')).rows[0].running, true);
       const approved = await changeChatAction(id, true, runtime);

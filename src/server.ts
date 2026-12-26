@@ -30,6 +30,8 @@ import { db, initDb, transaction } from './db.ts';
 import { credentials, demoEnabled, mode, port, secAgentOf } from './config.ts';
 import { audit } from './snapshot.ts';
 import { dropSharedSnapshot, resetFingerprint, sharedSnapshot, snapshotChanged } from './snapshot-feed.ts';
+import { tickQualityJobs } from './quality-jobs.ts';
+import { qualityApi } from './quality-api.ts';
 import { currentEvaluation, evaluationPage, startEvaluations } from './evaluation-service.ts';
 import { runAction, startWorker } from './service.ts';
 import { requestUsPower } from './worker.ts';
@@ -135,7 +137,7 @@ export class InputError extends Error {
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
-  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/aiops.js', '/aiops.css', '/lineage.js', '/lineage.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js', '/evaluation.js', '/evaluation.css']);
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/aiops.js', '/aiops.css', '/quality.js', '/quality.css', '/lineage.js', '/lineage.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js', '/evaluation.js', '/evaluation.css']);
 // Web files are read once: their bytes, gzip copy and ETag stay in memory until the server restarts with a new image.
 const assetCache = new Map<string, Promise<{ data: Buffer; gzip: Buffer; etag: string }>>();
 function webAsset(name: string) {
@@ -240,6 +242,13 @@ const server = http.createServer(async (req, res) => {
       revoke(token);
       changed();
       return reply(res, 200, { ok: true });
+    }
+    if (path?.startsWith('/api/ai/quality/')){
+      if(!authorized(token,'owner'))return reply(res,403,{error:'오너 인증이 필요합니다.'});
+      const data=['PUT','POST'].includes(method??'')?await body(req,131072):{};
+      if(!data||typeof data!=='object'||Array.isArray(data))return reply(res,422,{error:'입력을 확인하세요.'});
+      const result=await qualityApi(path.slice('/api/ai/quality/'.length),method??'',data);
+      return reply(res,result.status,result.body);
     }
     if (path === '/api/evaluations' || path === '/api/evaluation-summary' || path?.startsWith('/api/evaluations/')) {
       if (!authorized(token, 'owner')) return reply(res,403,{error:'오너 로그인이 필요합니다.'});
@@ -413,8 +422,8 @@ const server = http.createServer(async (req, res) => {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'담당 AI는 오너 로그인이 필요합니다.'});
       if (method === 'POST') {
         const input = await body(req, 4096);
-        try { await setRoleModel(input?.role, input?.model ?? null); } catch (e) {
-          if (e instanceof RoleError) return reply(res, 400, {error:e.message});
+        try { await setRoleModel(input?.role, input?.model ?? null, input?.revision); } catch (e) {
+          if (e instanceof RoleError) return reply(res, e.status, {error:e.message});
           throw e;
         }
       } else if (method !== 'GET') return reply(res, 405, {error:'조회 또는 변경만 됩니다.'});
@@ -725,7 +734,7 @@ janitor.unref();
 await initDb();
 const stop = await startWorker(workerChanged);
 const stopReports = startReportWorker(workerChanged);
-const stopEvaluations = startEvaluations();
+const stopEvaluations = startEvaluations(mode==='paper'?tickQualityJobs:undefined);
 server.listen(port, process.env.HOST ?? '0.0.0.0', () =>
   console.log('거래 서버 준비 · ' + mode + ' · ' + port),
 );

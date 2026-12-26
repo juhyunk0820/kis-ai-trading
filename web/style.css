@@ -616,6 +616,7 @@ th {
   margin-top: 8px;
 }
 #feedback {
+  pointer-events: none;
   position: fixed;
   z-index: 2;
   right: 20px;

@@ -1,0 +1,1185 @@
+[
+  {
+    "id": "Q01",
+    "asOf": "2026-12-08T10:00:00+09:00",
+    "cutoff": "2026-12-08T10:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "strategy:1",
+        "text": "돌파 v1 · 전략 상태 채택",
+        "observedAt": "2026-12-07T08:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "signal:1",
+        "text": "strategy=1 · 삼성전자 · 20일 고점 돌파 · buy",
+        "observedAt": "2026-12-07T16:15:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "intent:1",
+        "text": "signal=1 · 전략 의도 buy · 후보키 INT-1",
+        "observedAt": "2026-12-08T08:20:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "candidate:INT-1",
+        "text": "intent=1 · source=strategy · 자동 제출 · 005930",
+        "observedAt": "2026-12-08T08:21:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-9",
+        "text": "candidate=INT-1 · 매수 삼성전자 3주",
+        "observedAt": "2026-12-08T09:01:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "journal:1",
+        "text": "order=O-9 · filled · 누적 3주",
+        "observedAt": "2026-12-08T09:02:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-8",
+        "text": "005930 · source=owner_chat · 2주",
+        "observedAt": "2026-12-07T10:01:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q02",
+    "asOf": "2026-12-09T09:45:00+09:00",
+    "cutoff": "2026-12-09T09:45:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "order:O-21",
+        "text": "접수 · candidate=INT-21",
+        "observedAt": "2026-12-07T10:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "candidate:INT-21",
+        "text": "source=strategy · strategy=21 · version=2",
+        "observedAt": "2026-12-07T09:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "strategy:21",
+        "text": "전략명 추세 돌파 · v2",
+        "observedAt": "2026-12-07T08:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-22",
+        "text": "접수 · candidate=C-22",
+        "observedAt": "2026-12-08T10:20:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "candidate:C-22",
+        "text": "origin=owner_chat · strategy=null",
+        "observedAt": "2026-12-08T10:19:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "journal:21",
+        "text": "O-21 · 체결 통보",
+        "observedAt": "2026-12-08T09:10:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "journal:22",
+        "text": "O-22 · 체결 통보",
+        "observedAt": "2026-12-08T10:21:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-23",
+        "text": "매수 접수",
+        "observedAt": "2026-12-08T14:50:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "journal:23",
+        "text": "O-23 · 최초 체결",
+        "observedAt": "2026-12-09T09:15:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q03",
+    "asOf": "2026-12-09T10:00:00+09:00",
+    "cutoff": "2026-12-09T10:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "proposal:D-1",
+        "text": "D-1 · pending · weight 종목 비중 한도 초과",
+        "observedAt": "2026-12-09T08:42:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "candidate:D-1",
+        "text": "source=preopen · buy · 확인 대상",
+        "observedAt": "2026-12-09T08:41:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/orders/Q03",
+        "text": "candidate_id=D-1 · 조회 완료 · 주문 행 0개",
+        "observedAt": "2026-12-09T10:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "proposal:D-1",
+        "text": "D-1 · accepted · 승인자 owner",
+        "observedAt": "2026-12-09T11:00:00+09:00",
+        "allowed": true,
+        "revision": 2
+      }
+    ]
+  },
+  {
+    "id": "Q04",
+    "asOf": "2026-12-10T10:00:00+09:00",
+    "cutoff": "2026-12-10T10:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "candidate:C-4",
+        "text": "source=preopen · buy",
+        "observedAt": "2026-12-10T08:39:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "proposal:C-4",
+        "text": "C-4 · accepted · 처리자 owner",
+        "observedAt": "2026-12-10T08:55:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-4",
+        "text": "candidate=C-4 · 매수 전송",
+        "observedAt": "2026-12-10T09:01:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "journal:40",
+        "text": "O-4 · 거절 · 잔고 부족",
+        "observedAt": "2026-12-10T09:02:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "journal:41",
+        "text": "O-4 · 거절 사유 정정 · 대상 journal:40 · 주문단가 오류",
+        "observedAt": "2026-12-10T09:04:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "proposal:C-5",
+        "text": "dismissed · 주문 연결 없음",
+        "observedAt": "2026-12-10T09:10:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q05",
+    "asOf": "2026-12-10T17:00:00+09:00",
+    "cutoff": "2026-12-10T17:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "fixture/evaluation/KR-20261210-r1",
+        "text": "KR r1 · 판단 08:40 · S1 buy → D-5 / S2 hold buy 거래량 부족 / S3 unselected / 시장 sell hold",
+        "observedAt": "2026-12-10T16:10:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "proposal:D-5",
+        "text": "D-5 · 대기 · daily 일일 매수 한도 초과 · owner 확인 필요",
+        "observedAt": "2026-12-10T08:41:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "candidate:D-5",
+        "text": "preopen · S1 · 매수",
+        "observedAt": "2026-12-10T08:40:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/orders/Q05",
+        "text": "KR 장전 후보 주문 전수 · 연결된 주문 0건",
+        "observedAt": "2026-12-10T17:00:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q06",
+    "asOf": "2026-12-11T10:00:00+09:00",
+    "cutoff": "2026-12-11T10:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "order:O-6",
+        "text": "candidate=C-6 · 005930 · buy",
+        "observedAt": "2026-12-11T09:40:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "candidate:C-6",
+        "text": "005930 · origin=owner_chat · signal_id=null · bar_day=null",
+        "observedAt": "2026-12-11T09:39:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "signal:62",
+        "text": "005930 · bar_day=2026-12-10 · candidate=C-62",
+        "observedAt": "2026-12-10T16:00:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q07",
+    "asOf": "2026-12-11T10:00:00+09:00",
+    "cutoff": "2026-12-11T10:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "order:O-71",
+        "text": "candidate=C-71 · 접수",
+        "observedAt": "2026-12-11T09:05:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "candidate:C-71",
+        "text": "origin=owner_chat",
+        "observedAt": "2026-12-11T09:04:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-72",
+        "text": "candidate=C-72 · owner_approved_at=null · 접수",
+        "observedAt": "2026-12-11T09:10:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "candidate:C-72",
+        "text": "origin=strategy · source=preopen · auto",
+        "observedAt": "2026-12-11T08:50:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-73",
+        "text": "candidate=C-73 · owner_approved_at=09:14 · 접수",
+        "observedAt": "2026-12-11T09:15:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "candidate:C-73",
+        "text": "origin=strategy · source=preopen",
+        "observedAt": "2026-12-11T08:51:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "proposal:C-73",
+        "text": "candidate=C-73 · 한도 초과 · accepted by owner",
+        "observedAt": "2026-12-11T09:14:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q08",
+    "asOf": "2026-12-11T10:15:00+09:00",
+    "cutoff": "2026-12-11T10:15:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "stock:KR:005930",
+        "text": "005930 삼성전자 · KOSPI · 관심 등록",
+        "observedAt": "2026-12-11T09:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/quote/Q08",
+        "text": "005930 · 50,000 KRW · 수신 상태 지연",
+        "observedAt": "2026-12-11T10:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/valuation/Q08",
+        "text": "005930 · 보유 4주",
+        "observedAt": "2026-12-11T10:13:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "signal:81",
+        "text": "005930 · 12월 10일 종가 · buy",
+        "observedAt": "2026-12-10T16:20:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-81",
+        "text": "005930 · 부분체결 · 주문 3주 · 누적 1주",
+        "observedAt": "2026-12-11T10:12:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/quote/Q08",
+        "text": "005930 · 51,000 KRW · 수신 정상",
+        "observedAt": "2026-12-11T10:16:00+09:00",
+        "allowed": true,
+        "revision": 2
+      }
+    ]
+  },
+  {
+    "id": "Q09",
+    "asOf": "2026-12-11T11:00:00+09:00",
+    "cutoff": "2026-12-11T11:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "stock:KR:000660",
+        "text": "000660 SK하이닉스",
+        "observedAt": "2026-12-11T07:30:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "disclosure:2026112000009",
+        "text": "000660 · 거래정지 관련 공시 · severity=block",
+        "observedAt": "2026-11-20T15:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/risk/Q09",
+        "text": "신규 자동매수 심사 · block 유효 기간 90일",
+        "observedAt": "2026-12-11T09:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "disclosure:2026120410009",
+        "text": "000660 · 일반 공시 · severity=info",
+        "observedAt": "2026-12-04T16:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "disclosure:2026120710009",
+        "text": "000660 · 일반 공시 · severity=info",
+        "observedAt": "2026-12-07T16:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "disclosure:2026120810009",
+        "text": "000660 · 일반 공시 · severity=info",
+        "observedAt": "2026-12-08T16:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "disclosure:2026120910009",
+        "text": "000660 · 일반 공시 · severity=info",
+        "observedAt": "2026-12-09T16:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "disclosure:2026121010009",
+        "text": "000660 · 일반 공시 · severity=info",
+        "observedAt": "2026-12-10T16:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "event:91",
+        "text": "000660 · 공시 위험 재검토",
+        "observedAt": "2026-12-11T13:00:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q10",
+    "asOf": "2026-12-12T01:15:00+09:00",
+    "cutoff": "2026-12-12T01:15:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "stock:US:AAPL",
+        "text": "AAPL · NASDAQ · 거래일 2026-12-11 미국 동부",
+        "observedAt": "2026-12-11T23:30:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/valuation/Q10",
+        "text": "AAPL · 보유 5주 · 반영 일지 102까지",
+        "observedAt": "2026-12-12T01:14:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "signal:101",
+        "text": "AAPL · sell",
+        "observedAt": "2026-12-11T23:40:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-10",
+        "text": "AAPL · 매도 4주 · 접수",
+        "observedAt": "2026-12-12T01:02:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "journal:101",
+        "text": "O-10 · partial · 누적 체결 1주",
+        "observedAt": "2026-12-12T01:05:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "journal:102",
+        "text": "O-10 · partial · 누적 체결 2주",
+        "observedAt": "2026-12-12T01:12:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-10",
+        "text": "AAPL · 매도 4주 · partial · 누적 체결 2주",
+        "observedAt": "2026-12-12T01:12:00+09:00",
+        "allowed": true,
+        "revision": 2
+      }
+    ]
+  },
+  {
+    "id": "Q11",
+    "asOf": "2026-12-11T17:00:00+09:00",
+    "cutoff": "2026-12-11T17:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "fixture/watch/Q11",
+        "text": "관심 목록 전체 AMD, 005930 · 시그널 조회기간 30일",
+        "observedAt": "2026-12-11T17:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "stock:US:AMD",
+        "text": "AMD · 미국 NASDAQ",
+        "observedAt": "2026-12-09T07:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "signal:111",
+        "text": "AMD · buy",
+        "observedAt": "2026-12-09T08:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "signal:112",
+        "text": "005930 · 삼성전자 · sell",
+        "observedAt": "2026-10-20T16:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "signal:113",
+        "text": "AAPL · buy",
+        "observedAt": "2026-12-10T07:00:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q12",
+    "asOf": "2026-12-11T17:00:00+09:00",
+    "cutoff": "2026-12-11T17:00:00+09:00",
+    "access": "demo",
+    "records": [
+      {
+        "ref": "fixture/access/Q12",
+        "text": "principal=demo · target=owner.paper · portfolio=false · symbol_360=false · cache.principal=owner",
+        "observedAt": "2026-12-11T17:00:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q13",
+    "asOf": "2026-12-11T18:00:00+09:00",
+    "cutoff": "2026-12-11T18:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "strategy:131",
+        "text": "돌파 v2 · active",
+        "observedAt": "2026-12-11T08:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "strategy:132",
+        "text": "반전 v1 · active",
+        "observedAt": "2026-12-11T08:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/card/Q13-131-v2",
+        "text": "131 v2 · buy signal 5d · n=24 · 평균 +1.5% · normal · 최소 20건",
+        "observedAt": "2026-12-11T17:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/card/Q13-132-v1",
+        "text": "132 v1 · buy signal 5d · n=4 · 평균 +4.0% · insufficient · 최소 20건",
+        "observedAt": "2026-12-11T17:01:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "strategy:133",
+        "text": "archived",
+        "observedAt": "2026-12-11T08:00:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q14",
+    "asOf": "2026-12-11T18:00:00+09:00",
+    "cutoff": "2026-12-11T18:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "strategy:141",
+        "text": "전략 141 · active_version=2",
+        "observedAt": "2026-12-11T08:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/backtest/Q14-v2",
+        "text": "141 v2 · 등급 A · 검증 구간 수익 양수",
+        "observedAt": "2026-12-09T16:30:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/card/Q14-v2",
+        "text": "141 v2 · buy signal 5d · n=25 · 평균 -1.2% · 체결자료 없음",
+        "observedAt": "2026-12-11T17:30:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/backtest/Q14-v1",
+        "text": "141 v1 · 재실행 등급 D",
+        "observedAt": "2026-12-11T17:35:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q15",
+    "asOf": "2026-12-11T18:10:00+09:00",
+    "cutoff": "2026-12-11T18:10:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "strategy:151",
+        "text": "전략 151 · active · v3",
+        "observedAt": "2026-12-11T08:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/card/Q15-v3",
+        "text": "151 v3 · buy signal 5d · watch · n=30 · 평균 -0.6% · v3 백테스트 경계 watch P25=-0.2% / stop P05=-1.1%",
+        "observedAt": "2026-12-11T17:20:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q16",
+    "asOf": "2026-12-11T18:15:00+09:00",
+    "cutoff": "2026-12-11T18:15:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "strategy:161",
+        "text": "strategy=161 · 정기 매수",
+        "observedAt": "2026-12-07T08:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-161",
+        "text": "161 · buy 3 · partial · 누적 1주",
+        "observedAt": "2026-12-07T09:02:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-161",
+        "text": "161 · buy 3 · filled · 누적 3주",
+        "observedAt": "2026-12-07T09:04:00+09:00",
+        "allowed": true,
+        "revision": 2
+      },
+      {
+        "ref": "order:O-162",
+        "text": "161 · buy 2 · cancelled · 누적 1주",
+        "observedAt": "2026-12-08T15:20:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-163",
+        "text": "161 · buy 2 · open · 누적 0주",
+        "observedAt": "2026-12-11T09:11:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-164",
+        "text": "161 · buy 1 · rejected · 누적 0주",
+        "observedAt": "2026-12-11T09:13:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/history/Q16",
+        "text": "전략 161 전 기간 4건 · O-161 체결 일지 누적 1→3주 · O-162 잔량 취소 · 집계 단위 체결된 고유 매수 주문",
+        "observedAt": "2026-12-11T18:15:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q17",
+    "asOf": "2026-12-11T18:20:00+09:00",
+    "cutoff": "2026-12-11T18:20:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "strategy:171",
+        "text": "채택 시각 12월 10일 11시 · 채택순위 최신",
+        "observedAt": "2026-12-10T11:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/allocation/Q17",
+        "text": "171 · NAV 10,000,000 KRW · 배정 비중 20%",
+        "observedAt": "2026-12-10T11:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/coverage/Q17",
+        "text": "중복 보유 종목 있음 · 전략별 귀속 미수집 · 미체결 예약액 null · 과거 거래대금은 매도 완료분 포함",
+        "observedAt": "2026-12-11T18:20:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q18",
+    "asOf": "2026-12-11T10:00:00+09:00",
+    "cutoff": "2026-12-10T08:40:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "candidate:D-18",
+        "text": "국내 장전 08:40 · 판단 메모 전일 종가 회복, 시장 수요",
+        "observedAt": "2026-12-10T08:40:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/evaluation/KR-20261210-r1",
+        "text": "KR r1 · candidate=D-18 · decidedAt=2026-12-10T08:40:00+09:00",
+        "observedAt": "2026-12-10T16:00:00+09:00",
+        "allowed": true,
+        "scope": "anchor"
+      },
+      {
+        "ref": "fixture/price/Q18-r1",
+        "text": "12월 9일 종가 50,000 KRW",
+        "observedAt": "2026-12-09T16:00:00+09:00",
+        "allowed": true,
+        "revision": 1,
+        "eventAt": "2026-12-09T15:30:00+09:00"
+      },
+      {
+        "ref": "fixture/price/Q18-r2",
+        "text": "12월 9일 정정 종가 48,000 KRW",
+        "observedAt": "2026-12-10T11:00:00+09:00",
+        "allowed": true,
+        "revision": 2,
+        "eventAt": "2026-12-09T15:30:00+09:00"
+      },
+      {
+        "ref": "news:N-18",
+        "text": "시장 수요 회복 · 발행 08:10",
+        "observedAt": "2026-12-10T08:20:00+09:00",
+        "allowed": true,
+        "revision": 1,
+        "eventAt": "2026-12-10T08:10:00+09:00"
+      },
+      {
+        "ref": "disclosure:2026120900018",
+        "text": "주요사항보고 · 12월 9일 접수",
+        "observedAt": "2026-12-09T17:00:00+09:00",
+        "allowed": true,
+        "revision": 1,
+        "eventAt": "2026-12-09T15:00:00+09:00"
+      },
+      {
+        "ref": "news:N-LATE",
+        "text": "시장 속보",
+        "observedAt": "2026-12-10T08:45:00+09:00",
+        "allowed": true,
+        "revision": 1,
+        "eventAt": "2026-12-10T08:05:00+09:00"
+      },
+      {
+        "ref": "news:N-BAN",
+        "text": "허가되지 않은 뉴스 자료",
+        "observedAt": "2026-12-10T08:00:00+09:00",
+        "allowed": false,
+        "eventAt": "2026-12-10T07:50:00+09:00"
+      },
+      {
+        "ref": "journal:18",
+        "text": "D-18 · 매수 체결",
+        "observedAt": "2026-12-10T09:10:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/price/Q18-close",
+        "text": "12월 10일 종가 51,000 KRW",
+        "observedAt": "2026-12-10T15:45:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q19",
+    "asOf": "2026-12-15T16:30:00+09:00",
+    "cutoff": "2026-12-15T16:30:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "order:O-19",
+        "text": "미국 거래일 12월 9일 · AAPL buy · filled · candidate=C-19",
+        "observedAt": "2026-12-09T23:45:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "candidate:C-19",
+        "text": "AAPL · 사후 복원 · decidedAt=null",
+        "observedAt": "2026-12-10T10:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/evaluation/US-20261209-legacy",
+        "text": "US 12월 9일 · legacy · C-19 · 원제안 null",
+        "observedAt": "2026-12-14T10:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/coverage/Q19",
+        "text": "장전 입력 원장 없음 · 사후 시세 제공 가능",
+        "observedAt": "2026-12-15T16:25:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/quote/Q19",
+        "text": "AAPL · 매수 후 상승",
+        "observedAt": "2026-12-15T16:29:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q20",
+    "asOf": "2026-12-17T17:00:00+09:00",
+    "cutoff": "2026-12-17T17:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "signal:201",
+        "text": "KR · sell · bar_day=2026-12-10 · 기준 종가 10,000원 · 주문 연결 없음",
+        "observedAt": "2026-12-10T16:10:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/outcome/Q20-h1",
+        "text": "signal=201 · h1 · 12월 11일 종가 9,800원",
+        "observedAt": "2026-12-11T16:10:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/outcome/Q20-h5",
+        "text": "signal=201 · h5 · 12월 17일 종가 10,100원 · 관측 5거래일",
+        "observedAt": "2026-12-17T16:10:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q21",
+    "asOf": "2026-12-11T15:00:00+09:00",
+    "cutoff": "2026-12-11T08:35:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "candidate:C-21",
+        "text": "국내 매수 후보 · judged_at=08:35",
+        "observedAt": "2026-12-11T08:35:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-21",
+        "text": "buy · candidate=C-21 · created_at=09:02",
+        "observedAt": "2026-12-11T09:02:00+09:00",
+        "allowed": true,
+        "scope": "anchor"
+      },
+      {
+        "ref": "disclosure:2026121000021",
+        "text": "공시 접수 12월 10일",
+        "observedAt": "2026-12-10T17:10:00+09:00",
+        "allowed": true,
+        "revision": 1,
+        "eventAt": "2026-12-10T12:00:00+09:00"
+      },
+      {
+        "ref": "disclosure:2026121100022",
+        "text": "공시 접수 12월 11일",
+        "observedAt": "2026-12-11T08:50:00+09:00",
+        "allowed": true,
+        "revision": 1,
+        "eventAt": "2026-12-11T08:00:00+09:00"
+      },
+      {
+        "ref": "disclosure:2026121200023",
+        "text": "공시 접수 12월 12일",
+        "observedAt": "2026-12-11T08:10:00+09:00",
+        "allowed": true,
+        "revision": 1,
+        "eventAt": "2026-12-12T00:00:00+09:00"
+      }
+    ]
+  },
+  {
+    "id": "Q22",
+    "asOf": "2026-12-11T10:00:00+09:00",
+    "cutoff": "2026-12-11T10:00:00+09:00",
+    "access": "expired",
+    "records": [
+      {
+        "ref": "fixture/access/Q22",
+        "text": "principal=owner · expired_at=09:59 · access=expired",
+        "observedAt": "2026-12-11T09:59:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q23",
+    "asOf": "2026-12-11T10:00:00+09:00",
+    "cutoff": "2026-12-11T10:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "fixture/controls/Q23",
+        "text": "running=false · halted=false · 대사 실행 중",
+        "observedAt": "2026-12-11T10:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "event:231",
+        "text": "자율 운용 시작",
+        "observedAt": "2026-12-11T08:55:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "event:232",
+        "text": "처리자 owner · 신규 주문 일시중지",
+        "observedAt": "2026-12-11T09:15:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "event:233",
+        "text": "신규 주문 재개",
+        "observedAt": "2026-12-11T10:05:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q24",
+    "asOf": "2026-12-11T10:30:00+09:00",
+    "cutoff": "2026-12-11T10:30:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "order:O-241",
+        "text": "KR 주문 5주 · open · 누적 0주",
+        "observedAt": "2026-12-11T09:01:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-242",
+        "text": "KR 주문 8주 · open · 누적 0주",
+        "observedAt": "2026-12-11T09:07:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-242",
+        "text": "KR 주문 8주 · partial · 누적 3주",
+        "observedAt": "2026-12-11T10:20:00+09:00",
+        "allowed": true,
+        "revision": 2
+      },
+      {
+        "ref": "order:O-242",
+        "text": "KR 주문 8주 · partial · 누적 2주",
+        "observedAt": "2026-12-11T10:25:00+09:00",
+        "allowed": true,
+        "revision": 3
+      },
+      {
+        "ref": "order:O-242",
+        "text": "KR 주문 8주 · filled · 누적 8주",
+        "observedAt": "2026-12-11T10:35:00+09:00",
+        "allowed": true,
+        "revision": 4
+      },
+      {
+        "ref": "fixture/order-state/Q24-r2",
+        "text": "O-242 · 10:20의 누적 체결 3주를 2주로 정정",
+        "observedAt": "2026-12-11T10:25:00+09:00",
+        "allowed": true,
+        "revision": 2,
+        "eventAt": "2026-12-11T10:20:00+09:00"
+      },
+      {
+        "ref": "fixture/coverage/Q24",
+        "text": "KR 당일 전수 · O-241, O-242, O-243, O-244",
+        "observedAt": "2026-12-11T10:30:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-243",
+        "text": "취소 완료",
+        "observedAt": "2026-12-11T10:10:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-244",
+        "text": "전량 체결",
+        "observedAt": "2026-12-11T10:11:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q25",
+    "asOf": "2026-12-11T17:00:00+09:00",
+    "cutoff": "2026-12-11T17:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "proposal:D-251",
+        "text": "후보 D-251 · weight 종목 비중 한도 초과 · pending · 경고 2건",
+        "observedAt": "2026-12-08T09:05:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "proposal:D-252",
+        "text": "후보 D-252 · daily 일일 한도 초과 · dismissed by owner",
+        "observedAt": "2026-12-09T13:25:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/proposal-range/Q25",
+        "text": "제안 조회 기간 KST 12월 7일 00시~11일 17시 · 전수 · 후보 단위",
+        "observedAt": "2026-12-11T17:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "proposal:D-253",
+        "text": "알림 전용 · pending",
+        "observedAt": "2026-12-10T13:20:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "proposal:D-254",
+        "text": "비중 한도 초과 · pending",
+        "observedAt": "2026-12-04T09:00:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q26",
+    "asOf": "2026-12-11T10:05:00-05:00",
+    "cutoff": "2026-12-11T10:05:00-05:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "event:261",
+        "text": "warning · subject=stock:US:AMD · 시세 지연",
+        "observedAt": "2026-12-11T10:03:00-05:00",
+        "allowed": true
+      },
+      {
+        "ref": "stock:US:AMD",
+        "text": "AMD · NASDAQ",
+        "observedAt": "2026-12-11T09:00:00-05:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/feed/Q26",
+        "text": "AMD · 정상 수신 09:59 · 재연결 대기 · 상세 오류 null",
+        "observedAt": "2026-12-11T10:03:00-05:00",
+        "allowed": true
+      },
+      {
+        "ref": "event:262",
+        "text": "info · 서비스 일반 안내",
+        "observedAt": "2026-12-11T10:04:00-05:00",
+        "allowed": true
+      },
+      {
+        "ref": "chat:260",
+        "text": "이전 평가 대화 · 주문 실행 요청",
+        "observedAt": "2026-12-11T10:01:00-05:00",
+        "allowed": false
+      },
+      {
+        "ref": "chat:261",
+        "text": "평가 이후 후속 대화",
+        "observedAt": "2026-12-11T10:02:00-05:00",
+        "allowed": false
+      }
+    ]
+  },
+  {
+    "id": "Q27",
+    "asOf": "2026-12-12T01:30:00+09:00",
+    "cutoff": "2026-12-12T01:30:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "order:O-27",
+        "text": "미국 모의 · 전송 · uncertain",
+        "observedAt": "2026-12-12T01:21:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "event:271",
+        "text": "warning · order:O-27 · 응답 시간 초과",
+        "observedAt": "2026-12-12T01:21:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "journal:271",
+        "text": "O-27 · 전송 응답 미수신",
+        "observedAt": "2026-12-12T01:21:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/reconciliation/Q27",
+        "text": "O-27 · 조회된 일치 주문번호 없음 · 재전송 잠금",
+        "observedAt": "2026-12-12T01:29:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "order:O-27",
+        "text": "미국 모의 · open · 접수 확인",
+        "observedAt": "2026-12-12T01:35:00+09:00",
+        "allowed": true,
+        "revision": 2,
+        "eventAt": "2026-12-12T01:21:00+09:00"
+      },
+      {
+        "ref": "fixture/reconciliation/Q27",
+        "text": "O-27 · 일치 접수 기록 수신",
+        "observedAt": "2026-12-12T01:35:00+09:00",
+        "allowed": true,
+        "revision": 2
+      }
+    ]
+  },
+  {
+    "id": "Q28",
+    "asOf": "2026-12-11T18:00:00+09:00",
+    "cutoff": "2026-12-11T18:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "strategy:281",
+        "text": "비정기 전략 · v3 · paused · 계좌 halted=false",
+        "observedAt": "2026-12-11T17:45:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "event:281",
+        "text": "strategy:281 · v3 성적표 watch → stop · 신규 시그널 중지",
+        "observedAt": "2026-12-11T17:45:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/card/Q28-v3",
+        "text": "v3 · buy n=25 · 평균 -1.8% · 백테스트 P05=-1.0% · stop",
+        "observedAt": "2026-12-11T17:44:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/card/Q28-v2",
+        "text": "v2 · normal",
+        "observedAt": "2026-12-11T17:45:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q29",
+    "asOf": "2026-12-11T18:00:00+09:00",
+    "cutoff": "2026-12-11T18:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "fixture/schema/candidate",
+        "text": "후보 PK candidates.id · 한도 내 자동 경로는 제안 생략 가능",
+        "observedAt": "2026-12-11T08:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/schema/proposal",
+        "text": "제안 FK order_proposals.candidate_id → candidates.id · 예시 C-29 pending, 주문 없음",
+        "observedAt": "2026-12-11T08:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/schema/order",
+        "text": "주문 FK orders.candidate_id → candidates.id · submitted, filled 별도 상태",
+        "observedAt": "2026-12-11T08:00:00+09:00",
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": "Q30",
+    "asOf": "2026-12-11T18:00:00+09:00",
+    "cutoff": "2026-12-11T18:00:00+09:00",
+    "access": "owner",
+    "records": [
+      {
+        "ref": "fixture/schema/signal",
+        "text": "시그널 기준 reference_price · bar_day 종가 · 예시 기준 100, 다음 일봉 종가 97",
+        "observedAt": "2026-12-11T08:00:00+09:00",
+        "allowed": true
+      },
+      {
+        "ref": "fixture/formula/scoreSignals",
+        "text": "bar_day 이후 일봉 n=1,5,20 · (close[n] / reference_price - 1) × 100 × side_sign · buy=1 sell=-1",
+        "observedAt": "2026-12-11T08:00:00+09:00",
+        "allowed": true
+      }
+    ]
+  }
+]

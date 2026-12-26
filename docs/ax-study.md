@@ -12,7 +12,7 @@
 ## 재현 및 비용
 
 - `node ops/ax-model-study.mjs`는 과금 없이 격리 DB에서 도구 호출과 모의 모델 응답을 시험한다. 호출 이력은 별도로 수집한다. 서버의 DB 기록기를 그대로 쓰면 읽기 전용 트랜잭션이 취소되기 때문이다.
-- 유료 실행은 명시적으로 승인한 경우에만 `node ops/ax-model-study.mjs --confirm-three-questions`로 실행한다. 모의 앱의 등록 모델이 6종의 읽기 도구 중 필요한 도구를 선택한다. 각 질문 최대 6회다. 도구는 임시 PostgreSQL만 읽고 주문 기능은 없다. 기존 AX-study-run.json이 있으면 덮어쓰지 않는다.
+- 유료 실행은 명시적으로 승인한 경우에만 AI 운영에서 3문항 전용 합성 실험을 승인하고 `node ops/ax-model-study.mjs --confirm-three-questions <승인ID>`로 실행한다. 모의 앱의 등록 모델이 6종의 읽기 도구 중 필요한 도구를 선택한다. 각 질문 최대 6회다. 도구는 임시 PostgreSQL만 읽고 주문 기능은 없다. 기존 AX-study-run.json이 있으면 덮어쓰지 않는다.
 - `node ops/prepare-ax-study.mjs`는 추가 호출 없이 AX-study-run.json에서 근거 그룹과 예상 요금을 확인하고 내장본 AX-study.html을 만든다. 근거 식별자 검사는 답변의 의미를 채점하지 않으므로 각 답변도 원문과 대조한다. 비용은 표준 단가 기준 추정치다. 실제 청구 내역과 차이가 있을 수 있다.
 5. 실제 측정 결과를 검토한 뒤 [이슈 #96](https://github.com/juhyunk0820/kis-ai-trading/issues/96)에 표본 수, 두 방식의 시간·정정·누락률, 모델·프롬프트 버전, 호출 수와 비용, 실패 사례를 함께 정리한다. 실제 원문·키·계좌 자료는 첨부하지 않는다.
 

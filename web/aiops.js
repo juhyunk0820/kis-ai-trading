@@ -3,7 +3,7 @@
 // 외부 AI 연결(MCP), 데이터 지도(앱 데이터 이해 계층), 저장소·백업을 한 화면에서 본다. Windows 앱 desktop/src/AiOps.tsx와 같은 내용.
 const aiOpsView = (() => {
   const root = document.getElementById("aiops");
-  const tabs = [["overview", "개요"], ["traces", "트레이스"], ["versions", "버전"], ["knowledge", "지식 저장소"], ["mcp", "외부 AI 연결"], ["datamap", "데이터 지도"], ["storage", "저장소·백업"]];
+  const tabs = [["overview", "개요"], ...qualityView.tabs, ["traces", "트레이스"], ["versions", "버전"], ["knowledge", "지식 저장소"], ["mcp", "외부 AI 연결"], ["datamap", "데이터 지도"], ["storage", "저장소·백업"]];
   const traceName = { "ax.chat": "AX 대화", "preopen.plan": "장전 판단", report: "보고서", weekly_review: "주간 리뷰", strategy_rules: "전략 변환", backtest_commentary: "백테스트 해설", mcp: "외부 AI 연결" };
   const taskName = { session_candidates: "장전 판단", ax_answer: "총괄 AI (AX 대화)", portfolio_report: "보고서", weekly_review: "주간 리뷰", strategy_rules: "전략 변환", backtest_commentary: "백테스트 해설", kb_embed: "지식 색인", kb_query: "지식 검색" };
   const kbKinds = [["report", "보고서"], ["news", "뉴스"], ["disclosure", "공시"], ["journal", "매매 일지"], ["chat", "지난 AX 대화"]];
@@ -22,6 +22,7 @@ const aiOpsView = (() => {
 
   async function load(what) {
     const mine = ++visit;
+    if (qualityView.has(what)) return;
     try {
       if (what === "overview") {
         const [roles, usage, traces, events] = await Promise.all([request("/api/ai-roles"), request("/api/ai/usage?days=7"),
@@ -324,6 +325,12 @@ const aiOpsView = (() => {
   function draw() {
     if (root.hidden) return;
     let html = '<div class="controls ops-tabs" role="tablist" aria-label="AI 운영">' + tabs.map(([k, l]) => '<button type="button" role="tab" data-ops-tab="' + k + '" aria-selected="' + (k === st.tab) + '">' + l + "</button>").join("") + "</div>" + errBox();
+    if (qualityView.has(st.tab)) {
+      if (root.querySelector("#qualityPanel")?.dataset.view === st.tab) return;
+      root.innerHTML = html + '<div id="qualityPanel" data-view="' + st.tab + '"></div>';
+      qualityView.mount(root.querySelector("#qualityPanel"), st.tab);
+      return;
+    }
     html += st.tab === "overview" ? overview() : st.tab === "traces" ? traceList() : st.tab === "versions" ? versions() : st.tab === "knowledge" ? knowledge() : st.tab === "mcp" ? mcp() : st.tab === "datamap" ? datamap() : storage();
     root.innerHTML = html;
     root.querySelectorAll(".ops-bar[data-h]").forEach((el) => (el.style.height = Math.max(Number(el.dataset.h), 2) + "%"));

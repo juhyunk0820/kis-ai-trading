@@ -7,8 +7,45 @@ import { questions } from './ax-benchmark-fixtures.mjs';
 import { askModelWithTools, promptFingerprint, setModelRouting } from '../src/model.ts';
 
 const paid = process.argv[2] === '--confirm-three-questions';
+const grant=process.argv[3];
+if(paid&&!/^[a-f0-9-]{36}$/.test(grant??''))throw Error('AI 운영 화면에서 합성 3문항 실험을 승인하고 승인 ID를 지정하세요.');
 const target = 'AX-study-run.json';
 if (paid) await (await open(target,'wx')).close();
+// One claim for all three questions. Keep the server's precise timestamp so a
+// second CLI cannot close a grant owned by the process that won the claim.
+let claim;
+const control = `
+  import {mode,credentials} from './src/config.ts';
+  if(mode!=='paper')throw Error('paper only');
+  const {db}=await import('./src/db.ts');
+  const [id,action,stamp]=process.argv.slice(1);
+  try{
+    if(action==='claim'){
+      const {openai:key}=await credentials();
+      if(!key?.apiKey)throw Error('missing model configuration');
+      const {priceRevision}=await import('./src/quality-grants.ts');
+      const r=await db.query("UPDATE ax_experiment_grants g SET claimed_at=clock_timestamp() "+
+        "WHERE id=$1 AND mode='paper' AND scope='study' AND role='supervisor' AND status='approved' "+
+        "AND claimed_at IS NULL AND expires_at>now() AND dataset_rev='study-v1' AND max_calls=18 "+
+        "AND models=ARRAY[$2::text] AND price_rev=$3 AND NOT EXISTS "+
+        "(SELECT 1 FROM ai_cost_reservations WHERE experiment_id=g.id) RETURNING claimed_at::text",
+        [id,key.model,await priceRevision([key.model])]);
+      if(!r.rowCount)throw Error('study grant unavailable');
+      console.log(r.rows[0].claimed_at);
+    }else if(action==='completed'||action==='failed'){
+      const r=await db.query("UPDATE ax_experiment_grants SET status=$2 "+
+        "WHERE id=$1 AND mode='paper' AND scope='study' AND status='approved' AND claimed_at=$3::timestamptz",
+        [id,action,stamp]);
+      if(!r.rowCount)throw Error('study grant already closed');
+    }
+  }finally{await db.end();}
+`;
+function transition(action){
+  const r=spawnSync('docker',['exec','kis-ai-production-paper-app-1','node','--input-type=module','-e',control,grant,action,claim??''],
+    {windowsHide:true,encoding:'utf8',timeout:20000});
+  if(r.status!==0)throw Error(action==='claim'?'이미 사용했거나 유효하지 않은 실험 승인입니다.':'실험 종료 기록을 확인하세요.');
+  return r.stdout.trim();
+}
 const bridge = `
   import { credentials,mode } from './src/config.ts';
   if(mode!=='paper')throw Error('paper only');
@@ -17,19 +54,33 @@ const bridge = `
   let raw=''; process.stdin.setEncoding('utf8');
   for await(const chunk of process.stdin) raw+=chunk;
   const body=JSON.parse(raw);
+  const {reserveCost,settleCost}=await import('./src/quality-budget.ts');
+  const {db}=await import('./src/db.ts');
+  const {priceRevision}=await import('./src/quality-grants.ts');
+  const experimentId=process.argv[1],requestId=crypto.randomUUID();
+  const r=await db.query("SELECT price_rev FROM ax_experiment_grants WHERE id=$1 AND scope='study' AND status='approved' AND mode='paper' AND models=ARRAY[$2::text] AND claimed_at=$3::timestamptz AND expires_at>now()",[experimentId,key.model,process.argv[2]]);
+  if(!r.rowCount||r.rows[0].price_rev!==await priceRevision([key.model]))throw Error('study approval required');
+  const request=JSON.stringify({...body,model:key.model,store:false,max_output_tokens:1800});
+  await reserveCost({role:'supervisor',model:key.model,requestId,inputUpper:Buffer.byteLength(request)+1024,outputUpper:1800,experimentId});
+  let usage=null;
+  try{
   const res=await fetch('https://api.openai.com/v1/responses',{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(75000),
     headers:{Authorization:'Bearer '+key.apiKey,'Content-Type':'application/json'},
-    body:JSON.stringify({...body,model:key.model,store:false})
+    body:request
   });
   const json=await res.json();
+  if(json.usage)usage={inputTokens:json.usage.input_tokens,outputTokens:json.usage.output_tokens,cachedTokens:json.usage.input_tokens_details?.cached_tokens};
   console.log(JSON.stringify({model:key.model,status:res.status,body:res.ok?
     {output:json.output,status:json.status,usage:json.usage,service_tier:json.service_tier,model:json.model}:
     {error:{code:json.error?.code}}}));
+  }finally{await settleCost(requestId,usage);await db.end();}
 `;
 const schema={type:'object',properties:{answer:{type:'string'},evidence:{type:'array',items:{type:'string'}}},
   required:['answer','evidence'],additionalProperties:false};
 
+let completed=false;
+try {
 await withAxFixture(async db=>{
   const { supervisorTools,readRules }=await import('../src/ax-supervisor.ts');
   const { runTool }=await import('../src/ax-registry.ts');
@@ -60,8 +111,9 @@ await withAxFixture(async db=>{
             [{type:'message',content:[{type:'output_text',text:'{"answer":"ok","evidence":["T-1"]}'}]}]});
         }
         if(row.calls>=6)throw Error('call ceiling');
+        if(!claim)claim=transition('claim');
         row.calls++;
-        const run=spawnSync('docker',['exec','-i','kis-ai-production-paper-app-1','node','--input-type=module','-e',bridge],
+        const run=spawnSync('docker',['exec','-i','kis-ai-production-paper-app-1','node','--input-type=module','-e',bridge,grant,claim],
           {windowsHide:true,input:init.body,encoding:'utf8',timeout:85000,maxBuffer:8*1024*1024});
         if(run.status!==0)throw Error('transport');
         const reply=JSON.parse(run.stdout);
@@ -100,13 +152,14 @@ await withAxFixture(async db=>{
         row.sourceIds=out.evidence;
         if(!paid&&!row.evidence[0].refs.length)throw Error('no refs');
       }catch(e){
-        if(!paid)throw e;
+        if(!paid||!claim)throw e;
         row.error=e.upstreamStatus?'HTTP '+e.upstreamStatus:'모델 응답을 완료하지 못했습니다.';
       }
       row.elapsedMs=Math.round(performance.now()-start);
       study.rows.push(row);
       if(paid)await writeFile(target,JSON.stringify(study,null,2));
       console.log(row.id,row.calls,row.elapsedMs,row.error??'ok',row.evidence.map(e=>[e.tool,e.refs.length]));
+      if(row.error)throw Error(row.error);
     }
   }finally{
     db.query=query;
@@ -114,3 +167,7 @@ await withAxFixture(async db=>{
     c.release();
   }
 });
+completed=true;
+} finally {
+  if(claim)transition(completed?'completed':'failed');
+}

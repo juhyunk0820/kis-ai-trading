@@ -55,12 +55,21 @@ export async function currentEvaluation():Promise<Current>{
   pending??=latest().then(v=>{checkedAt=Date.now();cached=v;return v}).finally(()=>{pending=null});
   return pending;
 }
-export function startEvaluations(){
+export function startEvaluations(quality?:(now:Date)=>Promise<unknown>){
+  let checking=false, nextRefresh=0;
   const check=()=>void currentEvaluation().then(v=>{
     if(v.stale)console.warn('평가 갱신 대기 · 이전 성공본 유지');
   }).catch(()=>console.warn('성과 평가 자료 확인 대기'));
-  const interval=setInterval(check,15*minute);
-  const start=setTimeout(check,20000);
+  const tick=()=>{
+    const now=Date.now();
+    if(now>=nextRefresh){nextRefresh=now+15*minute;check();}
+    if(quality&&!checking){
+      checking=true;
+      void quality(new Date(now)).catch(()=>console.warn('AI 자동 점검 대기')).finally(()=>{checking=false;});
+    }
+  };
+  const interval=setInterval(tick,quality?minute:15*minute);
+  const start=setTimeout(tick,20000);
   interval.unref();start.unref();
   return ()=>{clearTimeout(start);clearInterval(interval)};
 }

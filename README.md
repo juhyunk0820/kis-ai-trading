@@ -1,6 +1,6 @@
 # KIS AI Trading
 
-[버전별 공지사항](web/releases.json) · [로그인 유지와 Windows 업데이트 안내](docs/releases.md)
+[AX 품질·비용·모델 운영](docs/ax-quality.md) · [버전별 공지사항](web/releases.json) · [로그인 유지와 Windows 업데이트 안내](docs/releases.md)
 
 **AI가 장 시작 전에 종목을 고르고 직접 주문하며, 그 결과로 자기 판단을 채점하고 고쳐 가는 개인 주식 운용 시스템.**
 

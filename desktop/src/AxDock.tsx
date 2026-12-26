@@ -19,6 +19,7 @@ const stamp = (v: string) => new Date(v).toLocaleString("ko-KR", { timeZone: "As
 const icon = axBot;
 
 export type AiRole = {
+  revision?: string;
   id: string; label: string; does: string; when: string; model: string | null; modelOverride: string | null; state: string | null; fixed?: boolean;
   last: { at: string; ok: boolean; ms: number; error: string | null } | null;
   today: { calls: number; errors: number; inputTokens: number; outputTokens: number };
@@ -30,7 +31,7 @@ const num = (n: number) => Number(n || 0).toLocaleString("ko-KR");
 function RolesTab({ session, owner }: { session: Session; owner: boolean }) {
   const [status, setStatus] = useState<RoleStatus | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const load = useCallback(async (payload?: { role: string; model: string | null }) => {
+  const load = useCallback(async (payload?: { role: string; model: string | null; revision?: string }) => {
     if (!owner) return;
     try {
       const next = await request<RoleStatus>(session.base, "/api/ai-roles", session.token, payload);
@@ -39,7 +40,7 @@ function RolesTab({ session, owner }: { session: Session; owner: boolean }) {
     } catch (e) { setError(e instanceof Error ? e.message : "담당 AI를 불러오지 못했습니다."); }
   }, [owner, session]);
   useEffect(() => { void load(); }, [load]);
-  const save = async (role: string, model: string | null) => { setBusy(role); await load({ role, model }); setBusy(""); };
+  const save = async (role: string, model: string | null) => { setBusy(role); await load({ role, model, revision: status?.roles.find(r=>r.id===role)?.revision }); setBusy(""); };
   if (!owner) return <Text style={s.meta}>담당 AI는 오너 로그인에서 볼 수 있습니다.</Text>;
   return <ScrollView style={s.grow} contentContainerStyle={s.list}>
     {!!error && <Text style={s.error}>{error}</Text>}

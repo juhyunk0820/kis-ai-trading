@@ -5,10 +5,12 @@ import { StyleSheet, Text, TextInput, View } from "react-native";
 import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
 import { LineageBox } from "./Lineage";
+import { Quality } from "./Quality";
+import { qualityTabs, type QualityTab } from "./quality-text";
 import { kbKinds, latestUsed, lineDiff, num, sec, seoulInput, sevenDays, shortVersion, size, taskName, todayTotals, traceName, usd, type UsageRow } from "./aiops-text";
 
-type Tab = "overview" | "traces" | "versions" | "knowledge" | "mcp" | "datamap" | "storage";
-const tabs: ReadonlyArray<readonly [Tab, string]> = [["overview", "개요"], ["traces", "트레이스"], ["versions", "버전"], ["knowledge", "지식 저장소"], ["mcp", "외부 AI 연결"], ["datamap", "데이터 지도"], ["storage", "저장소·백업"]];
+type Tab = QualityTab | "overview" | "traces" | "versions" | "knowledge" | "mcp" | "datamap" | "storage";
+const tabs: ReadonlyArray<readonly [Tab, string]> = [["overview", "개요"], ...qualityTabs, ["traces", "트레이스"], ["versions", "버전"], ["knowledge", "지식 저장소"], ["mcp", "외부 AI 연결"], ["datamap", "데이터 지도"], ["storage", "저장소·백업"]];
 type Last = { at: string; ok: boolean; ms: number; error: string | null } | null;
 type Role = { id: string; label: string; when: string; model: string | null; modelOverride: string | null; state: string | null; last: Last;
   today: { calls: number; errors: number; inputTokens: number; outputTokens: number } };
@@ -35,6 +37,8 @@ const pretty = (v: unknown) => { try { return JSON.stringify(typeof v === "strin
 
 export function AiOps({ session, onExpired }: { session: Session; onExpired: () => void }) {
   const [tab, setTab] = useState<Tab>("overview");
+  const qualitySession=useRef({token:session.token,revision:0});
+  if(qualitySession.current.token!==session.token)qualitySession.current={token:session.token,revision:qualitySession.current.revision+1};
   const [error, setError] = useState("");
   const [roles, setRoles] = useState<Roles | null>(null);
   const [usage, setUsage] = useState<UsageRow[] | null>(null);
@@ -105,7 +109,7 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
       } else if (tab === "knowledge") { const k = await get<Kb>("/api/knowledge"); if (stale()) return; setKb(k); }
       else if (tab === "mcp") { const c = (await get<{ clients: Client[] }>("/api/mcp/clients")).clients; if (stale()) return; setClients(c); }
       else if (tab === "datamap") { const c = await get<Catalog>("/api/semantic/catalog"); if (stale()) return; setCatalog(c); }
-      else { const st = await get<Storage>("/api/storage"); if (stale()) return; setStorage(st); }
+      else if(tab==="storage") { const st = await get<Storage>("/api/storage"); if (stale()) return; setStorage(st); }
       setError("");
     } catch (e) { if (!stale()) fail(e); }
   }, [tab, failedOnly, get]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -378,7 +382,9 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
   return <View style={s.wrap}>
     <View style={s.row}>{tabs.map(([k, l]) => <Button key={k} secondary={tab !== k} selected={tab === k} onPress={() => { setTab(k); setError(""); }}>{l}</Button>)}</View>
     {error ? <Text accessibilityRole="alert" style={s.alert}>{error}</Text> : null}
-    {tab === "overview" ? overview() : tab === "traces" ? traceView() : tab === "versions" ? versionView() : tab === "knowledge" ? knowledgeView() : tab === "mcp" ? mcpView() : tab === "datamap" ? datamapView() : storageView()}
+    {tab === "versions"?<Button secondary onPress={()=>setTab("compare")}>업무별 모델 비교</Button>:null}
+    {tab === "overview" ? overview() : tab === "traces" ? traceView() : tab === "versions" ? versionView() : tab === "knowledge" ? knowledgeView() : tab === "mcp" ? mcpView() : tab === "datamap" ? datamapView() : tab==="storage" ? storageView() :
+      <Quality key={tab+session.base+qualitySession.current.revision} session={session} tab={tab} onExpired={onExpired}/>}
   </View>;
 }
 

@@ -4,6 +4,7 @@ import { db } from '../db.ts';
 import { entities, entity, type Entity } from './entities.ts';
 import { formatRef, parseRef, ref, symbolPattern, type Ref } from './refs.ts';
 import { riskFlags } from '../dart.ts';
+import { replayAtDecision } from './strict-replay.ts';
 
 type Row = Record<string, any>;
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v == null ? null : String(v));
@@ -249,9 +250,10 @@ export async function strategy360(id: string) {
 }
 
 /** What the app knew at the moment a decision was made (and only that), next to what it learned later. */
-export async function decisionReplay(raw: unknown) {
+export async function decisionReplay(raw: unknown, strict = false) {
   const r = parseRef(raw);
   if (!r || !['candidate', 'signal', 'order', 'proposal'].includes(r.kind)) throw new SemanticError('판단 재현은 candidate, signal, order, proposal ref로 볼 수 있습니다.');
+  if (strict) return replayAtDecision(r, db);
   let d: Row | undefined;
   if (r.kind === 'signal') {
     d = (await db.query(`SELECT 'signal:'||id AS ref,market,symbol,name,side,reason,created_at AS at,strategy_id::text AS "strategyId",id::text AS "signalId",

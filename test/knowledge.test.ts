@@ -105,6 +105,10 @@ test('색인·검색: 출처별 글, 시점 제한, 의미 검색 합치기, 바
     await db.query(`UPDATE reports SET body = body || ' 추가: 2차전지 비중도 점검합니다.', as_of = now() WHERE id='R-2'`);
     const again = await kb.indexTick(key, fetcher);
     assert.equal(again.changed, 1);
+    // A later edition cannot stand in for the original, even with a backdated publication timestamp.
+    const revisedAt=new Date('2026-12-10T12:00:00Z');
+    await db.query("UPDATE kb_docs SET known_at=$1,indexed_at=$1::timestamptz+interval '1 second' WHERE id='report:R-2'",[revisedAt]);
+    assert.ok(!(await kb.searchKnowledge({query:'2차전지',asOf:revisedAt})).some(hit=>hit.ref==='report:R-2'));
     assert.ok((await kb.searchKnowledge({ query: '2차전지' }, null)).some((h) => h.ref === 'report:R-2'));
     const status = await kb.knowledgeStatus();
     assert.equal(status.vector, vector);

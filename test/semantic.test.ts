@@ -242,6 +242,26 @@ test('합성 조회: 시그널부터 체결·결과까지 경위, 종목·전략
     assert.equal((await call('prompts/get', { name: 'symbol_check' })).error.code, -32602, 'required argument');
     const got = (await call('prompts/get', { name: 'symbol_check', arguments: { symbol: '005930' } })).result;
     assert.match(got.messages[0].content.text, /symbol: 005930/);
+
+    const signalReplay=await sem.decisionReplay('order:O-9',true) as any;
+    assert.equal(signalReplay.decision.at,'2026-12-05T08:00:00.000Z');
+    assert.equal(signalReplay.knownThen.reference.close,50400);
+    assert.ok(!('learnedLater' in signalReplay));
+    assert.ok('error' in await sem.decisionReplay('candidate:D-1',true),'legacy timestamps cannot substitute for a model decision');
+    const event={marker:'plan-KR-2026-12-09',selectedAt:'2026-12-08T23:30:00Z',decidedAt:'2026-12-08T23:40:00Z',
+      inputs:[{candidateId:'D-1',symbol:'005930',side:'buy',reason:'원제안',closeDay:'2026-12-08',close:50000}]};
+    await db.query("INSERT INTO evaluation_runs(marker,market,trading_date,event) VALUES($1,'KR','2026-12-09',$2)",[event.marker,event]);
+    await db.query(`INSERT INTO price_revisions(market,kind,symbol,day,revision,session_close,observed_at,close,source,adjustment) VALUES
+      ('KR','stock','005930','2026-12-08',1,'2026-12-08T06:30Z','2026-12-08T07:00Z',50000,'kis.daily','adjusted'),
+      ('KR','stock','005930','2026-12-08',2,'2026-12-08T06:30Z','2026-12-08T23:35Z',48000,'kis.daily','adjusted')`);
+    await db.query(`INSERT INTO research(id,market,title,summary,as_of,received_at,model_allowed)
+      VALUES('LATE','KR','늦게 수신','요약','2026-12-08T22:00Z','2026-12-08T23:31Z',true)`);
+    const historical=await sem.decisionReplay('candidate:D-1',true) as any;
+    assert.equal(historical.decision.reason,'원제안');
+    assert.equal(historical.knownThen.closes[0].close,50000);
+    assert.deepEqual(historical.knownThen.news.map((n:any)=>n.ref),['news:N-1']);
+    assert.ok(!JSON.stringify(historical).includes('48000'));
+    assert.ok(!('learnedLater' in historical));
   } finally {
     await db.end();
     await pool.query('DROP SCHEMA IF EXISTS ' + namespace + ' CASCADE');

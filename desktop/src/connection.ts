@@ -156,10 +156,12 @@ export async function request<T>(
   path: string,
   token?: string,
   payload?: unknown,
+  method?: "PUT" | "DELETE",
 ): Promise<T> {
   const abort = new AbortController();
   const timeout = setTimeout(
     () => abort.abort(),
+    path.startsWith("/api/ai/quality/grants/") && path.endsWith("/run") ? 3700000 :
     path.startsWith("/api/evaluations?") ? 95000 :
     path === "/api/ax" || path.endsWith("/confirm") || path.endsWith("/commentary") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : path.endsWith("/sources") ? 25000 : 15000,
   );
@@ -168,7 +170,7 @@ export async function request<T>(
     if (token) headers.Authorization = "Bearer " + token;
     if (payload !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(base + path, {
-      method: payload === undefined ? "GET" : "POST",
+      method: method ?? (payload === undefined ? "GET" : "POST"),
       headers,
       ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
       signal: abort.signal,
@@ -185,7 +187,7 @@ export async function request<T>(
         errorText = "서버에서 이 요청을 허용하지 않았습니다. 접속 주소와 권한을 확인하세요.";
       else if (res.status === 429)
         errorText = "호출 제한에 도달했습니다. 잠시 후 다시 시도하세요.";
-      if ((path.startsWith("/api/strategy/") || path.startsWith("/api/strategies") || path.startsWith("/api/backtests") || path.startsWith("/api/chat-actions/") || path.startsWith("/api/threads") || path === "/api/ax") && res.status !== 401) {
+      if ((path.startsWith("/api/ai/quality/") || path === "/api/ai-roles" || path.startsWith("/api/strategy/") || path.startsWith("/api/strategies") || path.startsWith("/api/backtests") || path.startsWith("/api/chat-actions/") || path.startsWith("/api/threads") || path === "/api/ax") && res.status !== 401) {
         const details = await res.json().catch(() => null) as {error?: unknown} | null;
         if (typeof details?.error === "string" && details.error.trim()) errorText = details.error;
       }

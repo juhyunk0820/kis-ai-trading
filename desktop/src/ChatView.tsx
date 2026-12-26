@@ -33,6 +33,26 @@ const hint="보유 종목을 물어보거나 “SK하이닉스 1주만 매수해
 const message=(e:unknown)=>e instanceof Error?e.message:"대화를 확인할 수 없습니다.";
 const stamp=(v:string)=>new Date(v).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false})+" KST";
 
+function CitationPanel({session,id}:{session:Session;id:string}){
+  const [open,setOpen]=useState(false),[data,setData]=useState<{then:string[],now:string[]}|null>(null);
+  const [latest,setLatest]=useState(false),[error,setError]=useState("");
+  async function toggle(){
+    setOpen(!open);
+    if(open||data)return;
+    setError("");
+    try {setData(await request<{then:string[],now:string[]}>(session.base,"/api/ai/quality/checks/"+id,session.token));}
+    catch(e){setError(message(e));}
+  }
+  return <View>
+    <Button secondary selected={open} onPress={()=>void toggle()}>{open?"근거 접기":"근거 보기"}</Button>
+    {open && <View style={s.opened}>
+      <Text selectable style={s.meta}>{error || data?.then.join("\n") || "자료 확인 중…"}</Text>
+      {!!data?.now.length && <Button secondary selected={latest} onPress={()=>setLatest(!latest)}>현재 저장된 같은 날짜의 종가와 비교</Button>}
+      {latest && <Text selectable style={s.meta}>{data?.now.join("\n")}</Text>}
+    </View>}
+  </View>;
+}
+
 /** compact: the floating AX panel (no thread list, newest thread). context: what is on screen, sent with each question. */
 export function ChatView({session,owner,onOpenReport,compact=false,context}:{session:Session;owner:boolean;onOpenReport:(id:string)=>void;
   compact?:boolean;context?:()=>Record<string,string>|undefined}) {
@@ -98,6 +118,7 @@ export function ChatView({session,owner,onOpenReport,compact=false,context}:{ses
   async function send(){
     const q=question.trim();
     if(!q || lock.current || loading || pending)return;
+    if(q==="[조회]"){setError("조회할 내용을 입력하세요.");return;}
     init.current=true;lock.current=true;setBusy(true);setError("");
     const thread=current,version=navigation.current,valid=()=>mounted.current && version===navigation.current;
     const old=tickets.current.get(thread),req=old?.q===q ? old.id : newKey();
@@ -169,6 +190,7 @@ export function ChatView({session,owner,onOpenReport,compact=false,context}:{ses
               <ArchiveMarkdown blocks={t.blocks} fallback={t.answer}/>}
             {t.status==="failed" && <Text style={s.error}>답변 실패</Text>}
             {t.sources?.map(source=><Text key={source.id} selectable style={s.meta}>근거 · {source.label} · {source.id}</Text>)}
+            {owner && t.status==="answered" && /^\d+$/.test(t.id) && !!t.sources?.length && <CitationPanel session={session} id={t.id}/>}
             {owner && refsIn(t.answer).length>0 && <View style={s.refs}>{refsIn(t.answer).slice(0,8).map(r=>
               <Button key={r} secondary selected={opened?.turn===t.id && opened.ref===r} onPress={()=>setOpened(o=>o?.turn===t.id && o.ref===r?null:{turn:t.id,ref:r})}>{r}</Button>)}</View>}
             {opened?.turn===t.id && <View style={s.opened}><LineageBox session={session} start={opened.ref}/></View>}
@@ -189,6 +211,7 @@ export function ChatView({session,owner,onOpenReport,compact=false,context}:{ses
       {owner && chips.length>0 && <View style={s.refs} accessibilityLabel="추천 질문">{chips.map(c=>
         <Button key={c.name} secondary disabled={busy} onPress={()=>edit(c.chip)}>{c.title}</Button>)}</View>}
       <View style={s.composer}>
+        {owner && <Button secondary disabled={busy} selected={question.startsWith("[조회]")} onPress={()=>{if(!question.startsWith("[조회]"))edit("[조회] "+question);}}>조회 전용</Button>}
         <TextInput accessibilityLabel="AX 메시지" editable={!busy} value={question} onChangeText={edit}
           style={s.input} placeholder="계좌에 대해 물어보세요" placeholderTextColor={theme.muted} multiline maxLength={3000}/>
         <Pressable accessibilityRole="button" accessibilityLabel="메시지 보내기" accessibilityState={{disabled:!!sendDisabled,busy}}

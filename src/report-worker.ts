@@ -3,7 +3,7 @@ import { credentials, mode } from './config.ts';
 import { makeReport, scheduledReports } from './ax.ts';
 import {workChatOrders} from './chat-actions.ts';
 import {orderLabels} from './chat-batch.ts';
-import {refreshChatReports,enrichChatReport} from './chat-report.ts';
+import {refreshChatReports,enrichChatReport,budgetPause} from './chat-report.ts';
 import { buildDailyReport } from './daily-report.ts';
 import { marketClock } from './market-calendar.ts';
 import { setState } from './market-data.ts';
@@ -34,6 +34,12 @@ export async function enqueueTradingDayReports(now: Date) {
 }
 
 async function retry(job: Job, error: unknown) {
+  const pause=budgetPause(error);
+  if(pause){
+    await db.query('UPDATE daily_report_jobs SET last_error=$2,next_attempt=$3 WHERE id=$1',
+      [job.id,pause.message,pause.nextAttempt]);
+    return;
+  }
   const seconds = error instanceof ModelRequestError ? error.retrySeconds : Math.min(900, 60 * (job.failures + 1));
   await db.query(`UPDATE daily_report_jobs SET failures=failures+1,last_error=$2,
     next_attempt=clock_timestamp()+make_interval(secs=>$3) WHERE id=$1`,[job.id,safeReason(error),seconds]);
@@ -133,8 +139,9 @@ export function startReportWorker(changed: () => void) {
         }
         await setState('report-model',{ok:true,message:'보고서 작업 정상'}); changed();
       } catch(error) {
-        modelRetry=Date.now()+1000*(error instanceof ModelRequestError?error.retrySeconds:60);
-        await setState('report-model',{ok:false,message:safeReason(error),nextAttempt:new Date(modelRetry).toISOString()});
+        const pause=budgetPause(error);
+        modelRetry=pause?.until??Date.now()+1000*(error instanceof ModelRequestError?error.retrySeconds:60);
+        await setState('report-model',{ok:false,message:pause?.message??safeReason(error),nextAttempt:new Date(modelRetry).toISOString()});
         changed();
       }
     });

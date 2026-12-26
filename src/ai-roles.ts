@@ -4,6 +4,9 @@
 // 새 AI 작업은 schema name(task)을 taskRoles에 넣으면 된다. 등록되지 않은 task는 'other'로 기록한다.
 import { db } from './db.ts';
 import { credentials, mode } from './config.ts';
+import { reserveCost,settleCost } from './quality-budget.ts';
+import { GrantError } from './quality-grants.ts';
+import { assignedModel, assignmentFailed, assignmentSnapshot, changeRole, managedTask, taskForRole } from './quality-assignment.ts';
 import { setModelRouting } from './model.ts';
 import { recordCall, withTrace } from './tracing.ts';
 import { registerActions, registerTools, AxActionError, type AxAction, type AxTool } from './ax-registry.ts';
@@ -22,6 +25,9 @@ export const fixedRoles = new Set(['knowledge']);
 export type RoleId = (typeof roles)[number]['id'] | 'other';
 const taskRoles: Record<string, RoleId> = {
   ax_answer: 'supervisor',
+  ax_read: 'supervisor',
+  ax_trial: 'supervisor',
+  report_trial: 'report',
   strategy_edit_proposal: 'supervisor',
   session_candidates: 'preopen',
   portfolio_report: 'report',
@@ -45,20 +51,28 @@ async function overrides() {
 }
 
 setModelRouting({
-  model: async (task, fallback) => (await overrides()).get(roleOf(task)) ?? fallback,
-  record: (r) => recordCall(roleOf(r.task), r),
+  beforeSend:req=>reserveCost({...req,role:roleOf(req.task)}),
+  settle:settleCost,
+  model: async (task, fallback) => managedTask(task) ? assignedModel(task,fallback) : (await overrides()).get(roleOf(task)) ?? fallback,
+  record: async (r) => {
+    const id=await recordCall(roleOf(r.task),r);
+    if(!r.ok&&managedTask(r.task))await assignmentFailed(r.task,r.model,r.error);
+    return id;
+  },
   trace: (task, run) => withTrace(task, run),
 });
 
-export class RoleError extends Error {}
+export class RoleError extends Error {
+  readonly status:number;
+  constructor(message:string,status=400){super(message);this.status=status;}
+}
 /** Sets (or, with null, clears) a role's model. */
-export async function setRoleModel(role: unknown, model: unknown) {
+export async function setRoleModel(role: unknown, model: unknown, revision?:unknown,cardId?:string) {
   if (!roles.some((r) => r.id === role)) throw new RoleError('없는 담당 AI입니다.');
   if (fixedRoles.has(role as string)) throw new RoleError('지식 저장소는 임베딩 모델이 고정이라 바꿀 수 없습니다.');
   if (model !== null && (typeof model !== 'string' || !modelPattern.test(model))) throw new RoleError('모델 이름은 영문·숫자·.-_: 64자 이내입니다.');
-  await db.query(`INSERT INTO ai_roles(role,model,updated_at) VALUES($1,$2,now())
-    ON CONFLICT(role) DO UPDATE SET model=EXCLUDED.model,updated_at=now()`, [role, model]);
-  await db.query('INSERT INTO activity(action,detail) VALUES($1,$2)', ['ai.role.model', role + ' → ' + (model ?? '기본 모델')]);
+  try{await changeRole(role as string,model,revision,cardId);}
+  catch(e){if(e instanceof GrantError)throw new RoleError(e.message,e.status);throw e;}
   cache = null;
 }
 
@@ -66,6 +80,7 @@ export async function setRoleModel(role: unknown, model: unknown) {
 export async function roleStatus() {
   const defaultModel = mode === 'fixture' ? null : (await credentials()).openai?.model ?? null;
   const models = await overrides();
+  const assignments=await Promise.all([assignmentSnapshot('ax_read'),assignmentSnapshot('portfolio_report')]);
   const { rows: stats } = await db.query(`SELECT role,count(*)::int AS calls,count(*) FILTER (WHERE NOT ok)::int AS errors,
       coalesce(sum(input_tokens),0)::int AS "inputTokens",coalesce(sum(output_tokens),0)::int AS "outputTokens"
     FROM ai_calls WHERE at >= date_trunc('day', now() AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul' GROUP BY role`);
@@ -84,6 +99,8 @@ export async function roleStatus() {
     ready: mode === 'fixture' || !!defaultModel,
     roles: list.map((r) => ({
       ...r,
+      revision: assignments.find(a=>a.role===r.id)?.revision,
+      assignedTask: assignments.find(a=>a.role===r.id&&a.assigned)?.task,
       model: fixedRoles.has(r.id) ? 'text-embedding-3-small' : models.get(r.id) ?? defaultModel,
       fixed: fixedRoles.has(r.id),
       modelOverride: models.get(r.id) ?? null,
@@ -117,19 +134,23 @@ const roleModelSet: AxAction<{ role: string; model?: string; use_default?: boole
   moneyMoving: false,
   draft: async (i) => {
     const role = roles.find((r) => r.id === i.role)!;
+    const task=taskForRole(role.id);
+    const assignment=task?await assignmentSnapshot(task):null;
     if (!i.use_default && !i.model) return '바꿀 모델 이름을 알려 주세요.';
     const now = (await overrides()).get(role.id) ?? '기본 모델';
     const next = i.use_default ? '기본 모델' : i.model!;
     if (now === next) return role.label + '은 이미 ' + now + '을 씁니다.';
     return {
       title: role.label + ' 모델 변경',
+      pin:assignment?{revision:assignment.revision}:undefined,
       description: role.label + ' · ' + now + ' → ' + next + '\n다음 호출부터 적용합니다. 모델 이름이 틀리면 그 역할의 호출이 실패하고 담당 AI 탭에 오류로 보입니다.' +
+        (assignment?.assigned?'\n'+task+' 업무의 '+assignment.model+' 별도 지정을 해제합니다.':'')+
         (role.id === 'preopen' ? '\n장전 판단은 자율 주문 후보를 정합니다. 모델을 바꾼 뒤 첫 판단 결과를 확인하세요.' : ''),
       confirmLabel: '승인 · 모델 변경',
     };
   },
-  execute: async (i) => {
-    try { await setRoleModel(i.role, i.use_default ? null : i.model ?? null); } catch (e) {
+  execute: async (i,ctx) => {
+    try { await setRoleModel(i.role, i.use_default ? null : i.model ?? null,i.pin?.revision,ctx.cardId); } catch (e) {
       if (e instanceof RoleError) throw new AxActionError(e.message);
       throw e;
     }

@@ -47,7 +47,7 @@ const decisionReplayTool: AxTool<{ ref: string }> = {
   description: '과거 판단(후보·시그널·주문) 한 건을 그 시각에 앱이 알던 자료(knownThen)만으로 다시 보여 주고, 나중에 알게 된 결과(learnedLater)를 따로 돌려줍니다. "그때 왜 샀어?", "그 판단이 맞았어?"에 씁니다.',
   input: { type: 'object', properties: { ref: refField('candidate:…, signal:…, order:… 또는 proposal:…') }, required: ['ref'], additionalProperties: false },
   ownerOnly: true,
-  run: (i) => guard(() => decisionReplay(i.ref)),
+  run: (i, ctx) => guard(() => decisionReplay(i.ref, ctx.strictReplay === true)),
 };
 const schemaDescribeTool: AxTool<{ kind?: string }> = {
   name: 'schema_describe',

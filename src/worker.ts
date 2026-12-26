@@ -3,6 +3,7 @@ import { db } from './db.ts';
 import { credentials, mode, secAgentOf } from './config.ts';
 import { seedFixture } from './fixture.ts';
 import { ModelRequestError } from './model.ts';
+import { budgetPause } from './chat-report.ts';
 import { collectHeadlines } from './headlines.ts';
 import { createSbhPoller } from './sbh-news.ts';
 import { MarketFeed } from './feed.ts';
@@ -54,6 +55,7 @@ export async function startWorker(changed: () => void) {
   let feed: MarketFeed | null = null;
   let closed = false, loaded = '';
   const planRetry = new Map<string, number>();
+  const skippedPlan = new Map<string, string>();
   const observations = new Map<string, string>();
   async function observe(key: string, value: Record<string, unknown>) {
     const fingerprint = JSON.stringify(value);
@@ -73,6 +75,7 @@ export async function startWorker(changed: () => void) {
   let financialRun: Promise<void> | null = null;
   let financialStop: AbortController | undefined;
   let storageRun: Promise<void> | null = null, kbRun: Promise<void> | null = null, kbNext = 0;
+  let embedResume = 0;
   function lost() {
     financialStop?.abort();
     leader = null;
@@ -85,12 +88,20 @@ export async function startWorker(changed: () => void) {
   async function tick() {
     if (!leader) {
       const c = await db.connect();
-      const lock = await c.query('SELECT pg_try_advisory_lock(4172510) AS ok');
+      // Recover skipped sessions once per leadership change, without adding a DB
+      // round trip to each trading tick. A restart must not reopen a skipped plan.
+      const lock = await c.query(`SELECT pg_try_advisory_lock(4172510) AS ok,
+        (SELECT jsonb_object_agg(key,value->>'day') FROM worker_state
+         WHERE key IN ('decision-KR','decision-US') AND value->>'budgetBlocked'='true') AS skipped`);
       if (!lock.rows[0].ok) {
         c.release();
         return;
       }
       leader = c;
+      for (const market of ['KR','US']) {
+        const day=lock.rows[0].skipped?.['decision-'+market];
+        if(typeof day==='string')skippedPlan.set(market,day);
+      }
       c.once('error', () => {
         lost();
         c.release(true);
@@ -118,7 +129,22 @@ export async function startWorker(changed: () => void) {
     // 지식 저장소: new reports, news, disclosures, journal and AX turns every 30 minutes; embeddings need the OpenAI key.
     if (!kbRun && Date.now() >= kbNext) {
       kbNext = Date.now() + 30 * 60_000;
-      kbRun = indexTick(secrets.openai ?? null).then((r) => { if (r.behind) kbNext = Date.now() + 60_000; }).catch(() => { kbNext = Date.now() + 5 * 60_000; console.error('지식 저장소 색인 재시도 대기'); })
+      const keywordsOnly=Date.now()<embedResume;
+      kbRun = indexTick(keywordsOnly?null:secrets.openai??null).then(async r=>{
+        if(r.behind)kbNext=Date.now()+60_000;
+        if(keywordsOnly)kbNext=Math.min(kbNext,embedResume);
+        else if(embedResume&&secrets.openai){
+          embedResume=0;
+          await observe('knowledge-budget',{ok:true,message:'임베딩 예산 대기 해제'});
+        }
+      }).catch(async error=>{
+        const pause=budgetPause(error);
+        if(!pause){kbNext=Date.now()+5*60_000;console.error('지식 저장소 색인 재시도 대기');return;}
+        // Continue keyword indexing without retrying the paid embedding task.
+        embedResume=pause.until;
+        kbNext=Math.min(Date.now()+60_000,embedResume);
+        await observe('knowledge-budget',{ok:false,message:pause.message,nextAttempt:pause.nextAttempt});
+      })
         .finally(() => { kbRun = null; });
     }
     if (!secrets.kis) {
@@ -147,7 +173,7 @@ export async function startWorker(changed: () => void) {
     for (const market of ['KR', 'US'] as const) {
       if (closed || leader !== owner) return;
       const session = marketClock(market, now);
-      if (controls.running && isPlanningWindow(session, now, mode === 'paper') &&
+      if (controls.running && skippedPlan.get(market)!==session.date && isPlanningWindow(session, now, mode === 'paper') &&
           (planRetry.get(market) ?? 0) <= Date.now()) {
         const decide=async()=>{
           try {
@@ -166,9 +192,12 @@ export async function startWorker(changed: () => void) {
               await observe('decision-' + market, {day:session.date, ok:false, message:'OpenAI 모델과 키 등록 대기'});
             }
           } catch (error) {
-            planRetry.set(market, Date.now() + 1000 * (error instanceof ModelRequestError ? error.retrySeconds : 30));
-            const message = error instanceof ModelRequestError ? error.message : 'AI 판단 결과 확인 대기';
-            const state = {day:session.date, ok:false, stage:'decision', message};
+            const pause=budgetPause(error);
+            if(pause)skippedPlan.set(market,session.date);
+            planRetry.set(market,pause?.until??Date.now()+1000*(error instanceof ModelRequestError?error.retrySeconds:30));
+            const message=pause?pause.message+' · 해당 거래일의 장전 판단 생략, 소급 주문 없음':
+              error instanceof ModelRequestError ? error.message : 'AI 판단 결과 확인 대기';
+            const state={day:session.date,ok:false,stage:'decision',message,...(pause?{budgetBlocked:true,nextAttempt:pause.nextAttempt}:{})};
             await observe('decision-' + market, state);
             await observe('trading-' + market, state);
           }

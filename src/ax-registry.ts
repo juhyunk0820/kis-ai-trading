@@ -18,6 +18,7 @@ export type AxContext = {
   owner: boolean;
   /** Set by the supervisor for an authenticated owner's interactive turn only. */
   ownerChat?: boolean;
+  strictReplay?: boolean;
   now: () => Date;
 };
 export type AxTool<I = Record<string, unknown>> = {

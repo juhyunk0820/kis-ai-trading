@@ -18,7 +18,8 @@ export function accountView(a:AccountBalances){
     const won=value===null?null:h.currency==='KRW'?value:fx===null?null:value*fx;
     return {...h,valueKrw:won,weightPct:won!==null&&nav!==null&&nav>0?won/nav*100:null};
   });
-  return {cash,nav,holdings,note:nav===null?'잠정 · 전체 순자산 또는 환율 대사 자료 대기':'증권사 원화 계좌 평가 · 기준 시각 확인'};
+  const basis=a.mode==='paper'?'모의계좌 조회에 증권사 순자산이 포함되지 않습니다.':'증권사 순자산 확인 대기';
+  return {cash,nav,holdings,note:nav===null?basis+(fx===null?' · 환율 확인 대기':''):'증권사 원화 계좌 평가 · 기준 시각 확인'};
 }
 export async function recordBalance(a:AccountBalances,client:QueryClient=db){
   const v=accountView(a);

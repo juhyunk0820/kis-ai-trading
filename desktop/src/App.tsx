@@ -558,7 +558,7 @@ function Dashboard({
               <Text style={s.noteLight}>기간 수익률</Text>
             </View>
           ) : (
-            <Text style={s.noteLight}>기간 수익률은 평가 기록이 이틀 이상 쌓이면 표시합니다.</Text>
+            <Text style={s.noteLight}>기간 수익률 계산에는 연속된 증권사 순자산 기록과 기간별 순입출금 확인이 필요합니다.</Text>
           )}
           <Trend history={axis} />
         </View>
@@ -753,7 +753,7 @@ function Dashboard({
               {page === "포트폴리오" && (
                 <>
                   <View style={s.feature}>
-                    <Text style={s.peek}>전체 평가액</Text>
+                    <Text style={s.peek}>증권사 순자산</Text>
                     <Text style={s.big}>{money(data.navKrw)}</Text>
                     <Text style={s.gain}>{pct(data.returnPct)}</Text>
                     <Text style={s.noteLight}>

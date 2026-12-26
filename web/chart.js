@@ -168,7 +168,11 @@ const stockChart = (() => {
     };
   }
   function watchBook(read, publish, isOpen) {
-    let active=false, disposed=false, busy=false, timer, failures=0, last=null;
+    let active=false, disposed=false, busy=false, timer, failures=0, last=null, received=0;
+    function previous() {
+      const age=Date.now()-received;
+      return last?.asOf && age>=0 && age<30000 && isOpen()!==false ? {...last,source:"cached"} : null;
+    }
     async function refresh(){
       if(disposed||!active||busy)return;
       clearTimeout(timer);
@@ -176,15 +180,17 @@ const stockChart = (() => {
       let delay=3000;
       try {
         const value=await read();
-        if(disposed)return;
+        if(disposed||!active)return;
         failures=0;
-        const previous = value.notice && !value.asOf && last?.asOf && value.refreshAfterMs!==0;
-        last=previous ? {...last,notice:value.notice} : value;
-        publish(last, previous?"이전 수신값을 표시하고 있습니다.":"");
+        const prior=value.notice && !value.asOf && value.refreshAfterMs!==0 ? previous() : null;
+        if(value.asOf)received=Date.now();
+        last=prior ? {...prior,notice:value.notice} : value;
+        publish(last, prior?"이전 수신값을 표시하고 있습니다.":"");
         delay=value.refreshAfterMs ?? 3000;
       }catch(e){
-        if(disposed)return;
+        if(disposed||!active)return;
         failures++;
+        last=previous();
         publish(last,(last?.asOf?"이전 수신값 · ":"")+(e instanceof Error?e.message:"호가 수신 대기")+" · 재연결 중");
         delay=Math.min(30000,2000*2**Math.min(failures-1,4));
       }finally{
@@ -200,6 +206,9 @@ const stockChart = (() => {
       dispose(){disposed=true;clearTimeout(timer);}
     };
   }
+  function bookLabel(book) {
+    return book.source==="cached"?"이전 호가":book.source==="stream"?"KIS 호가 구독 · 기준":"KIS 조회 · 수신";
+  }
   // Date labels under the chart: each label is centred on its bar but kept inside the chart, and a label whose box would
   // touch the next one is dropped, keeping the newest. labelWidth(i) is the label's width in pixels.
   function placeTicks(ticks, points, width, labelWidth, gap = 8) {
@@ -212,6 +221,6 @@ const stockChart = (() => {
     }
     return kept;
   }
-  return {intervals,minutes,timeLabel,plot,animate,placeTicks,createPager,watchBook};
+  return {intervals,minutes,timeLabel,plot,animate,placeTicks,createPager,watchBook,bookLabel};
 })();
 if(typeof module !== "undefined" && module.exports) module.exports = stockChart;

@@ -68,4 +68,43 @@ try {
   const failed=await cold();
   assert.equal(failed.refreshAfterMs,undefined);assert.match(failed.notice,/재조회 대기/);
   assert.equal(attempts,1);
+
+  // December 24 closes early in New York. Do not drop the entire most recent
+  // KIS page because all of its minutes were recorded after that close.
+  mock.timers.setTime(Date.parse('2026-12-26T09:00:00Z'));
+  await db.query("INSERT INTO instruments(market,symbol,name,exchange) VALUES('US','AAPL','Apple','NASD')");
+  const usRows=Array.from({length:120},(_,n)=>{
+    const m=16*60+59-n, h=Math.floor(m/60), mm=two(m%60);
+    return {xymd:'20261224',xhms:two(h)+mm+'00',kymd:'20261225',khms:two(h-10)+mm+'00',
+      open:'99',high:'102',low:'98',last:'101',evol:'10'};
+  });
+  const cursors=[];
+  const usFeed={mode:'paper',async request(path,id,params){
+    assert.equal(id,'HHDFS76950200');
+    cursors.push(params.KEYB);
+    const output2=params.KEYB ? usRows.filter(b=>b.xymd+b.xhms<=params.KEYB) : usRows;
+    return {body:{output1:{rsym:'DNASAAPL'},output2},more:false};
+  }};
+  async function usPage(before) {
+    const params=new URLSearchParams({interval:'1m'});
+    if(before)params.set('before',before);
+    for(let i=0;i<30;i++) {
+      const result=await chartPage('US','AAPL',params,usFeed);
+      if(!result.refreshAfterMs)return result;
+      await delay(10);
+    }
+    throw Error('US chart stalled');
+  }
+  const latestUs=await usPage();
+  assert.equal(latestUs.bars.length,80);
+  assert.equal(latestUs.bars.at(-1).at,'2026-12-24T21:59:00.000Z');
+  assert.match(latestUs.notice,/정규장 외 포함/);
+  assert.match(latestUs.notice,/지연 가능/);
+  const olderUs=await usPage(latestUs.nextBefore);
+  assert.equal(olderUs.bars.length,40);
+  assert.ok(olderUs.bars.at(-1).at<latestUs.bars[0].at);
+  assert.deepEqual(cursors,['','20261224153900']);
+  const exhausted=await usPage(olderUs.nextBefore);
+  assert.equal(exhausted.nextBefore,null);
+  assert.equal(exhausted.bars.length,0);
 } finally {gate.resolve();mock.timers.reset();await db.end();}

@@ -18,4 +18,5 @@ export function createPager(load:(interval:Interval,before:string|null)=>Promise
   state:()=>ChartState;select:(interval:Interval)=>void;latest:()=>void;older:()=>void;newer:()=>void;retry:()=>void;active:(visible:boolean)=>void;dispose:()=>void;
 };
 export type Book = {asks:{level:number;price:number;quantity:number|null}[];bids:{level:number;price:number;quantity:number|null}[];notice:string|null;asOf:string|null;source?:string;refreshAfterMs?:number};
+export function bookLabel(book:Book):string;
 export function watchBook(read:()=>Promise<Book>,publish:(book:Book|null,error:string)=>void,isOpen:()=>boolean|undefined):{active:(v:boolean)=>void;refresh:()=>Promise<void>;dispose:()=>void};

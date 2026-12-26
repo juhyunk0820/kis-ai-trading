@@ -3,7 +3,7 @@ import React,{useEffect,useRef,useState} from "react";
 import {AppState,Linking,Pressable,StyleSheet,Text,TextInput,View} from "react-native";
 import {Box,Button} from "./controls";
 import {StockChart} from "./StockChart";
-import {watchBook,type Book} from "../../web/chart";
+import {bookLabel,watchBook,type Book} from "../../web/chart";
 import {HttpError,request,type Candidate,type Quote,type Session,type Snapshot} from "./connection";
 import {grade,marks,yearCells,yearHeads,type Health} from "./health-text";
 
@@ -103,7 +103,7 @@ function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapsh
     {levels.map(i=>{const a=book!.asks.find(x=>x.level===i),b=book!.bids.find(x=>x.level===i);
       return <View style={styles.row} key={i}>{[String(i),fmt(a?.price),fmt(a?.quantity),fmt(b?.price),fmt(b?.quantity)].map((v,j)=>
         <Text key={j} style={styles.cell}>{v}</Text>)}</View>;})}
-    <Hint>{[bookError,book?.notice,book?.asOf?(book.source==="stream"?"KIS 실시간 구독":"KIS 조회")+" · "+clock(book.asOf)+" · "+currency+" / 주":null].filter(Boolean).join(" · ") || "호가 조회 중"}</Hint>
+    <Hint>{[bookError,book?.notice,book?.asOf?bookLabel(book)+" "+clock(book.asOf)+" · "+currency+" / 주":null].filter(Boolean).join(" · ") || "호가 조회 중"}</Hint>
     <HealthBlock health={health} error={healthError}/>
     {sources?.news?.length ? <><Sub>관련 기사</Sub><Links items={sources.news} onError={setSourceError}/>
       <Links items={[{title:"SBHNews · 기사 제목 원문 · CC BY 4.0",url:"https://creativecommons.org/licenses/by/4.0/"}]} onError={setSourceError}/></>:null}

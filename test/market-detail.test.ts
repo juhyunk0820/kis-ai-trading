@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readBook } from '../src/market-detail.ts';
+import { bookSnapshot,readBook } from '../src/market-detail.ts';
 import { dartFilings,dartMetrics,dartStatements,issuerSources,secMetrics } from '../src/market-detail-sources.ts';
 
 test('KIS books keep actual levels, absent prices and unknown quantities distinct', () => {
@@ -9,6 +9,27 @@ test('KIS books keep actual levels, absent prices and unknown quantities distinc
   assert.deepEqual(kr.bids,[{level:1,price:70400,quantity:0},{level:3,price:70300,quantity:null}]);
   const us=readBook('US',{output1:{rsym:'DNASAAPL'},output2:[{pbid1:'201.45',vbid1:'9',pask1:'202.10',vask1:'-1'}]});
   assert.deepEqual(us,{asks:[{level:1,price:202.1,quantity:null}],bids:[{level:1,price:201.45,quantity:9}]});
+});
+test('US paper book uses the first real bid and ask, distinguishes missing prices, and rejects another symbol',async()=>{
+  const item={market:'US',symbol:'AAPL',name:'Apple',exchange:'NASD'} as const;
+  const output1={rsym:'DNASAAPL',dymd:'20261224',dhms:'125959'};
+  const levels={code:'AAPL',pbid1:'1.10',pask1:'1.12',vask1:'4',vbid1:'0',pbid2:'1.08'};
+  let count=0;
+  const call=(fields:Record<string,string>,header=output1)=>bookSnapshot(item,{mode:'paper',request:async(path,tr,args)=>{
+    assert.equal(path,'/uapi/overseas-price/v1/quotations/inquire-asking-price');
+    assert.equal(tr,'HHDFS76200100');
+    assert.deepEqual(args,{AUTH:'',EXCD:'NAS',SYMB:'AAPL'});
+    count++;
+    return {body:{output1:header,output2:[fields]},more:false};
+  }});
+  const book=await call(levels);
+  assert.equal(count,1);
+  assert.deepEqual(book.bids,[{level:1,price:1.1,quantity:0}]);
+  assert.match(book.notice??'',/미국 1호가.*2026-12-24 12:59:59.*지연/);
+  assert.match((await call(levels,{...output1,dhms:'250000'})).notice??'',/원본 시각 미제공/);
+  assert.equal((await call({...levels,code:'MSFT'})).asOf,null);
+  assert.equal((await call(levels,{...output1,rsym:'DNASMSFT'})).asOf,null);
+  assert.equal((await call({...levels,pbid1:'0',pask1:''})).asOf,null);
 });
 test('company filing links retain only official report IDs and numeric DART section coordinates', () => {
   const id='20261201000001';

@@ -103,10 +103,11 @@ test('실제 계좌 자산비중 표의 마지막 순자산 합계와 USD 예수
 test('여러 KRX 체결 메시지와 해외 원천 한국시간을 UTC로 변환',() => {
   const a = Array(47).fill('0'); a[0]='005930'; a[1]='090001'; a[2]='32500';a[33]='20261202';
   const b = [...a]; b[2]='32550';
-  const q = parseTrades('0|H0STCNT0|002|'+[...a,...b].join('^'));
+  const q = parseTrades('0|H0STCNT0|002|'+[...a,...b].join('^'),'2026-12-02T00:00:01.001Z');
   assert.deepEqual(q.map(x=>x.price),[32500,32550]); assert.equal(q[0].sourceTime,'2026-12-02T00:00:01.000Z');
   const us = Array(26).fill('0');us[1]='IBM';us[6]='20261203';us[7]='003000';us[11]='225.99';
-  assert.equal(parseTrades('0|HDFSCNT0|001|'+us.join('^'))[0].sourceTime,'2026-12-02T15:30:00.000Z');
+  us[0]='DNYSIBM';
+  assert.equal(parseTrades('0|HDFSCNT0|001|'+us.join('^'),'2026-12-02T15:30:00.005Z')[0].sourceTime,'2026-12-02T15:30:00.000Z');
 });
 test('공개 마스터 ZIP에서 각 미국 거래소의 보통주만 조회',async () => {
   const instruments = await loadUniverse('US',(async input => {
@@ -115,11 +116,11 @@ test('공개 마스터 ZIP에서 각 미국 거래소의 보통주만 조회',as
   }) as typeof fetch);
   assert.deepEqual(instruments.map(x=>x.exchange),['NASD','NYSE','AMEX']); assert.equal(instruments.length,3);
 });
-test('실전 KOSPI·KOSDAQ 지수 체결 구독, 원천 거래일자 미제공',() => {
+test('KOSPI·KOSDAQ 지수의 영업 시각에 한국 수신일 적용',() => {
   const ix = Array(30).fill('0'); ix[0]='0001';ix[1]='140002';ix[2]='3213.25';
-  const q = parseTrades('0|H0UPCNT0|001|'+ix.join('^'))[0];
+  const q = parseTrades('0|H0UPCNT0|001|'+ix.join('^'),'2026-12-02T05:00:02.005Z')[0];
   assert.equal(q.symbol,'KOSPI');assert.equal(q.price,3213.25);assert.equal(q.currency,'POINT');
-  assert.equal(q.kind,'index');assert.equal(q.sourceTime,null);
+  assert.equal(q.kind,'index');assert.equal(q.sourceTime,'2026-12-02T05:00:02.000Z');
 });
 
 function tail(length:number, fields:Record<number,string>) {

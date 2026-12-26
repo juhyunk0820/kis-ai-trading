@@ -11,6 +11,16 @@ const pct = (n: number | null | undefined) => (n == null ? "—" : (n > 0 ? "▲
 const tone = (n: number | null | undefined) => (n == null || n === 0 ? theme.muted : n > 0 ? theme.up : theme.down);
 const price = (i: TapeItem) => fmt(i.price) + (i.currency === "KRW" ? "원" : i.currency === "USD" ? " USD" : "");
 const clock = (t?: string | null) => (t && Number.isFinite(Date.parse(t)) ? new Date(t).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", hour12: false }) + " KST" : "수신 전");
+const status = (i: TapeItem) => i.statusLabel || (i.live ? "구독" : "최근 수신");
+function details(i: TapeItem) {
+  if (!i.receivedAt) return i.asOf ? ["기준 " + clock(i.asOf)] : [];
+  return [
+    (i.quality?.split(" · ")[0] || "KIS") + " · " + (i.sourceDay || "기준일 미제공"),
+    i.sourceTime ? "원본 " + clock(i.sourceTime) : "원본 시각 미제공",
+    "수신 " + clock(i.receivedAt),
+  ];
+}
+const badge = (i: TapeItem) => <Text style={[s.status, i.live ? s.live : null]}>{i.live ? "● " : ""}{status(i)}</Text>;
 
 function Run({ items }: { items: TapeItem[] }) {
   return <View style={s.run}>{items.map((i) => (
@@ -18,7 +28,7 @@ function Run({ items }: { items: TapeItem[] }) {
       <Text style={s.name}>{i.name}{i.held ? <Text style={s.held}> 보유</Text> : null}</Text>
       <Text style={s.price}>{price(i)}</Text>
       <Text style={[s.change, { color: tone(i.changePct) }]}>{pct(i.changePct)}</Text>
-      {i.live ? <Text style={s.live}>●</Text> : null}
+      {badge(i)}
     </View>
   ))}</View>;
 }
@@ -91,13 +101,17 @@ export function MarketQuotes({ tape }: { tape?: MarketTape }) {
   };
   return (
     <Box title="시장 시세">
-      <Text style={s.empty}>{tape?.source ?? "KIS"} · ●는 최근 5분 이내의 장중 구독 시세입니다. 조회 시세는 지연될 수 있습니다.</Text>
+      {tape?.feedStatus ? <Text style={s.feed}>{tape.feedStatus}</Text> : null}
+      <Text style={s.empty}>{tape?.source ?? "KIS"} · 기준일은 거래소 현지 날짜입니다. ●는 원본과 수신 시각이 모두 최근 5분 이내인 장중 구독입니다. 조회 시세는 지연될 수 있습니다.</Text>
       <View style={s.cards}>{items.map((i) => (
         <View key={i.market + i.symbol} style={[s.card, i.changePct ? { borderTopColor: tone(i.changePct) } : null]}>
           <Text style={s.name}>{i.name}{i.kind === "stock" ? " · " + i.symbol : ""}</Text>
           <Text style={s.big}>{i.price == null ? "—" : price(i)}</Text>
           <Text style={[s.change, { color: tone(i.changePct) }]}>{pct(i.changePct)}</Text>
-          <Text style={s.empty}>{clock(i.asOf)}{i.live ? " · 실시간" : ""}</Text>
+          <View style={s.timing}>
+            {badge(i)}
+            {details(i).map(line => <Text key={line} style={s.time}>{line}</Text>)}
+          </View>
         </View>
       ))}</View>
       <Text style={s.closeTitle}>확인한 종가 · 거래소 현지 날짜의 정규장 종가</Text>
@@ -127,10 +141,14 @@ const s = StyleSheet.create({
   held: { color: theme.mint, fontSize: 11 },
   price: { color: theme.text, fontWeight: "700", fontSize: 14 },
   change: { fontSize: 12 },
-  live: { color: theme.mint, fontSize: 9 },
+  status: { color: theme.muted, fontSize: 11, fontWeight: "600" },
+  live: { color: theme.mint },
+  feed: { color: theme.text, backgroundColor: theme.nav, fontSize: 12, padding: 8, borderRadius: 6 },
+  timing: { marginTop: 4, paddingTop: 6, borderTopWidth: 1, borderColor: theme.border, gap: 3 },
+  time: { fontSize: 11, color: theme.muted },
   empty: { color: theme.muted, fontSize: 12, padding: 4 },
   cards: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  card: { minWidth: 150, padding: 10, gap: 3, borderWidth: 1, borderTopWidth: 2, borderColor: theme.border, borderRadius: 7, backgroundColor: theme.nav },
+  card: { flexBasis: 204, flexGrow: 1, maxWidth: 270, padding: 10, gap: 3, borderWidth: 1, borderTopWidth: 2, borderColor: theme.border, borderRadius: 7, backgroundColor: theme.nav },
   big: { color: theme.text, fontSize: 17, fontWeight: "700" },
   closeTitle: { color: theme.muted, fontSize: 12, marginTop: 12 },
   closeGroup: { gap: 6, marginTop: 8 },

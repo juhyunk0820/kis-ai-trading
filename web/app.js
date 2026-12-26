@@ -624,7 +624,7 @@ function homeValueCard(s) {
       (hv.basis === "assets" ? '<p class="metric-note">계좌 순자산 자료가 없어 보유 자산 합계로 표시합니다.</p>' : "") +
       (hasReturn
         ? '<p class="' + (s.returnPct < 0 ? "loss" : "gain") + '">' + esc(percent(s.returnPct)) + " 기간 수익률</p>" + chart(s.history, "valueKrw", krw)
-        : '<p class="metric-note">기간 수익률은 평가 기록이 이틀 이상 쌓이면 표시합니다.</p>'),
+        : '<p class="metric-note">기간 수익률 계산에는 연속된 증권사 순자산 기록과 기간별 순입출금 확인이 필요합니다.</p>'),
     go("portfolio", "포트폴리오"),
   );
 }
@@ -691,7 +691,7 @@ function portfolio(s) {
           : note("입출금과 평가 기록이 확인되면 수익률을 표시합니다.")),
     ) +
     panel(
-      "평가 이력",
+      "증권사 순자산 이력",
       '<div class="metric">' +
         esc(krw(s.navKrw)) +
         "</div>" +
@@ -830,8 +830,7 @@ function drawData() {
   tapeView.draw(byId("tape"), s.tape);
   if (ownSection.has(page)) return;
   if (page === "markets") {
-    const quotes = tapeView.section(s.tape);
-    if (byId("marketIndices")._markup !== quotes) byId("marketIndices").innerHTML = byId("marketIndices")._markup = quotes;
+    tapeView.renderSection(byId("marketIndices"), s.tape);
     marketView.draw(byId("data"), s);
     return;
   }

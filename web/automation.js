@@ -49,7 +49,7 @@ function buyingPowerPanel(p) {
     '<dl>' + totals.map(([label,value]) => '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>').join("") + '</dl>' +
     (p.total ? '<p class="power-result">' + (stale ? "이전 결과 · " : "") +
       'KIS 확인 ' + fmt(p.verified) + ' / ' + fmt(p.total) + '종목 · 1주 이상 매수 가능 ' + fmt(p.buyable) + '종목' +
-      '<span>' + (p.reviewed === false ? "장전 GPT 판단 대기" :
+      '<span>' + (p.previousDay ? "이전 거래일 구매력 기록" : p.reviewed === false ? "장전 GPT 판단 대기" :
         'GPT 선정 매수 ' + fmt(p.selectedBuys) + ' · 매도 ' + fmt(p.selectedSells) + ' · 구매력으로 보류 ' + fmt(p.blocked) + '건') + '</span></p>' : "") +
     (p.reason ? '<p class="auto-note">' + esc(p.reason) + '</p>' : "") +
     '<p class="meta">원화 자동환전을 이용하면 달러 예수금이 0이어도 매수할 수 있습니다. 종목별 수량은 같은 예산을 쓰므로 합산하지 않습니다. 조회만으로 환전이나 주문이 진행되지는 않습니다.</p>' +

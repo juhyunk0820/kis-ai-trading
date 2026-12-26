@@ -139,9 +139,45 @@ test('AX paper replay preserves order conditions, de-duplicates approval and arc
       const partial:BrokerOrder={...sell,filledQuantity:2,filledAmount:200,remainingQuantity:3,status:'partial'};
       assert.deepEqual(await previousDay([partial],[partial]),{status:'partial',filled:2});
       assert.deepEqual(await previousDay([partial]),{status:'unknown',filled:2});
+      for(const remainingQuantity of [null,4]) {
+        assert.deepEqual(await previousDay([{...partial,remainingQuantity}],[partial]),{status:'unknown',filled:2});
+        assert.match(await reason(),/이력 잔량/);
+      }
+      assert.deepEqual(await previousDay([partial],[{...partial,status:'cancelled'}]),{status:'unknown',filled:2});
+      assert.deepEqual(await previousDay([{...partial,status:'filled',filledQuantity:5,remainingQuantity:1}]),{status:'unknown',filled:2});
+      assert.deepEqual(await previousDay([partial],[partial]),{status:'partial',filled:2});
       const cancelled:BrokerOrder={...partial,remainingQuantity:0,status:'cancelled'};
       assert.deepEqual(await previousDay([cancelled,cancelled]),{status:'cancelled',filled:2});
       assert.equal((await c.query("SELECT count(*)::int AS n FROM journal WHERE order_id='prior-sell' AND event='cancelled'")).rows[0].n,1);
+
+      // The first historical lookup fails. Reconcile the other date, then stop the trading cycle.
+      await c.query(`INSERT INTO orders(id,market,symbol,exchange,side,quantity,price,status,broker_id,branch,trading_date,filled)
+        VALUES('retry-a','US','XYZ','NASD','sell',5,100,'partial','0016','017','2026-12-01',2),
+              ('retry-b','US','XYZ','NASD','sell',5,100,'partial','0016','017','2026-12-02',2)`);
+      const dates:string[]=[];
+      const retry=async(fail:boolean,notify:()=>void)=>reconcile({...gateway,paperUsOutstanding:async()=>[],
+        executions:async q=>{
+          if(q.from==='20261204')return [];
+          dates.push(q.from);
+          if(fail&&q.from===dates[0])throw Error('synthetic history timeout');
+          return [{...sell,status:'filled',tradingDate:q.from,filledQuantity:5,remainingQuantity:0,filledAmount:500}];
+        }},'US','2026-12-04',notify);
+      const retries=async()=> (await c.query(`SELECT to_char(trading_date,'YYYYMMDD') AS day,status,filled FROM orders
+        WHERE id IN ('retry-a','retry-b') ORDER BY trading_date`)).rows;
+      let refreshes=0;
+      await assert.rejects(retry(true,()=>{refreshes++;}),/과거 주문 이력 조회 실패/);
+      assert.equal(dates.length,2);
+      assert.deepEqual(await retries(),['20261201','20261202'].map(day=>day===dates[0]
+        ?{day,status:'unknown',filled:2}:{day,status:'filled',filled:5}));
+      assert.equal(refreshes,2);
+      await assert.rejects(retry(true,()=>{refreshes++;}),/과거 주문 이력 조회 실패/);
+      assert.equal(refreshes,2);
+      assert.equal((await c.query(`SELECT count(*)::int n FROM journal WHERE order_id IN ('retry-a','retry-b')
+        AND detail LIKE '%과거 거래일 주문 이력 조회 실패%'`)).rows[0].n,1);
+      await retry(false,()=>{refreshes++;});
+      assert.equal(refreshes,3);
+      assert.deepEqual(await retries(),['20261201','20261202'].map(day=>({day,status:'filled',filled:5})));
+      assert.equal(calls.length,3);
       const noSale={...gateway,balances:async()=>({mode:'paper',holdings:[{market:'US',symbol:'XYZ',availableQuantity:0}]})} as unknown as typeof gateway;
       assert.equal(await sendIntent(noSale,'paper',{id:'sell-again',market:'US',symbol:'XYZ',exchange:'NASD',side:'sell',quantity:1,price:100,tradingDate:'2026-12-03'},now),'power');
       assert.equal(calls.length,3);

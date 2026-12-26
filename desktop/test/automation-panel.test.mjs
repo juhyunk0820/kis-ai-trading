@@ -6,7 +6,7 @@ import {runInNewContext} from "node:vm";
 const panel = runInNewContext(
   readFileSync(new URL("../../web/automation.js", import.meta.url), "utf8") + "\nautomationPanel;",
   {
-    panel: (title, body) => title + body, go: () => "", fmt: String,
+    panel: (title, body) => title + body, go: () => "", fmt: String, epoch: 1,
     marketName: m => m === "KR" ? "국내" : "미국",
     esc: text => String(text).replaceAll("<", "&lt;").replaceAll('"', "&quot;"),
   },
@@ -23,6 +23,18 @@ const progress = market => ({
     key:String(i), label, status:i === 4 ? "부분 체결" : "완료", tone:i === 4 ? "running" : "done",
     detail:i === 4 ? "2 / 5주" : "", at:i === 4 ? "2026-12-28T15:04:03Z" : null,
   })),
+});
+
+test("historical buying power does not claim today's GPT is still pending or mix in its picks", () => {
+  const power = {day:"2026-12-24", total:1, verified:1, buyable:1, status:"stale", reviewed:false};
+  const display = fields => panel({markets:[], usBuyingPower:{...power,...fields}},true);
+  for (const reviewed of [true,false]) {
+    const html = display({previousDay:true,reviewed,selectedBuys:2});
+    assert.match(html,/이전 거래일 구매력 기록/);
+    assert.doesNotMatch(html,/장전 GPT 판단 대기|GPT 선정 매수/);
+  }
+  assert.match(display({}),/장전 GPT 판단 대기/);
+  assert.match(display({previousDay:false,reviewed:true,selectedBuys:2}),/GPT 선정 매수 2/);
 });
 
 test("desk uses each market's own step order, Korean calendar date and fill evidence", () => {

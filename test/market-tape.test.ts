@@ -4,7 +4,44 @@ import pg from 'pg';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { isClosingSnapshot, tapeSymbols } from '../src/market-tape.ts';
+import { isClosingSnapshot, marketTape, tapeSymbols } from '../src/market-tape.ts';
+import { indexPollInterval } from '../src/feed.ts';
+
+test('장외 지수 조회 대기는 한국·미국 정규장 개장 시각을 넘기지 않는다', () => {
+  for (const [market, open] of [
+    ['KR', '2026-12-04T00:00Z'], ['US', '2026-12-28T14:30Z'], ['US', '2026-07-08T13:30Z'],
+  ] as const) {
+    assert.equal(indexPollInterval(market, new Date(Date.parse(open) - 3_600_000)), 900_000);
+    assert.equal(indexPollInterval(market, new Date(Date.parse(open) - 7_000)), 7_000);
+    assert.equal(indexPollInterval(market, new Date(open)), 30_000);
+  }
+});
+
+test('시세 띠는 모의 조회, 전날 지수와 미래 시각을 실시간으로 표시하지 않는다', async () => {
+  const now = new Date('2026-12-04T15:00Z');
+  const recent = new Date(+now - 1000);
+  const index = { market:'US', kind:'index', symbol:'NASDAQ', label:'NASDAQ', quality:'지수 조회',
+    at:recent, price:5000, ix_current:true, ix_change:-2, ix_price:5000, ix_at:recent, ix_day:'2026-12-03' };
+  const stock = { market:'US', kind:'stock', symbol:'AAPL', name:'Apple', quality:'체결 구독',
+    at:recent, price:100, prev_close:100, last_day:null };
+  const rows = [
+    index,
+    { ...index, symbol:'DOW', price:5100, ix_current:false },
+    { ...index, symbol:'SP500', quality:'지수 조회', ix_current:true, ix_day:'2026-12-04', ix_change:null },
+    stock,
+    { ...stock, symbol:'MSFT', quality:'모의 조회 · 지연 가능' },
+    { ...stock, symbol:'AMD', at:new Date(+now + 1) },
+    { ...stock, symbol:'NVDA', at:new Date(+now - 300_000) },
+  ];
+  const client = { query:async () => ({rows}) } as unknown as Parameters<typeof marketTape>[0];
+  const tape = await marketTape(client, [], now);
+  assert.deepEqual(tape.items.filter(i => i.live).map(i => i.symbol), ['AAPL']);
+  assert.deepEqual(tape.items.slice(0,3).map(i => i.changePct), [-2,null,null]);
+  assert.equal(tape.closes.US.day, '2026-12-03');
+  assert.equal(tape.closes.US.rows[0].changePct, -2);
+  const afterClose = await marketTape(client, [], new Date('2026-12-04T21:00:01Z'));
+  assert.ok(afterClose.items.every(i => !i.live));
+});
 
 test('시세 띠 기본 종목은 lab 시장 시세와 같은 지수 5개와 종목 4개', () => {
   assert.deepEqual(tapeSymbols.map((t) => t.symbol), ['KOSPI', 'KOSDAQ', 'NASDAQ', 'DOW', 'SP500', '005930', '000660', 'AAPL', 'MSFT']);

@@ -86,14 +86,31 @@ export function matchedPower(scan:PowerScan|undefined,day:string,rows:Stock[],no
 }
 
 type Review = {selectedBuys:number;selectedSells:number;blocked:number};
+
+// A sequential scan can be recent even when its first observations have already
+// expired. Rebuild display totals without changing the persisted plan or scan.
+function currentObservations(scan:PowerScan,now:number,cash:Cash) {
+  let expired=0;
+  const items=scan.items.map(item=>{
+    if(fresh(item.checkedAt,now))return item;
+    if(item.checkedAt)expired++;
+    return {...unknown(item),checkedAt:item.checkedAt};
+  });
+  const panel=summarize(scan.day,cash,items,scan.total,scan.status==='checking');
+  return {...panel,checked:scan.checked,checkedAt:scan.checkedAt,
+    reason:expired ? '종목별 조회 만료 '+expired+'건 · 미확인으로 표시합니다. 다시 조회하세요.' : panel.reason};
+}
+
 export function powerPanel(scan:PowerScan|undefined, day:string, plan:Review|undefined, now:Date, cash:Cash){
   const empty={day,total:0,checked:0,verified:0,buyable:0,items:[],budgetUsd:null,checkedAt:null,
     status:'idle',reason:'미국 장전 판단 때 자동으로 조회합니다.'};
-  const stale=scan && (!fresh(scan.checkedAt,+now) || scan.day!==day);
-  const shown=scan ? stale ? {...scan,status:'stale',budgetUsd:null,
-    reason:'조회 시점이 지나 다시 확인해야 합니다.'}:scan : empty;
-  return {...shown,...cash,reviewed:!!plan,exchangeRate:scan?.exchangeRate??cash.exchangeRate,
-    selectedBuys:plan?.selectedBuys??0,selectedSells:plan?.selectedSells??0,blocked:plan?.blocked??0};
+  const previousDay=!!scan && scan.day!==day;
+  const shown=!scan?empty:previousDay || !fresh(scan.checkedAt,+now)
+    ? {...scan,...cash,status:'stale',budgetUsd:null,reason:'조회 시점이 지나 다시 확인해야 합니다.'}
+    : currentObservations(scan,+now,cash);
+  const review=previousDay?undefined:plan;
+  return {...cash,...shown,previousDay,reviewed:!!review,
+    selectedBuys:review?.selectedBuys??0,selectedSells:review?.selectedSells??0,blocked:review?.blocked??0};
 }
 
 export const verifiedInstructions=[

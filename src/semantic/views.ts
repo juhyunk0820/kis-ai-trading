@@ -32,7 +32,9 @@ export async function entityGet(raw: unknown) {
   const e = r && entity(r.kind);
   if (!r || !e) throw badRef(raw);
   const where = keyWhere(e, r);
-  const { rows: [found] } = await db.query(`SELECT to_jsonb(t) AS row FROM ${e.table} t WHERE ${where.sql}`, where.args);
+  // Both the entity_get tool and MCP resource reads resolve their references here.
+  const table = e.kind === 'chat' ? 'ax_searchable_chat' : e.table;
+  const { rows: [found] } = await db.query(`SELECT to_jsonb(t) AS row FROM ${table} t WHERE ${where.sql}`, where.args);
   if (!found) return { ref: formatRef(r), found: false, note: `${e.label}을(를) 찾지 못했습니다.` };
   const row = found.row as Row;
   // 자료 저장소 규칙: model_allowed=false 자료는 AI 판단에 쓰지 않는다. 이 결과는 AX·외부 AI에게 가므로 없는 것으로 답한다.

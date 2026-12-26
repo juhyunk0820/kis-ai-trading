@@ -45,7 +45,7 @@ export function promptFingerprint(body: Record<string, unknown>): PromptFingerpr
  */
 export type ModelRouting = {
   model(task: string, fallback: string): Promise<string>;
-  record(r: ModelCallRecord): Promise<void>;
+  record(r: ModelCallRecord): Promise<string | void>;
   /** Runs one call inside a trace: the caller's trace if there is one, else a new trace named after the task. */
   trace?<T>(task: string, run: () => Promise<T>): Promise<T>;
 };
@@ -79,10 +79,20 @@ async function respondOnce(key: ModelKey, task: string, body: Record<string, unk
     const r = await result.json();
     response = r;
     if (r.status !== 'completed' || !Array.isArray(r.output)) throw Error('완료된 모델 결과가 없습니다.');
-    await record({ ok: true, inputTokens: r.usage?.input_tokens, outputTokens: r.usage?.output_tokens,
+    const respondedAt = new Date().toISOString();
+    const callId = await record({ ok: true, inputTokens: r.usage?.input_tokens, outputTokens: r.usage?.output_tokens,
       cachedTokens: r.usage?.input_tokens_details?.cached_tokens, reasoningTokens: r.usage?.output_tokens_details?.reasoning_tokens,
       request: { model, ...body }, response: r });
-    return r.output as { type: string; [k: string]: unknown }[];
+    return {
+      output: r.output as { type: string; [k: string]: unknown }[],
+      call: {
+        callId: typeof callId === 'string' ? callId : null,
+        model,
+        resolvedModel: typeof r.model === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(r.model) ? r.model : null,
+        promptHash: prompt.hash, promptVersion: task + '@' + prompt.hash,
+        requestedAt: new Date(started).toISOString(), respondedAt,
+      },
+    };
   } catch (e) {
     await record({ ok: false, error: e instanceof Error ? e.message.slice(0, 200) : '오류', request: { model, ...body }, response });
     throw e;
@@ -106,11 +116,19 @@ export async function askModel(
   input: unknown,
   fetcher: typeof fetch = fetch,
 ) {
-  return outputJson(await respond(key, name, {
+  return (await askModelWithReceipt(key, name, schema, instructions, input, fetcher)).response;
+}
+
+/** The receipt belongs to this response, even if the role's model changes during the request. */
+export async function askModelWithReceipt(
+  key: ModelKey, name: string, schema: Schema, instructions: string, input: unknown, fetcher: typeof fetch = fetch,
+) {
+  const { output, call } = await respond(key, name, {
     instructions,
     input: JSON.stringify(input),
     text: { format: { type: 'json_schema', name, strict: true, schema } },
-  }, fetcher));
+  }, fetcher);
+  return { response: outputJson(output), call };
 }
 
 export type ModelTool = { name: string; description: string; parameters: unknown };
@@ -142,12 +160,12 @@ export async function askModelWithTools(
     };
     let output;
     try {
-      output = await respond(key, name, include ? { ...body, include } : body, fetcher);
+      output = (await respond(key, name, include ? { ...body, include } : body, fetcher)).output;
     } catch (e) {
       // A model without reasoning may refuse the reasoning include: ask once more without it.
       if (!(e instanceof ModelRequestError && e.upstreamStatus === 400 && include && round === 0)) throw e;
       include = undefined;
-      output = await respond(key, name, body, fetcher);
+      output = (await respond(key, name, body, fetcher)).output;
     }
     const calls = output.filter((v) => v.type === 'function_call');
     if (!calls.length || round >= maxRounds) return outputJson(output);

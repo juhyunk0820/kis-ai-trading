@@ -14,8 +14,20 @@ test('AX 패널의 화면 문맥: 보이는 종목으로 "이거"를 바꾸고, 
   assert.equal(withScreenSymbol('이거 2주 사줘', us), 'NVDA 2주 사줘');
   // No symbol on screen → nothing replaced; bad shapes are dropped.
   assert.equal(withScreenSymbol('이거 2주 사줘', screenContext({page: 'home', title: '운용 데스크'})), '이거 2주 사줘');
+  assert.deepEqual(screenContext({page:'evaluations', title:'판단 평가'}), {page:'evaluations', title:'판단 평가'});
   assert.deepEqual(screenContext({page: 'markets', symbol: '005930'}), {page: 'markets', title: undefined});
   assert.equal(screenContext({page: 'Home<script>'}), undefined);
   assert.equal(screenContext('markets'), undefined);
   assert.deepEqual(screenContext({page: 'markets', market: 'KR', symbol: '; drop'}), {page: 'markets', title: undefined});
+});
+
+test('평가 도구는 오너 채팅에만 제공하고 보고서, 데모, 위임한 MCP 토큰에서는 숨긴다', async () => {
+  process.env.DATABASE_URL ??= 'postgres://unused@127.0.0.1:1/unused';
+  const {supervisorTools} = await import('../src/ax-supervisor.ts');
+  const {mcpTools} = await import('../src/mcp.ts');
+  const evaluation = (t:{name:string}) => t.name==='evaluations_review';
+  assert.ok(supervisorTools({owner:true},true).some(evaluation));
+  assert.ok(!supervisorTools({owner:true},false).some(evaluation));
+  assert.ok(!supervisorTools({owner:false},true).some(evaluation));
+  assert.ok(!mcpTools().some(evaluation));
 });

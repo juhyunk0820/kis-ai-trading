@@ -1,0 +1,12 @@
+**
+!airflow/
+!airflow/dags/
+!airflow/dags/kis_evaluation.py
+!airflow/check.py
+!src/
+!src/evaluation.ts
+!src/evaluation-portfolio.ts
+!src/evaluation-store.ts
+!src/evaluation-cli.ts
+!src/evaluation-types.ts
+!package.json

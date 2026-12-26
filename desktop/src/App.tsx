@@ -31,6 +31,8 @@ import { GurusView } from "./GurusView";
 import { DisclosuresView } from "./DisclosuresView";
 import { AiOps } from "./AiOps";
 import { AutomationStatus } from "./AutomationStatus";
+import { EvaluationView } from "./EvaluationView";
+import type { EvaluationFilter } from "./evaluation-text";
 import { ChatView } from "./ChatView";
 import { AxDock } from "./AxDock";
 import { LineageBox } from "./Lineage";
@@ -85,23 +87,24 @@ const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
 const menus = [
   "운용 데스크", "시그널", "포트폴리오", "보유 자산", "시장·후보", "관심종목", "이벤트 캘린더", "공시 보드", "구루 포트폴리오",
-  "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AX·보고서", "운영·계좌", "AI 운영", "공지사항",
+  "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AI 판단 평가", "AX·보고서", "운영·계좌", "AI 운영", "공지사항",
 ] as const;
 type Page = (typeof menus)[number];
 // Page ids the server understands in the AX panel's screen context (same names as the web pages).
 const pageKey: Partial<Record<Page, string>> = {
+  "AI 판단 평가": "evaluations",
   "운용 데스크": "home", "시그널": "signals", "추천 전략": "recommended", "전략 만들기": "lab", "전략 보관함": "library", "전략 설정": "strategy",
   "시장·후보": "markets", "포트폴리오": "portfolio", "보유 자산": "assets", "거래 일지": "journal", "AX·보고서": "ax", "운영·계좌": "account",
   "구루 포트폴리오": "gurus", "공시 보드": "disclosures", "관심종목": "watchlist", "이벤트 캘린더": "calendar", "AI 운영": "aiops",
 };
 // Renewal IA: pages are grouped under the six top-level menus.
-const ownerPages = new Set<Page>(["시그널", "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "관심종목", "AI 운영"]);
+const ownerPages = new Set<Page>(["시그널", "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "관심종목", "AI 운영", "AI 판단 평가"]);
 const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
   ["홈", ["운용 데스크"]],
   ["시그널", ["시그널"]],
   ["전략", ["추천 전략", "전략 만들기", "전략 보관함", "전략 설정"]],
   ["시장", ["시장·후보", "관심종목", "이벤트 캘린더", "공시 보드", "구루 포트폴리오"]],
-  ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AX·보고서"]],
+  ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AI 판단 평가", "AX·보고서"]],
   ["설정", ["운영·계좌", "AI 운영"]],
 ];
 const groupOfPage = (page: Page) => menuGroups.find(([, items]) => items.includes(page))?.[0];
@@ -344,6 +347,7 @@ function Dashboard({
   const [axTab,setAxTab] = useState<"chat"|"reports">("chat");
   const [openedChatReport,setOpenedChatReport] = useState("");
   const [openedStrategy, setOpenedStrategy] = useState(false);
+  const [evaluationFilter, setEvaluationFilter] = useState<EvaluationFilter>({});
   const [focusedMenu, setFocusedMenu] = useState<Page | null>(null);
   const [labOpen, setLabOpen] = useState<{ id: string; n: number } | null>(null);
   const [navFold, setNavFold] = useState<NavFold>({ pinned: new Set(), folded: new Set() });
@@ -397,7 +401,8 @@ function Dashboard({
     setRefreshing(true);
     void watcher.current.refresh();
   }
-  function change(to: Page) {
+  function change(to: Page, filter?: EvaluationFilter) {
+    if (to === "AI 판단 평가") setEvaluationFilter(filter ?? {});
     if (to === "공지사항") void update.check();
     if (to === "전략 설정") setOpenedStrategy(true);
     setPage(to);
@@ -543,6 +548,7 @@ function Dashboard({
   const home = data && (
     <>
       <AutomationStatus status={data.automation}
+        onEvaluation={data.canManageStrategy === true ? (market, day) => change("AI 판단 평가", {market, day}) : undefined}
         powerAction={data.mode === "paper" && data.canManageStrategy === true ? {
           busy,
           onCheck: () => { void mutate("/api/strategy/US/power", {}, "미국 후보의 KIS 매수 가능 수량을 조회합니다."); },
@@ -729,6 +735,10 @@ function Dashboard({
                 </Text>
               ) : null}
               {page === "운용 데스크" && home}
+              {data.canManageStrategy === true && page === "AI 판단 평가" && (
+                <EvaluationView key={[data.mode, evaluationFilter.market, evaluationFilter.day].join("/")}
+                  session={session} mode={data.mode} onExpired={logout} initial={evaluationFilter} />
+              )}
               {data.canManageStrategy === true && (page === "전략 만들기" || page === "전략 보관함") && (
                 <StrategyLab session={session} mode={page === "전략 보관함" ? "library" : "make"} onExpired={logout} onOpen={() => change("전략 만들기")} onSignals={() => change("시그널")} openRequest={labOpen} />
               )}
@@ -851,7 +861,10 @@ function Dashboard({
               )}
               {page === "거래 일지" && (
                 <>
-                  <Box title="주문 기록">{tableOrders()}</Box>
+                  <Box title="주문 기록">
+                    {data.canManageStrategy === true && <Button secondary onPress={() => change("AI 판단 평가")}>AI 판단 평가 보기</Button>}
+                    {tableOrders()}
+                  </Box>
                   {selectedOrder && (
                     <Box title={selectedOrder.symbol + " · 주문 상세"}>
                       {selectedOrder.side === "sell" && (

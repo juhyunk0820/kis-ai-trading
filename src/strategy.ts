@@ -15,8 +15,9 @@ import {
 } from './strategy-settings.ts';
 import { buildStrategyPredicate, strategyInstructions, type RuleField } from './strategy-rules.ts';
 import type { Market } from './kis/types.ts';
-import { askModel, objectSchema, textField, type ModelKey } from './model.ts';
-import { withTrace } from './tracing.ts';
+import { askModelWithReceipt, objectSchema, textField, type ModelKey } from './model.ts';
+import { currentTrace, withTrace } from './tracing.ts';
+import { captureEvaluation } from './evaluation-capture.ts';
 import { riskFlags, type RiskFlag } from './dart.ts';
 import { decisionOutcomes, summarizeFeedback } from './feedback.ts';
 import { aiGate, gateInstruction, gatePicks } from './ai-gate.ts';
@@ -111,6 +112,8 @@ const usPlanningInstructions = [
 const holdInstructions =
   '매수와 매도를 따로 판단하라. picks에 매수가 없으면 holdReasons.buy에, 매도가 없으면 holdReasons.sell에 ' +
   '입력 자료에 근거한 보류 이유를 한국어로 한 문장씩 적어라. 제안한 방향은 빈 문자열로 둔다. ' +
+  '특정 종목의 매수 또는 매도를 검토하고 명확한 이유로 보류한 경우에만 holds에 해당 ref와 방향(side), 한국어 이유(reason)를 적어라. ' +
+  '종목당 하나만 기록하고 picks 종목과 단순 미선정 종목은 제외하라. 해당 종목이 없으면 빈 배열로 둔다. ' +
   '서버의 주문 검증 결과나 체결 여부는 추측하지 마라.';
 
 async function prepareInputs(
@@ -333,16 +336,52 @@ const picksSchema = objectSchema({
   },
   feedbackUsed: textField,
   holdReasons: objectSchema({ buy: textField, sell: textField }),
+  holds: {
+    type: 'array',
+    items: objectSchema({ ref: textField, side: { type: 'string', enum: ['buy', 'sell'] }, reason: textField }),
+  },
 });
 
 function holdReason(value: unknown) {
   return typeof value === 'string' ? value.trim().slice(0, 250) : '';
 }
 
+/** Holds are observations. Never let an invalid observation change a valid order or become an implicit hold. */
+export function classifyHolds(raw: unknown, allowed: Set<string>, proposed: Set<string>) {
+  const holds = new Map<string, { side: Pick['side']; reason: string }>();
+  const invalid = new Set<string>();
+  let rejected = 0;
+  if (!Array.isArray(raw)) {
+    // An omitted array provides no evidence that the other instruments were simply not selected.
+    for (const ref of allowed) if (!proposed.has(ref)) invalid.add(ref);
+    return { holds, invalid, rejected: 1 };
+  }
+  for (const item of raw) {
+    const ref = item?.ref;
+    if (!allowed.has(ref) || proposed.has(ref) || invalid.has(ref)) {
+      rejected++;
+      continue;
+    }
+    const reason = holdReason(item.reason);
+    const previous = holds.get(ref);
+    if (!reason || (item.side !== 'buy' && item.side !== 'sell') ||
+        (previous && (previous.side !== item.side || previous.reason !== reason))) {
+      if (holds.delete(ref)) rejected++;
+      invalid.add(ref);
+      rejected++;
+    } else if (previous) {
+      rejected++;
+    } else {
+      holds.set(ref, { side: item.side, reason });
+    }
+  }
+  return { holds, invalid, rejected };
+}
+
 type BasePrepared = Awaited<ReturnType<typeof prepareInputs>>;
 type Prepared = ReturnType<typeof withPower<BasePrepared>>;
 async function modelDecisions(prepared: Prepared, key: ModelKey, fetcher: typeof fetch) {
-  const response = await askModel(
+  const { response, call } = await askModelWithReceipt(
     key,
     'session_candidates',
     picksSchema,
@@ -370,7 +409,9 @@ async function modelDecisions(prepared: Prepared, key: ModelKey, fetcher: typeof
         sell: proposedSells ? '' : holdReason(response.holdReasons?.sell),
       }
     : undefined;
-  return { decisions, feedbackUsed: note, holdReasons, review, proposedBuys, proposedSells, riskBlocked };
+  const observations = classifyHolds(response.holds, new Set(prepared.input.inputs.map(i => i.ref)), new Set(proposals.map(p => p.ref)));
+  return { decisions, feedbackUsed: note, holdReasons, review, proposedBuys, proposedSells, riskBlocked,
+    proposals, priced, observations, call };
 }
 function pricedDecisions(prepared: Prepared, raw: unknown) {
   const refs = new Map(prepared.rows.map((r, i) => ['S' + (i + 1), r]));
@@ -409,8 +450,8 @@ export async function testStrategyDecision(
     ]), prepared.gate);
   } else {
     if (!key) throw new StrategyError(409, '먼저 해당 계좌 환경의 OpenAI 모델과 API 키를 등록하세요.');
-    model = key.model;
     const result = await modelDecisions(prepared, key, fetcher);
+    model = result.call.model;
     ({ decisions, feedbackUsed, review:powerReview } = result);
     // Strategy tests show a paired hold only when the model proposed neither side.
     if (!result.proposedBuys && !result.proposedSells) holdReasons = result.holdReasons;
@@ -443,6 +484,59 @@ type PlanningEvidence = {
   power?: ReturnType<typeof planningPower>;
   modelStartedAt?: string;
 };
+
+type EvaluationInput = {
+  ref: string; symbol: string; name: string; exchange: string; closeDay: string; close: number;
+  held: number | null; rank: number; buyable: number | null; evidence: string[];
+  previousClose: number; changePct: number; volume: number | null; selection?: Score;
+  estimatedCashShares: number | null; buyingPowerCheckedAt: string | null;
+  kind: 'buy' | 'sell' | 'hold' | 'unselected' | 'invalid';
+  side: Pick['side'] | null; reason: string | null; quantity: number | null; limitPct: number | null;
+  price: number | null; effectiveQuantity: number | null; candidateId: string | null;
+  gate: 'reduced' | 'stopped' | null; blocked: 'risk' | 'unknown' | 'quantity' | 'budget' | null;
+};
+type ModelDecision = Awaited<ReturnType<typeof modelDecisions>>;
+export type EvaluationCapture = {
+  market: Market; day: string; marker: string; strategyVersion: number | null; strategyHash: string;
+  selectedAt: string; decidedAt: string;
+  call: ModelDecision['call'] & { traceId: string | null };
+  holdReasons: { buy: string; sell: string }; invalidHolds: number; inputs: EvaluationInput[];
+};
+
+function availableEvidence(prepared: Prepared, row: ResearchRow) {
+  return [
+    'daily:' + prepared.input.market + ':' + row.symbol + ':' + row.day,
+    ...prepared.input.news.map(n => n.id),
+    ...prepared.input.articles.filter(a => !a.symbols.length || a.symbols.includes(row.symbol)).map(a => a.id),
+  ];
+}
+
+// Derive this snapshot from the ordered input and checks of this one call. No later account or price reads.
+function evaluationInputs(prepared: Prepared, decision: ModelDecision, ids: Map<string, string>): EvaluationInput[] {
+  const proposed = new Map(decision.proposals.map(p => [p.ref, p]));
+  const priced = new Map(decision.priced.map(p => [p.pick.ref, p]));
+  return prepared.input.inputs.map((input, i): EvaluationInput => {
+    const { ref, symbol, held, close, previousClose, changePct, volume, estimatedCashShares } = input;
+    const row = prepared.rows[i], power = prepared.power?.items[i];
+    const pick = proposed.get(ref), checked = priced.get(ref), hold = decision.observations.holds.get(ref);
+    const gate = checked?.gate === 'reduced' || checked?.gate === 'stopped' ? checked.gate : null;
+    const blocked = pick && !checked ? 'risk' : decision.review?.blockedByRef.get(ref) ?? null;
+    const price = checked?.price ?? (pick ? limitPrice(prepared.input.market, close, pick.limitPct, pick.side) : null);
+    return {
+      ref, symbol, name: row.name, exchange: row.exchange, closeDay: row.day, close, held, rank: i + 1,
+      previousClose, changePct, volume, estimatedCashShares, selection: row.selection,
+      buyable: power?.quantity ?? null, buyingPowerCheckedAt: power?.checkedAt ?? null,
+      evidence: availableEvidence(prepared, row),
+      kind: pick?.side ?? (hold ? 'hold' : decision.observations.invalid.has(ref) ? 'invalid' : 'unselected'),
+      side: pick?.side ?? hold?.side ?? null, reason: pick?.reason.slice(0, 2500) ?? hold?.reason ?? null,
+      quantity: pick?.quantity ?? null, limitPct: pick?.limitPct ?? null,
+      price: price && Number.isFinite(price) && price > 0 ? price : null,
+      effectiveQuantity: blocked || gate === 'stopped' ? 0 : checked?.pick.quantity ?? null,
+      candidateId: ids.get(ref) ?? null, gate, blocked,
+    };
+  });
+}
+
 function planningPower({total, checked, verified, buyable, checkedAt}: PowerScan) {
   return {total, checked, verified, buyable, checkedAt};
 }
@@ -497,7 +591,8 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
         'INSERT INTO strategy_sessions(market,trading_date,strategy_version) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
         [market, day, strategy.version],
       );
-      return { ...prepared, version: strategy.version };
+      const strategyHash = createHash('sha256').update(JSON.stringify(strategy.settings)).digest('hex');
+      return { ...prepared, version: strategy.version, strategyHash };
     });
     if (!work) return;
     if ('waiting' in work) {
@@ -505,7 +600,8 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
       if (work.waiting !== previous?.waiting || work.shortlist !== previous?.shortlist) await report(true, work.waiting);
       return { waiting: work.waiting };
     }
-    evidence.selectedAt = new Date().toISOString();
+    const selectedAt = new Date().toISOString();
+    evidence.selectedAt = selectedAt;
     evidence.shortlist = work.rows.length;
     if (market === 'KR') {
       // These are estimates from the model input. The broker checks actual quantities at order time.
@@ -533,11 +629,12 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
     evidence.modelStartedAt = new Date().toISOString();
     await report();
     if(!active()||destroy)throw Error('장전 판단 중단');
-    const { decisions: picks, feedbackUsed, holdReasons, review, proposedBuys, proposedSells, riskBlocked } =
-      await modelDecisions(prepared, key, fetcher);
+    const decision = await modelDecisions(prepared, key, fetcher);
+    const { decisions: picks, feedbackUsed, holdReasons, review, proposedBuys, proposedSells, riskBlocked, call } = decision;
     if(!active())throw Error('장전 판단 중단');
     if (destroy) throw Error('장전 판단 리더 연결이 끊겼습니다.');
     const result = await transaction(async (c) => {
+      const decidedAt = new Date().toISOString();
       const claim = await c.query(
         'INSERT INTO worker_state(key,value) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING key',
         [
@@ -551,7 +648,7 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
             ...(review?{powerReview:{blocked:review.blocked,excluded:review.excluded,
               selectedBuys:picks.filter(x=>x.pick.side==='buy').length,
               selectedSells:picks.filter(x=>x.pick.side==='sell').length}}:{}),
-            model: key.model,
+            model: call.model,
             strategyVersion: work.version,
             feedbackUsed,
             holdReasons,
@@ -560,14 +657,11 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
         ],
       );
       if (!claim.rowCount) return;
+      const candidateIds = new Map<string, string>();
       for (const { pick, row, price, gate } of picks) {
         const id =
           'D-' + createHash('sha256').update([market, day, row.symbol].join(':')).digest('hex').slice(0, 16);
-        const evidence = [
-          'daily:' + market + ':' + row.symbol + ':' + row.day,
-          ...work.input.news.map((n) => n.id),
-          ...work.input.articles.filter(a => !a.symbols.length || a.symbols.includes(row.symbol)).map(a => a.id),
-        ];
+        const evidence = availableEvidence(prepared, row);
         await c.query(
           `INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason,evidence,strategy_version,feedback_note,ai_gate,source)
              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'preopen')`,
@@ -588,7 +682,14 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
             gate,
           ],
         );
+        candidateIds.set(pick.ref, id);
       }
+      await captureEvaluation(c, {
+        marker, market, day, selectedAt, decidedAt, strategyVersion: work.version, strategyHash: work.strategyHash,
+        call: { ...call, traceId: currentTrace()?.id ?? null },
+        holdReasons: holdReasons ?? { buy: '', sell: '' }, invalidHolds: decision.observations.rejected,
+        inputs: evaluationInputs(prepared, decision, candidateIds),
+      });
       return { picks: picks.length };
     });
     if (result) notify();

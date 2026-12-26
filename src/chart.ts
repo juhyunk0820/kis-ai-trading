@@ -7,6 +7,7 @@ import { chartIntervals, exchangeStamp, kisChartPage, minuteCount, type Bar, typ
 import type { Instrument, Market } from './kis/types.ts';
 import type { KisHttp } from './kis/http.ts';
 import { lastClosedSession, marketClock } from './market-calendar.ts';
+import { saveHistory } from './market-data.ts';
 export { lastClosedSession } from './market-calendar.ts';
 
 const minute=60_000, day=86_400_000, pageSize=80;
@@ -66,6 +67,7 @@ function latestMinuteEnd(item:Instrument, at:Date) {
 }
 
 async function storeOriginal(item:Instrument,unit:Interval,bars:Bar[],now:Date) {
+  const observedAt=new Date();
   // A daily candle of a session that has not closed yet is still forming: it stays out of both stores, so the
   // settled close later written for that day is the only version signals, backtests and saved charts ever read.
   if(unit==='1d')bars=settledBars(item.market,bars,now);
@@ -76,14 +78,8 @@ async function storeOriginal(item:Instrument,unit:Interval,bars:Bar[],now:Date) 
     (excluded.open,excluded.high,excluded.low,excluded.close,excluded.volume,excluded.stored_at)`,
     [item.market,item.symbol,unit,JSON.stringify(bars)]);
   // Daily candles are the same adjusted series the scanner and backtests read: keep one daily store.
-  if(unit==='1d')await db.query(`INSERT INTO daily_prices(market,symbol,day,open,high,low,close,volume,stored_at)
-    SELECT $1,$2,(b.at AT TIME ZONE 'UTC')::date,
-      CASE WHEN b.open>0 THEN b.open END,CASE WHEN b.high>0 THEN b.high END,CASE WHEN b.low>0 THEN b.low END,b.close,b.volume,now()
-    FROM jsonb_to_recordset($3) b(at timestamptz,open numeric,high numeric,low numeric,close numeric,volume numeric) WHERE b.close>0
-    ON CONFLICT(market,symbol,day) DO UPDATE SET close=excluded.close,volume=coalesce(excluded.volume,daily_prices.volume),
-      open=coalesce(excluded.open,daily_prices.open),high=coalesce(excluded.high,daily_prices.high),
-      low=coalesce(excluded.low,daily_prices.low),stored_at=excluded.stored_at`,
-    [item.market,item.symbol,JSON.stringify(bars)]);
+  if(unit==='1d')await saveHistory(item,bars.map(({at,...b})=>({...b,tradingDate:at.slice(0,10)})),now,false,
+    {source:'kis.chart',observedAt});
 }
 /** Daily candles up to the last session that has closed at `now` (all of them when the calendar is unknown). */
 export function settledBars<T extends {at:string}>(market:Market,bars:T[],now:Date):T[] {

@@ -15,6 +15,7 @@ const titles = {
   library: "전략 보관함",
   strategy: "전략 설정",
   journal: "거래 일지",
+  evaluations: "AI 판단 평가",
   ax: "AX·보고서",
   account: "운영·계좌",
   aiops: "AI 운영",
@@ -261,6 +262,7 @@ function signOut() {
   gurusView.reset();
   disclosuresView.reset();
   aiOpsView.reset();
+  evaluationView.reset();
   calendarView.reset();
   marketView.reset();
   archiveView.reset();
@@ -422,7 +424,7 @@ async function refresh() {
   }
 }
 // Renewal IA: pages are grouped under the six top-level menus.
-const ownerPages = new Set(["signals", "recommended", "strategy", "lab", "library", "watchlist", "aiops"]);
+const ownerPages = new Set(["signals", "recommended", "strategy", "lab", "library", "watchlist", "aiops", "evaluations"]);
 // Pages that draw their own section instead of the shared data/actions area.
 const ownSection = new Set([...ownerPages, "gurus", "disclosures", "calendar"]);
 const menuGroups = [
@@ -430,7 +432,7 @@ const menuGroups = [
   ["시그널", ["signals"]],
   ["전략", ["recommended", "lab", "library", "strategy"]],
   ["시장", ["markets", "watchlist", "calendar", "disclosures", "gurus"]],
-  ["내 투자", ["portfolio", "assets", "journal", "ax"]],
+  ["내 투자", ["portfolio", "assets", "journal", "evaluations", "ax"]],
   ["설정", ["account", "aiops"]],
 ];
 // Sidebar groups fold away so the menu fits without scrolling. Hovering a group header opens it for a moment;
@@ -518,6 +520,7 @@ function screenContext() {
 function navigate(to) {
   if (!Object.hasOwn(titles, to) || (ownerPages.has(to) && snapshot?.canManageStrategy !== true)) return;
   if (page === "markets" && to !== page) marketView.leave();
+  if (page === "evaluations" && to !== page) evaluationView.reset();
   page = to;
   navFolded.delete(groupOf(page));
   byId("marketIndices").hidden = page !== "markets";
@@ -535,6 +538,7 @@ function navigate(to) {
   byId("disclosures").hidden = page !== "disclosures";
   byId("calendar").hidden = page !== "calendar";
   byId("aiops").hidden = page !== "aiops";
+  byId("evaluations").hidden = page !== "evaluations";
   byId("data").hidden = ownSection.has(page);
   byId("actions").hidden = ownSection.has(page);
   if (page === "strategy") strategyEditor.open();
@@ -546,6 +550,7 @@ function navigate(to) {
   if (page === "disclosures") disclosuresView.open();
   if (page === "calendar") calendarView.open();
   if (page === "aiops") aiOpsView.open();
+  if (page === "evaluations") evaluationView.open();
   drawData();
   drawActions();
 }
@@ -639,7 +644,7 @@ function recentOrders(s, n) {
 function home(s) {
   const latest = s.orders[0];
   return (
-    automationPanel(s.automation, s.mode === "paper" && s.canManageStrategy === true) +
+    automationPanel(s.automation, s.mode === "paper" && s.canManageStrategy === true, s.canManageStrategy === true) +
     '<div class="home-grid">' +
     '<div class="home-value">' + homeValueCard(s) + "</div>" +
     '<div class="home-order">' +
@@ -750,6 +755,7 @@ function journal(s) {
             ]),
           )
         : note("계좌의 주문이 없습니다."),
+      s.canManageStrategy === true ? go("evaluations", "AI 판단 평가") : "",
     ) +
     panel(
       "체결·대사 일지",

@@ -71,6 +71,21 @@ try {
   assert.equal(modelCalls,1);assert.equal(picks.rowCount,1);assert.equal(picks.rows[0].quantity,4);
   assert.equal(picks.rows[0].price,70000);assert.deepEqual(picks.rows[0].evidence,['daily:KR:005930:2026-12-02']);
   assert.equal((await db.query('SELECT strategy_version FROM candidates LIMIT 1')).rows[0].strategy_version,2);
+  const frozen=(await db.query('SELECT event FROM evaluation_runs')).rows;
+  assert.equal(frozen.length,1);
+  const saved=frozen[0].event;
+  assert.equal(saved.inputs[0].kind,'buy');
+  assert.equal(saved.inputs[0].quantity,4);
+  assert.equal(saved.strategyVersion,2);
+  assert.equal(saved.inputs[0].candidateId,(await db.query('SELECT id FROM candidates LIMIT 1')).rows[0].id);
+  assert.ok(!JSON.stringify(saved).includes('fixture-only'));
+  // A duplicate event fails inside a savepoint, never breaks the caller's transaction.
+  const {captureEvaluation}=await import('/app/src/evaluation-capture.ts');
+  const {transaction}=await import('/app/src/db.ts');
+  await transaction(async c=>{
+    assert.equal(await captureEvaluation(c,saved),false);
+    assert.equal((await c.query('SELECT count(*)::int AS n FROM evaluation_runs')).rows[0].n,1);
+  });
   assert.equal((await db.query("SELECT value FROM worker_state WHERE key='plan-KR-2026-12-03'")).rows[0].value.strategyVersion,2);
   await initDb();
   assert.equal((await getStrategy('KR')).version,3); assert.deepEqual(await getStrategy('US'),us1);

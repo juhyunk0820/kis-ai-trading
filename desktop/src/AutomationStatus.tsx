@@ -134,7 +134,8 @@ export type AutomationView = {
   }[];
 };
 
-export function AutomationStatus({status, powerAction}:{status?: AutomationView; powerAction?: CheckAction}) {
+export function AutomationStatus({status, powerAction, onEvaluation}:{status?: AutomationView; powerAction?: CheckAction;
+  onEvaluation?: (market: "KR" | "US", day: string) => void}) {
   if (!status) return null;
   return <Box title="자동매매 진행">
     <View style={s.head}><Text style={s.heading}>{status.permission}</Text><Text style={s.note}>{status.heartbeat}</Text></View>
@@ -150,6 +151,7 @@ export function AutomationStatus({status, powerAction}:{status?: AutomationView;
         {m.details.map(line => <Text key={line} style={s.note}>{line}</Text>)}
       </>}
       <View style={s.schedule}><Text style={s.scheduleText}>{m.schedule}</Text></View>
+      {onEvaluation && <Button secondary onPress={() => onEvaluation(m.market,m.day)}>이 거래일 AI 판단 평가</Button>}
     </View>)}</View>
     {powerAction && status.usBuyingPower && <PowerPanel key={status.usBuyingPower.day} p={status.usBuyingPower} action={powerAction} />}
   </Box>;

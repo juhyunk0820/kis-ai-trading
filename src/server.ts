@@ -30,6 +30,7 @@ import { db, initDb, transaction } from './db.ts';
 import { credentials, demoEnabled, mode, port, secAgentOf } from './config.ts';
 import { audit } from './snapshot.ts';
 import { dropSharedSnapshot, resetFingerprint, sharedSnapshot, snapshotChanged } from './snapshot-feed.ts';
+import { currentEvaluation, evaluationPage, startEvaluations } from './evaluation-service.ts';
 import { runAction, startWorker } from './service.ts';
 import { requestUsPower } from './worker.ts';
 import { publishedLabReports } from './report-store.ts';
@@ -134,7 +135,7 @@ export class InputError extends Error {
 const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
-  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/aiops.js', '/aiops.css', '/lineage.js', '/lineage.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js']);
+  '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/aiops.js', '/aiops.css', '/lineage.js', '/lineage.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js', '/evaluation.js', '/evaluation.css']);
 // Web files are read once: their bytes, gzip copy and ETag stay in memory until the server restarts with a new image.
 const assetCache = new Map<string, Promise<{ data: Buffer; gzip: Buffer; etag: string }>>();
 function webAsset(name: string) {
@@ -239,6 +240,14 @@ const server = http.createServer(async (req, res) => {
       revoke(token);
       changed();
       return reply(res, 200, { ok: true });
+    }
+    if (path === '/api/evaluations' || path === '/api/evaluation-summary' || path?.startsWith('/api/evaluations/')) {
+      if (!authorized(token, 'owner')) return reply(res,403,{error:'오너 로그인이 필요합니다.'});
+      if (method !== 'GET') return reply(res,405,{error:'평가 조회 전용입니다.'});
+      try {
+        const result=evaluationPage(await currentEvaluation(),path,new URL(req.url!,'http://localhost').searchParams);
+        return reply(res,result.status,result.body);
+      } catch { return reply(res,503,{error:'검증된 평가본을 준비하고 있습니다. 잠시 후 다시 조회해 주세요.'}); }
     }
     if (path === '/api/snapshot' && method === 'GET')
       return reply(res, 200, { ...(await sharedSnapshot()), canManageStrategy: authorized(token, 'owner') });
@@ -716,6 +725,7 @@ janitor.unref();
 await initDb();
 const stop = await startWorker(workerChanged);
 const stopReports = startReportWorker(workerChanged);
+const stopEvaluations = startEvaluations();
 server.listen(port, process.env.HOST ?? '0.0.0.0', () =>
   console.log('거래 서버 준비 · ' + mode + ' · ' + port),
 );
@@ -726,6 +736,7 @@ async function shutdown() {
   clearTimeout(workerCheck);
   clearTimeout(notification);
   clearInterval(janitor);
+  stopEvaluations();
   for (const ws of peers.keys()) ws.terminate();
   server.close();
   await Promise.all([stop(), stopReports()]);

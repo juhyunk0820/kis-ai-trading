@@ -67,7 +67,7 @@ const sources: Source[] = [
   { kind: 'journal', select: 'j.id,j.occurred_at,j.event,j.detail,o.market,o.symbol', from: 'journal j LEFT JOIN orders o ON o.id=j.order_id',
     time: 'j.occurred_at', id: 'j.id', where: 'true',
     doc: (r) => ({ id: 'journal:' + r.id, kind: 'journal', title: '일지 · ' + r.event, body: r.event + ': ' + r.detail, market: r.market, symbol: r.symbol, knownAt: r.occurred_at }) },
-  { kind: 'chat', select: 'id,question,answer,as_of', from: 'chat_messages', time: 'as_of', id: 'id', where: "status='answered'",
+  { kind: 'chat', select: 'id,question,answer,as_of', from: 'ax_searchable_chat', time: 'as_of', id: 'id', where: "status='answered'",
     // as_of is when the question arrived; the answer is finished within the turn's five-minute limit, so it counts as known then.
     doc: (r) => ({ id: 'chat:' + r.id, kind: 'chat', title: 'AX 대화 · ' + String(r.question).slice(0, 60), body: '질문: ' + r.question + '\n답: ' + r.answer,
       market: null, symbol: null, knownAt: new Date(new Date(r.as_of).getTime() + 5 * 60_000) }) },
@@ -135,7 +135,7 @@ export async function indexDocs(docs: Doc[]) {
 const eligible = `CASE d.kind
   WHEN 'news' THEN EXISTS (SELECT 1 FROM research r WHERE r.id=substr(d.id,6) AND r.model_allowed)
   WHEN 'report' THEN EXISTS (SELECT 1 FROM reports r WHERE r.id=substr(d.id,8) AND r.analysis_status='ready')
-  WHEN 'chat' THEN EXISTS (SELECT 1 FROM chat_messages m WHERE m.id=substr(d.id,6)::bigint AND m.status='answered')
+  WHEN 'chat' THEN EXISTS (SELECT 1 FROM ax_searchable_chat m WHERE m.id=substr(d.id,6)::bigint AND m.status='answered')
   WHEN 'journal' THEN EXISTS (SELECT 1 FROM journal j WHERE j.id=substr(d.id,9)::bigint)
   WHEN 'disclosure' THEN EXISTS (SELECT 1 FROM disclosures f WHERE f.receipt_no=substr(d.id,12))
   ELSE false END`;

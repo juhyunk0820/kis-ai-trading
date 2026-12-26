@@ -77,8 +77,21 @@ jobs:
           docker compose -p "$COMPOSE_PROJECT_NAME" down --volumes
           docker compose -p "$COMPOSE_PROJECT_NAME-prod" down --volumes
 
+  evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.14.0
+      - name: Compare offline Airflow DAG to standalone evaluator
+        run: |
+          docker build --network=none -f airflow/Dockerfile -t kis-eval04-airflow:local .
+          node ops/verify-evaluation.mjs fixture
+
   publish:
-    needs: verify
+    needs: [verify, evaluation]
     if: github.event_name == 'push'
     permissions:
       contents: read

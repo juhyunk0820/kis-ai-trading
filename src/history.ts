@@ -3,7 +3,8 @@
 // until each instrument reaches the target depth or its listing date. Everything that reads prices (charts,
 // backtests, signals) reads these tables first, so KIS is only asked for what is still missing.
 import type { PoolClient } from 'pg';
-import { db } from './db.ts';
+import { atomic, db } from './db.ts';
+import { appendPriceRevisions } from './price-revisions.ts';
 import { marketClock } from './market-calendar.ts';
 import { saveHistory } from './market-data.ts';
 import { tapeSymbols } from './market-tape.ts';
@@ -117,7 +118,7 @@ export async function backfillStep(source: HistorySource, market: Market, now: D
     await putCoverage(c, market, item.symbol, { earliest: item.earliest, latest: null, complete: false, failed: true });
     return { symbol: item.symbol, added: 0, failed: true };
   }
-  if (prices.length) await saveHistory(item, prices, now, false);
+  if (prices.length) await saveHistory(item, prices, now, false, { observedAt: new Date() });
   const oldest = prices.length ? iso(prices[0].tradingDate) : null;
   const newest = prices.length ? iso(prices.at(-1)!.tradingDate) : null;
   const earliest = oldest && (!item.earliest || oldest < item.earliest) ? oldest : item.earliest;
@@ -127,14 +128,17 @@ export async function backfillStep(source: HistorySource, market: Market, now: D
   return { symbol: item.symbol, added: prices.length, failed: false };
 }
 
-export async function saveIndexDays(c: Client, symbol: IndexSymbol, days: IndexDay[]) {
+export async function saveIndexDays(c: Client, symbol: IndexSymbol, days: IndexDay[], asOf: Date, observedAt = asOf) {
   if (!days.length) return;
-  await c.query(
-    `INSERT INTO index_daily(symbol,day,open,high,low,close,volume)
-     SELECT $1,day::date,open,high,low,close,volume FROM jsonb_to_recordset($2) AS d(day text,open numeric,high numeric,low numeric,close numeric,volume numeric)
-     ON CONFLICT(symbol,day) DO UPDATE SET close=excluded.close,volume=coalesce(excluded.volume,index_daily.volume),
-       open=coalesce(excluded.open,index_daily.open),high=coalesce(excluded.high,index_daily.high),low=coalesce(excluded.low,index_daily.low)`,
-    [symbol, JSON.stringify(days.map((d) => ({ day: iso(d.tradingDate), open: d.open, high: d.high, low: d.low, close: d.close, volume: d.volume })))]);
+  await atomic(c, async client => {
+    await client.query(
+      `INSERT INTO index_daily(symbol,day,open,high,low,close,volume)
+       SELECT $1,day::date,open,high,low,close,volume FROM jsonb_to_recordset($2) AS d(day text,open numeric,high numeric,low numeric,close numeric,volume numeric)
+       ON CONFLICT(symbol,day) DO UPDATE SET close=excluded.close,volume=coalesce(excluded.volume,index_daily.volume),
+         open=coalesce(excluded.open,index_daily.open),high=coalesce(excluded.high,index_daily.high),low=coalesce(excluded.low,index_daily.low)`,
+      [symbol, JSON.stringify(days.map((d) => ({ day: iso(d.tradingDate), open: d.open, high: d.high, low: d.low, close: d.close, volume: d.volume })))]);
+    await appendPriceRevisions(client, indexMarket(symbol), symbol, days, 'kis.indexDaily', asOf, observedAt);
+  });
 }
 
 /** Index history: the newest page keeps it current; older pages extend it to the target depth. */
@@ -154,7 +158,7 @@ export async function indexStep(source: HistorySource, now: Date, c: Client = db
     await putCoverage(c, INDEX, todo.symbol, { earliest: todo.earliest, latest: null, complete: false, failed: true });
     return { symbol: todo.symbol, added: 0, failed: true };
   }
-  await saveIndexDays(c, todo.symbol, days);
+  await saveIndexDays(c, todo.symbol, days, now, new Date());
   const oldest = days.length ? iso(days[0].tradingDate) : null;
   const progressed = !!oldest && (!todo.earliest || oldest < todo.earliest);
   const earliest = progressed ? oldest : todo.earliest;
@@ -168,7 +172,7 @@ export async function refreshIndices(source: HistorySource, now: Date, c: Client
   for (const symbol of indexSymbols) {
     const s = marketClock(indexMarket(symbol), now);
     if (s.phase === 'open' || s.phase === 'unknown') continue;
-    await saveIndexDays(c, symbol, await source.indexDaily(symbol, ymd(s.date)));
+    await saveIndexDays(c, symbol, await source.indexDaily(symbol, ymd(s.date)), now, new Date());
   }
 }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mock} from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {db,initDb} from '../../src/db.ts';
-import {backfillStep,backfillTick,contiguousStart,coverage,historyTarget,reportProgress} from '../../src/history.ts';
+import {backfillStep,backfillTick,contiguousStart,coverage,historyTarget,reportProgress,saveIndexDays} from '../../src/history.ts';
 import {saveHistory} from '../../src/market-data.ts';
 import {chartPage} from '../../src/chart.ts';
 import {axTool} from '../../src/ax-registry.ts';
@@ -101,6 +101,8 @@ try {
   mock.timers.enable({apis:['Date'],now});
   // The newest stored day was written by the test, i.e. after Friday's close: no request.
   await db.query(`UPDATE daily_prices SET stored_at=now() WHERE symbol='005930'`);
+  assert.equal((await db.query(`SELECT 1 FROM price_revisions WHERE symbol='005930' AND day='2026-12-04'`)).rowCount,0,
+    'an old daily cache row cannot prove a post-close fetch');
   const latest=await page();
   assert.equal(kisCalls.length,0);
   assert.equal(latest.bars.length,80);
@@ -118,6 +120,9 @@ try {
   assert.equal(refreshed.bars.at(-1).close,70003);
   const stored=(await db.query(`SELECT close::float8,stored_at>'2026-12-04T06:30:00Z' AS final FROM daily_prices WHERE symbol='005930' AND day='2026-12-04'`)).rows[0];
   assert.deepEqual(stored,{close:70003,final:true});
+  assert.deepEqual((await db.query(`SELECT revision,source,open::float8,close::float8 FROM price_revisions
+    WHERE market='KR' AND kind='stock' AND symbol='005930' AND day='2026-12-04'`)).rows,
+    [{revision:1,source:'kis.chart',open:70001,close:70003}]);
   mock.timers.reset();
   // The in-memory page cache is gone after a restart, yet the stored copy keeps KIS quiet.
   // Of two stored versions of a day the newer one is served: an old chart copy never hides the settled close.
@@ -138,4 +143,33 @@ try {
   assert.equal(live.bars.at(-1).at,'2026-12-07T00:00:00.000Z');
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM daily_prices WHERE symbol='005930' AND day='2026-12-07'`)).rows[0].n,0);
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM chart_bars WHERE symbol='005930' AND unit='1d' AND at='2026-12-07T00:00:00Z'`)).rows[0].n,0);
+  assert.equal((await db.query(`SELECT 1 FROM price_revisions WHERE symbol='005930' AND day='2026-12-07'`)).rowCount,0);
+  mock.timers.reset();
+
+  // A stock and an index can share a ticker. Keep corrections, but not repeated polls.
+  const item={market:'US',symbol:'DOW'};
+  const priceBar=(open,close)=>[{tradingDate:'20261207',open,close,volume:1}];
+  const beforeClose=new Date('2026-12-07T20:59:59Z'), first=new Date('2026-12-07T21:01:00Z');
+  const corrected=new Date('2026-12-07T21:05:00Z'), later=new Date('2026-12-08T02:00:00Z');
+  await saveIndexDays(db,'DOW',priceBar(30000,30090),beforeClose,first);
+  const revisions=async()=> (await db.query(`SELECT kind,revision,adjustment,open::float8,close::float8,observed_at,session_close
+    FROM price_revisions WHERE market='US' AND symbol='DOW' AND day='2026-12-07' ORDER BY kind,revision`)).rows;
+  assert.deepEqual(await revisions(),[],'a fetch started before the close is ineligible');
+  await saveHistory(item,priceBar(90,100),first,false);
+  await saveIndexDays(db,'DOW',priceBar(30000,30100),first);
+  await Promise.all([1,2].map(()=>saveHistory(item,priceBar(90,101),corrected,false)));
+  await saveIndexDays(db,'DOW',priceBar(null,30101),corrected);
+  await saveIndexDays(db,'DOW',priceBar(null,30101),later);
+  await saveHistory(item,priceBar(90,100),later,false);
+  const revision=(kind,revision,open,close,observed_at)=>({kind,revision,open,close,observed_at,
+    session_close:new Date('2026-12-07T21:00:00Z'),adjustment:kind==='stock'?'adjusted':'index'});
+  assert.deepEqual(await revisions(),[
+    revision('index',1,30000,30100,first),revision('index',2,null,30101,corrected),
+    revision('stock',1,90,100,first),revision('stock',2,90,101,corrected),revision('stock',3,90,100,later),
+  ]);
+  // A failure in the evaluation-only store must not roll back the chart/scanner cache.
+  await db.query("ALTER TABLE price_revisions ADD CONSTRAINT simulated_outage CHECK(symbol <> 'OFFLINE')");
+  await saveHistory({...item,symbol:'OFFLINE'},priceBar(90,100),first,false);
+  assert.equal((await db.query("SELECT 1 FROM daily_prices WHERE symbol='OFFLINE' AND close=100")).rowCount,1);
+  assert.equal((await db.query("SELECT 1 FROM price_revisions WHERE symbol='OFFLINE'")).rowCount,0);
 } finally {mock.timers.reset();await db.end();}

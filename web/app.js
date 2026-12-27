@@ -200,7 +200,7 @@ function feedback(message, error = false) {
 }
 async function request(path, body, credential = session, method) {
   const ac = new AbortController(),
-    timeout = setTimeout(() => ac.abort(), path.endsWith('/run') && path.startsWith('/api/ai/quality/grants/') ? 3700000 : path === "/api/ax" || path.endsWith("/confirm") || path.endsWith("/commentary") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
+    timeout = setTimeout(() => ac.abort(), path.endsWith('/run') && path.startsWith('/api/ai/quality/grants/') ? 3700000 : body && (body.useModel || body.semantic) && /^\/api\/ai\/quality\/(graph|preview)$/.test(path) ? 115000 : path === "/api/ax" || path.endsWith("/confirm") || path.endsWith("/commentary") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
   try {
     const headers = { Accept: "application/json" };
     if (credential) headers.Authorization = "Bearer " + credential;
@@ -525,6 +525,7 @@ function screenContext() {
 function navigate(to) {
   if (!Object.hasOwn(titles, to) || (ownerPages.has(to) && snapshot?.canManageStrategy !== true)) return;
   if (page === "markets" && to !== page) marketView.leave();
+  if (page === "ax" && to !== page) graphView.leave();
   if (page === "evaluations" && to !== page) evaluationView.reset();
   page = to;
   navFolded.delete(groupOf(page));

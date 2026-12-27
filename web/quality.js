@@ -1,7 +1,7 @@
 "use strict";
 // Owner-only AI operations. Selecting a tab never starts a test or a paid request.
 const qualityView = (() => {
-  const tabs = [["quality", "답변 품질"], ["compare", "모델 비교"], ["jobs", "자동 점검"], ["budgets", "비용·생산성"]];
+  const tabs = [["quality", "답변 품질"], ["graph", "검색 비교"], ["compare", "모델 비교"], ["jobs", "자동 점검"], ["budgets", "비용·생산성"]];
   const scenarios = {simulation:"AX 합성", "report-simulation":"보고서 합성", "model-ax":"AX 모델", "model-report":"보고서 모델", smoke:"단일 연결"};
   const roles = {supervisor:"총괄 AI", preopen:"장전 판단", report:"보고서", weekly_review:"주간 리뷰", strategy_lab:"전략 연구", knowledge:"지식 검색", other:"기타"};
   const tasks = {ax_read:"AX 읽기 전용", portfolio_report:"포트폴리오 보고서"};
@@ -154,12 +154,18 @@ const qualityView = (() => {
       if (tab==="jobs") body=jobs(data);
       if (tab==="budgets") body=budgets(data,role,preview);
       if (tab==="quality") body=simulation(data);
+      if (tab==="graph") {
+        const report=data.comparison;
+        body=report?panel(report.title,table(["평가 항목","기존 AX","GraphRAG","비고"],
+          report.rows.map(r=>[r.name,r.a,r.b,r.note]))+note(report.note)):note("아직 비교 결과가 없습니다.");
+      }
       if (tab==="compare") body=compare(data,scope,recap,run);
       const inspection=run?result(run,selected,data.questions,data.assignments?.assignments):"";
       content.innerHTML=headline(tabs.find(([id])=>id===tab)[1])+(tab==="compare"?inspection+body:body+inspection);
     };
     async function load() {
-      if(tab==="jobs") data=await api("jobs");
+      if(tab==="graph") data=await api("graph");
+      else if(tab==="jobs") data=await api("jobs");
       else {
         const extras=tab==="compare"?["assignments","grants","replay"]:tab==="budgets"?["budgets"]:[];
         const [base,...others]=await Promise.all(["runs",...extras].map(k=>api(k)));

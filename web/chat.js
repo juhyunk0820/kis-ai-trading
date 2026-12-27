@@ -177,7 +177,15 @@ const chatView = (() => {
       if(currentRequest(run,id)){actionBusy="";drawTurns();}
     }}
   }
-  function show() {
+  function show(anchor) {
+    const allowed=owner&&snapshot?.canManageStrategy===true&&snapshot.mode!=="live";
+    if(!allowed&&(tab==="graph"||tab==="preview"))tab="chat";
+    for(const key of ["graph","preview"]){
+      const button=byId("ax-"+key);
+      if(button){button.hidden=!allowed;button.setAttribute("aria-pressed",String(tab===key));}
+    }
+    if(allowed&&(tab==="graph"||tab==="preview"))graphView.open(tab==="preview",anchor);
+    else graphView.leave();
     byId("turnWorkspace").hidden=tab!=="chat";
     for(const id of ["archive","data","actions"])byId(id).hidden=tab!=="reports";
     byId("axChatTab").setAttribute("aria-pressed",String(tab==="chat"));
@@ -191,7 +199,9 @@ const chatView = (() => {
           turns.some(t=>t.status==="pending" || watches(t.action)))void read(false,true);
     },3500);
     const root=byId("chatPage");
-    root.innerHTML='<div class="controls thread-nav"><button type="button" id="axChatTab">대화</button><button type="button" id="axReportsTab">보고서</button></div>'+
+    root.innerHTML='<div class="controls thread-nav"><button type="button" id="axChatTab">대화</button><button type="button" id="axReportsTab">보고서</button>'+
+      (owner?'<button type="button" id="ax-graph">근거 추적</button><button type="button" id="ax-preview">보고서 미리보기</button>':'')+'</div>'+
+      '<section id="graphPanel" hidden></section>'+
       '<div id="turnWorkspace" class="thread-layout"><section class="thread-sidebar"><button type="button" id="threadNew">새 대화</button>'+
       '<h2>대화 목록</h2><div id="threadList"></div><button type="button" id="threadMore" hidden>이전 대화 더 보기</button></section>'+
       '<section class="thread-room"><h2 id="threadTitle">새 대화</h2><button type="button" id="earlierTurns" hidden>이전 메시지 더 보기</button>'+
@@ -233,6 +243,7 @@ const chatView = (() => {
       box.innerHTML=r.playbooks.map(p=>'<button type="button" data-chip="'+esc(p.chip)+'" title="'+esc(p.title)+'">'+esc(p.title)+"</button>").join("");box.hidden=!r.playbooks.length;}).catch(()=>{});
     byId("axChatTab").onclick=()=>{tab="chat";show();};
     byId("axReportsTab").onclick=()=>{tab="reports";show();};
+    if(owner)for(const key of ["graph","preview"])byId("ax-"+key).onclick=()=>{tab=key;show();};
     if(owner){current=freshKey();drawTurns();void list();}
     else {select(freshKey(),false);byId("threadList").textContent="합성 데모 대화는 이 화면에서만 유지됩니다.";}
   }
@@ -256,10 +267,16 @@ const chatView = (() => {
     docked=false;
   }
   function reset() {
+    graphView.leave();
     clearInterval(pollTimer);pollTimer=undefined;docked=false;
     installed=false;owner=false;generation++;listVersion++;tab="chat";threads=[];turns=[];current="";
     nextList=null;older=null;initialized=false;sending=false;actionBusy="";loading=false;drafts.clear();tickets.clear();selections.clear();
     byId("chatPage").hidden=true;byId("chatPage").replaceChildren();
   }
-  return {sync,reset,dock,undock};
+  function askDecision(anchor){
+    if(!session||!snapshot?.canManageStrategy||snapshot.mode==="live")return;
+    navigate("ax");
+    tab="graph";show(anchor);
+  }
+  return {sync,reset,dock,undock,askDecision};
 })();

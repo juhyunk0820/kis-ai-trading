@@ -34,6 +34,7 @@ import { audit } from './snapshot.ts';
 import { dropSharedSnapshot, resetFingerprint, sharedSnapshot, snapshotChanged } from './snapshot-feed.ts';
 import { tickQualityJobs } from './quality-jobs.ts';
 import { qualityApi } from './quality-api.ts';
+import { graphApi } from './graph-api.ts';
 import { currentEvaluation, evaluationPage, startEvaluations } from './evaluation-service.ts';
 import { runAction, startWorker } from './service.ts';
 import { requestUsPower } from './worker.ts';
@@ -142,6 +143,8 @@ const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend
   '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/aiops.js', '/aiops.css', '/quality.js', '/quality.css', '/lineage.js', '/lineage.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js', '/evaluation.js', '/evaluation.css']);
 webAssets.add('/ontology.js');
 webAssets.add('/ontology.css');
+webAssets.add('/graph.js');
+webAssets.add('/graph.css');
 // Web files are read once: their bytes, gzip copy and ETag stay in memory until the server restarts with a new image.
 const assetCache = new Map<string, Promise<{ data: Buffer; gzip: Buffer; etag: string }>>();
 function webAsset(name: string) {
@@ -251,7 +254,10 @@ const server = http.createServer(async (req, res) => {
       if(!authorized(token,'owner'))return reply(res,403,{error:'오너 인증이 필요합니다.'});
       const data=['PUT','POST'].includes(method??'')?await body(req,131072):{};
       if(!data||typeof data!=='object'||Array.isArray(data))return reply(res,422,{error:'입력을 확인하세요.'});
-      const result=await qualityApi(path.slice('/api/ai/quality/'.length),method??'',data);
+      const part=path.slice('/api/ai/quality/'.length);
+      const result=part==='graph'||part==='preview'
+        ? await graphApi(part,method??'',data,{token,owner:()=>authorized(token,'owner')})
+        : await qualityApi(part,method??'',data);
       return reply(res,result.status,result.body);
     }
     if (path === '/api/evaluations' || path === '/api/evaluation-summary' || path?.startsWith('/api/evaluations/')) {

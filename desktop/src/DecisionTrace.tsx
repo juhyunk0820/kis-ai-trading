@@ -6,6 +6,7 @@ import {HttpError,request,type Session} from "./connection";
 import {label,when,shares,ontologyPath as path} from "./ontology-text";
 import {pct,states} from "./evaluation-text";
 import {LineageBox} from "./Lineage";
+import {GraphRead} from './GraphRead';
 
 type Access={session:Session;onExpired:()=>void};
 type Launcher=Access&{market?:string;symbol?:string;decision?:string;asOf?:string};
@@ -64,6 +65,7 @@ function Company({data}:{data:Listing|null}){
 function Trace({decision,asOf,...access}:Access&{decision:string;asOf?:string}){
   const [after,show]=useState(false);
   const [linked,link]=useState(false);
+  const [ask,setAsk]=useState(false);
   return <Fetch<Item> {...access} url={path("decision",{ref:decision,outcomeAsOf:asOf})}>{d=>{
     const x=d.execution;
     return <View style={s.block}>
@@ -71,7 +73,9 @@ function Trace({decision,asOf,...access}:Access&{decision:string;asOf?:string}){
       <View style={s.row}>
         <Button secondary={after} selected={!after} onPress={()=>show(false)}>당시 근거</Button>
         <Button secondary={!after} selected={after} onPress={()=>show(true)}>이후 결과</Button>
+        <Button secondary={!ask} selected={ask} onPress={()=>setAsk(v=>!v)}>{ask?'질문 닫기':'이 판단에 질문'}</Button>
       </View>
+      {ask&&(d.market==='KR'||d.market==='US')&&<GraphRead {...access} anchor={{market:d.market,day:d.day,decision,asOf:d.outcomeAsOf}}/>}
       {!after?<View style={s.gap}>
         <Company data={d.listing}/>
         <Text style={s.note}>{d.model} · 전략 {d.strategy??"미확인"} · {d.cutoffExact?"시장 자료 기준":"선별 시각 상한"} {when(d.marketCutoff)}</Text>

@@ -62,6 +62,7 @@ const ontologyView = (() => {
     const p=d.power,b=p?.basket,e=d.execution,o=d.outcome,u=d.market==='US'?' USD':' 원';
     const when=q.outcomeAsOf?time(q.outcomeAsOf).slice(0,19).replace(' ','T'):'';
     return bar(back()+'<strong>'+esc([d.day,label(d.market),d.name||d.symbol||'시장 전체',label(d.kind),d.kind==='market_hold'?label(d.side):null].filter(Boolean).join(' · '))+'</strong>')+
+      bar(button('ask','이 판단에 질문',route(d.market,d.symbol||'',d.day)+' data-oref="'+esc(q.ref)+'" data-at="'+esc(d.outcomeAsOf||q.outcomeAsOf||'')+'"'))+
       '<blockquote>'+esc(d.reason||'기록된 근거를 확인할 수 없습니다.')+'</blockquote>'+
       fields({'판단 시각':time(d.decidedAt),'자료 기준':time(d.marketCutoff)+(d.cutoffExact?'':' · 추정'),'모델':d.model,'전략':d.strategy,'프롬프트':d.prompt,'전달 검증':label(d.delivery)})+
       (d.symbol?section('판단 당시 종목과 구매력',identity(d.listing)+fields({'종가 기준일':d.closeDay,'종가':val(d.close,u),'가격 판본':d.priceRevision?.revision,
@@ -123,6 +124,10 @@ const ontologyView = (() => {
     const c=dialogContext;
     if(c?.kind!=='ontology'||!byId('detail').open)return;
     const q=c.query;
+    if(onto==='ask'&&c.view==='decision'&&q.ref===ref){
+      byId('detail').close();
+      return chatView.askDecision({market,symbol,day,decision:ref,asOf:a.dataset.at});
+    }
     if(onto==='retry')return show(c.view,q,c.parent);
     if(onto==='back'&&c.parent)return show(c.parent.view,c.parent.query,c.parent.parent);
     if(onto==='pick')return show('decision',{ref},c);

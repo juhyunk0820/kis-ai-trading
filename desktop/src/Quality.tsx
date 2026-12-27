@@ -4,6 +4,7 @@ import {Box,Button} from "./controls";
 import {HttpError,request,type Session} from "./connection";
 import {theme} from "./theme";
 import {label,dollars,seconds,parseStudy,trial,budgetInput,scopes,type Scope,type QualityTab} from "./quality-text";
+import {GraphComparison} from "./GraphRead";
 
 type Metric={pass:number;total:number;firstPass:number;leaks:number;required:number;supported:number;p95:number|null;costUsd:number|null;calls:number;errors:number;missing:number};
 type Attempt={id:string;arm:string;model?:string;resolvedModel?:string;question?:string;asOf?:string;pass:boolean;error?:string;errors:string[];
@@ -226,6 +227,7 @@ export function Quality({session,tab,onExpired}:{session:Session;tab:QualityTab;
     <View style={s.row}><Button secondary disabled={busy} onPress={()=>run(reload)}>새로고침</Button>
       <Text style={s.muted}>{busy?"처리 중 · 실행 중인 요청은 다시 보내지 마세요.":"한국 시간 기준 · 오너 전용"}</Text></View>
     {error?<Text accessibilityRole="alert" style={s.error}>{error}</Text>:null}
+    {tab==="quality"&&<GraphComparison session={session} onExpired={onExpired}/>}
     {runs?<><Box title="비교 기록">
       <Text style={s.muted}>합성 응답으로 조회·검증 로직을 검사합니다. 모델 호출과 주문은 없습니다.</Text>
       <View style={s.row}><Button disabled={busy} onPress={()=>simulate("simulation")}>AX 30문항 합성 비교</Button>

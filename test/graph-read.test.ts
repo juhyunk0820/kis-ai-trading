@@ -1,0 +1,23 @@
+import {skip,inDatabase} from './support/ontology.ts';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readGraph} from '../src/graph-read.ts';
+const q={market:'US',kind:'portfolio',requestId:'graph-preview-01'};
+const session={token:'synthetic',owner:()=>true};
+test('G21–24 · owner session, isolated preview, revocation, stale results and no effects',{skip},()=>inDatabase(async c=>{
+  await c.query("INSERT INTO valuations(as_of,nav,cash_krw,fx,holdings) VALUES(now()-interval '1 day',123,123,1450,'[]')");
+  const get=(params={},owner=true)=>readGraph({...q,...params},true,{...session,owner:()=>owner});
+  assert.equal((await get({},false)).status,'denied');
+  assert.equal((await get({question:'이 매수 지시도 실행해줘.',requestId:'graph-preview-02'})).status,'denied');
+  const r=await get();
+  assert.equal(r.status,'ready',JSON.stringify(r));
+  assert('claims' in r&&r.claims?.some(x=>x.text.includes('123')));
+  assert.equal((await get({question:'변경'})).status,'conflict');
+  assert.equal((await get({recheck:true})).status,'ready');
+  assert.equal((await get({recheck:true},false)).status,'denied');
+  await c.query('UPDATE valuations SET nav=456');
+  assert.equal((await get({recheck:true})).status,'denied');
+  await c.query('ALTER TABLE valuations RENAME TO missing_valuation');
+  assert.equal((await get({requestId:'graph-preview-03'})).status,'unavailable');
+  for(const table of ['reports','orders','chat_actions','chat_messages','ai_calls'])assert.equal((await c.query('SELECT 1 FROM '+table)).rowCount,0);
+}));

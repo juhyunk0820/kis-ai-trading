@@ -163,6 +163,7 @@ export async function request<T>(
     () => abort.abort(),
     path.startsWith("/api/ai/quality/grants/") && path.endsWith("/run") ? 3700000 :
     path.startsWith("/api/evaluations?") ? 95000 :
+    payload!==undefined && (path==="/api/ai/quality/graph"||path==="/api/ai/quality/preview") ? 90000 :
     path === "/api/ax" || path.endsWith("/confirm") || path.endsWith("/commentary") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : path.endsWith("/sources") ? 25000 : 15000,
   );
   try {

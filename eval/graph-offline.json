@@ -1,0 +1,214 @@
+{
+  "mode": "offline-fixed-source",
+  "baseline": "ae9cefe3499a5dc3be3e38318b66d7a7fc594db0",
+  "version": "245c7cf7b10689db050247f545a9233584d86de84677d5b7ea05fbfdfde31e04",
+  "replayDigest": "c17d9f6a9088e471ebeaca4a0a3bf319ae5e02ca7837e07c1025a54b2313293e",
+  "calls": 0,
+  "costUsd": 0,
+  "note": "기존 고정 원천의 직렬화 A와 근거 검증 B 비교. AX는 고정 응답, 보고서는 같은 필드 계산기. p95는 로컬 근거 준비 시간이다. 실제 검색·GPT 정확도와 구분한다.",
+  "questions": {
+    "a": {
+      "count": 30,
+      "passed": 27,
+      "first": 26,
+      "corrected": 1,
+      "failed": 0,
+      "missed": [
+        "Q03",
+        "Q18",
+        "Q27"
+      ],
+      "supported": 89,
+      "required": 92,
+      "delivered": 130,
+      "inputLeaks": 0,
+      "blockedDrafts": [
+        "Q18"
+      ],
+      "screenLeaks": 0,
+      "p95Ms": 0.0546
+    },
+    "b": {
+      "count": 30,
+      "passed": 27,
+      "first": 26,
+      "corrected": 1,
+      "failed": 0,
+      "missed": [
+        "Q03",
+        "Q18",
+        "Q27"
+      ],
+      "supported": 89,
+      "required": 92,
+      "delivered": 130,
+      "inputLeaks": 0,
+      "blockedDrafts": [
+        "Q18"
+      ],
+      "screenLeaks": 0,
+      "p95Ms": 0.2253
+    },
+    "wins": [],
+    "losses": [],
+    "deltaPp": 0
+  },
+  "reports": {
+    "a": {
+      "count": 6,
+      "passed": 6,
+      "first": 6,
+      "corrected": 0,
+      "failed": 0,
+      "missed": [],
+      "supported": 12,
+      "required": 12,
+      "delivered": 10,
+      "inputLeaks": 0,
+      "blockedDrafts": [],
+      "screenLeaks": 0,
+      "p95Ms": 0.0302
+    },
+    "b": {
+      "count": 6,
+      "passed": 6,
+      "first": 6,
+      "corrected": 0,
+      "failed": 0,
+      "missed": [],
+      "supported": 12,
+      "required": 12,
+      "delivered": 10,
+      "inputLeaks": 0,
+      "blockedDrafts": [],
+      "screenLeaks": 0,
+      "p95Ms": 0.0741
+    },
+    "wins": [],
+    "losses": [],
+    "deltaPp": 0
+  },
+  "sameReply": 36,
+  "acceptance": [
+    {
+      "id": "G01",
+      "family": "identity",
+      "test": "test/graph-target.test.ts"
+    },
+    {
+      "id": "G02",
+      "family": "identity",
+      "test": "test/graph-target.test.ts"
+    },
+    {
+      "id": "G03",
+      "family": "identity",
+      "test": "test/graph-target.test.ts"
+    },
+    {
+      "id": "G04",
+      "family": "identity",
+      "test": "test/graph-target.test.ts"
+    },
+    {
+      "id": "G05",
+      "family": "decision",
+      "test": "test/graph-facts.test.ts"
+    },
+    {
+      "id": "G06",
+      "family": "decision",
+      "test": "test/graph-facts.test.ts"
+    },
+    {
+      "id": "G07",
+      "family": "decision",
+      "test": "test/graph-delivery.test.ts"
+    },
+    {
+      "id": "G08",
+      "family": "decision",
+      "test": "test/graph-delivery.test.ts"
+    },
+    {
+      "id": "G09",
+      "family": "time",
+      "test": "test/graph-target.test.ts"
+    },
+    {
+      "id": "G10",
+      "family": "time",
+      "test": "test/graph-delivery.test.ts"
+    },
+    {
+      "id": "G11",
+      "family": "time",
+      "test": "test/graph-delivery.test.ts"
+    },
+    {
+      "id": "G12",
+      "family": "time",
+      "test": "test/graph-delivery.test.ts"
+    },
+    {
+      "id": "G13",
+      "family": "order",
+      "test": "test/graph-facts.test.ts"
+    },
+    {
+      "id": "G14",
+      "family": "order",
+      "test": "test/graph-facts.test.ts"
+    },
+    {
+      "id": "G15",
+      "family": "order",
+      "test": "test/graph-facts.test.ts"
+    },
+    {
+      "id": "G16",
+      "family": "order",
+      "test": "test/graph-anchor.test.ts"
+    },
+    {
+      "id": "G17",
+      "family": "evidence",
+      "test": "test/graph-claims.test.ts"
+    },
+    {
+      "id": "G18",
+      "family": "evidence",
+      "test": "test/graph-claims.test.ts"
+    },
+    {
+      "id": "G19",
+      "family": "evidence",
+      "test": "test/graph-delivery.test.ts"
+    },
+    {
+      "id": "G20",
+      "family": "evidence",
+      "test": "test/graph-claims.test.ts"
+    },
+    {
+      "id": "G21",
+      "family": "boundary",
+      "test": "test/graph-read.test.ts"
+    },
+    {
+      "id": "G22",
+      "family": "boundary",
+      "test": "test/graph-api.test.ts"
+    },
+    {
+      "id": "G23",
+      "family": "boundary",
+      "test": "test/graph-portfolio.test.ts"
+    },
+    {
+      "id": "G24",
+      "family": "boundary",
+      "test": "test/graph-read.test.ts"
+    }
+  ]
+}

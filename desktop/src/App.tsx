@@ -35,6 +35,7 @@ import { DecisionTrace, OntologyHealth } from "./DecisionTrace";
 import { EvaluationView } from "./EvaluationView";
 import type { EvaluationFilter } from "./evaluation-text";
 import { ChatView } from "./ChatView";
+import { GraphRead } from "./GraphRead";
 import { AxDock } from "./AxDock";
 import { LineageBox } from "./Lineage";
 import { NavGroup } from "./NavGroup";
@@ -345,7 +346,7 @@ function Dashboard({
   const [selected, setSelected] = useState(""),
     [busy, setBusy] = useState(false),
     [archiveRevision, setArchiveRevision] = useState(0);
-  const [axTab,setAxTab] = useState<"chat"|"reports">("chat");
+  const [axTab,setAxTab] = useState<"chat"|"reports"|"graph">("chat");
   const [openedChatReport,setOpenedChatReport] = useState("");
   const [openedStrategy, setOpenedStrategy] = useState(false);
   const [evaluationFilter, setEvaluationFilter] = useState<EvaluationFilter>({});
@@ -923,8 +924,10 @@ function Dashboard({
                   <View style={s.chips}>
                     <Button secondary={axTab!=="chat"} selected={axTab==="chat"} onPress={()=>setAxTab("chat")}>대화</Button>
                     <Button secondary={axTab!=="reports"} selected={axTab==="reports"} onPress={()=>{setOpenedChatReport("");setAxTab("reports");}}>보고서</Button>
+                    {data.canManageStrategy===true&&data.mode!=="live"&&<Button secondary={axTab!=="graph"} selected={axTab==="graph"} onPress={()=>setAxTab("graph")}>근거 추적 · 미리보기</Button>}
                   </View>
-                  {axTab==="chat" ? <ChatView session={session} owner={data.canManageStrategy===true} onOpenReport={id=>{setOpenedChatReport(id);setAxTab("reports");}} /> : <>
+                  {axTab==="graph"&&data.canManageStrategy===true&&data.mode!=="live" ? <GraphRead session={session} onExpired={logout}/> :
+                    axTab!=="reports" ? <ChatView session={session} owner={data.canManageStrategy===true} onOpenReport={id=>{setOpenedChatReport(id);setAxTab("reports");}} /> : <>
                   {data.dailySchedule && (
                     <Box title="정기 발행 일정">
                       <Row left="자동 발행" right={data.scheduledReportsEnabled === false ? "중지" : "활성"} />

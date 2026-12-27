@@ -1,0 +1,274 @@
+{
+  "title": "v0.7.0 · 근거 비교",
+  "rows": [
+    {
+      "name": "AX 고정 응답",
+      "a": "27 / 30",
+      "b": "27 / 30",
+      "note": "필수 사실 각 89/92 · Q03, Q18, Q27 미통과"
+    },
+    {
+      "name": "보고서 고정 자료",
+      "a": "6 / 6",
+      "b": "6 / 6",
+      "note": "필수 항목 각 12/12"
+    },
+    {
+      "name": "합성 질문 · Luna",
+      "a": "1 / 3",
+      "b": "3 / 3",
+      "note": "장전 입력·자동환전 두 건 개선, 체결 동일"
+    },
+    {
+      "name": "지수 보고서 · Luna",
+      "a": "1 / 1",
+      "b": "1 / 1",
+      "note": "같은 확정 종가·거래일, 형식 비교"
+    },
+    {
+      "name": "필수 인용 완비",
+      "a": "2 / 4",
+      "b": "3 / 4",
+      "note": "최초 응답 · 기사 판본 키 누락, 별도 재검증 통과"
+    },
+    {
+      "name": "모델 응답 p95",
+      "a": "2,642 ms",
+      "b": "2,344 ms",
+      "note": "각 4회, 검색 및 화면 시간 제외"
+    },
+    {
+      "name": "모델 비용 보수 추산",
+      "a": "$0.0010999",
+      "b": "$0.0017001",
+      "note": "각 4회 합계 · 실청구와 다름"
+    }
+  ],
+  "note": "합성 자료 · 선택한 4쌍만 비교했습니다. 기본 전환 보류. 실험은 기존 판단 조회와 관계 조회를 같은 Luna로 비교했습니다. 앱은 서버에서 원천을 대조해 문장을 조립합니다.",
+  "method": "paired-synthetic-luna-selective",
+  "date": "2026-12-28",
+  "defaultPromotion": false,
+  "initial": [
+    {
+      "id": "v07-delivery-a",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 359,
+        "outputTokens": 138,
+        "estimatedUsd": 0.0003506
+      },
+      "elapsedMs": 2642,
+      "refs": [
+        "T-1"
+      ]
+    },
+    {
+      "id": "v07-delivery-b",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 1000,
+        "outputTokens": 153,
+        "estimatedUsd": 0.0006295
+      },
+      "elapsedMs": 2344,
+      "refs": [
+        "F8",
+        "F10"
+      ]
+    },
+    {
+      "id": "v07-power-b",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 996,
+        "outputTokens": 85,
+        "estimatedUsd": 0.0005259
+      },
+      "elapsedMs": 881,
+      "refs": [
+        "F5",
+        "F7"
+      ]
+    },
+    {
+      "id": "v07-power-a",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 355,
+        "outputTokens": 87,
+        "estimatedUsd": 0.0002725
+      },
+      "elapsedMs": 905,
+      "refs": [
+        "T-1"
+      ]
+    },
+    {
+      "id": "v07-fill-a",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 350,
+        "outputTokens": 84,
+        "estimatedUsd": 0.000266
+      },
+      "elapsedMs": 905,
+      "refs": [
+        "T-1"
+      ]
+    },
+    {
+      "id": "v07-fill-b",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 491,
+        "outputTokens": 79,
+        "estimatedUsd": 0.0003149
+      },
+      "elapsedMs": 666,
+      "refs": [
+        "F3",
+        "F4",
+        "F5"
+      ]
+    },
+    {
+      "id": "v07-report-b",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 222,
+        "outputTokens": 94,
+        "estimatedUsd": 0.0002298
+      },
+      "elapsedMs": 766,
+      "refs": [
+        "F1"
+      ]
+    },
+    {
+      "id": "v07-report-a",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 227,
+        "outputTokens": 80,
+        "estimatedUsd": 0.0002108
+      },
+      "elapsedMs": 775,
+      "refs": [
+        "R1"
+      ]
+    },
+    {
+      "id": "v07-e0",
+      "model": "text-embedding-3-small",
+      "usage": {
+        "inputTokens": 22,
+        "outputTokens": 0,
+        "estimatedUsd": 0.000022
+      },
+      "elapsedMs": 491
+    },
+    {
+      "id": "v07-e1",
+      "model": "text-embedding-3-small",
+      "usage": {
+        "inputTokens": 25,
+        "outputTokens": 0,
+        "estimatedUsd": 0.000025
+      },
+      "elapsedMs": 229
+    },
+    {
+      "id": "v07-e2",
+      "model": "text-embedding-3-small",
+      "usage": {
+        "inputTokens": 12,
+        "outputTokens": 0,
+        "estimatedUsd": 0.000012
+      },
+      "elapsedMs": 407
+    },
+    {
+      "id": "v07-e3",
+      "model": "text-embedding-3-small",
+      "usage": {
+        "inputTokens": 13,
+        "outputTokens": 0,
+        "estimatedUsd": 0.000013
+      },
+      "elapsedMs": 246
+    }
+  ],
+  "followUp": [
+    {
+      "id": "v07-delivery-followup",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 1048,
+        "outputTokens": 194,
+        "estimatedUsd": 0.0007102
+      },
+      "elapsedMs": 1341,
+      "refs": [
+        "F11",
+        "F8",
+        "F10"
+      ]
+    },
+    {
+      "id": "v07-rank",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 512,
+        "outputTokens": 377,
+        "estimatedUsd": 0.0007703
+      },
+      "elapsedMs": 2043,
+      "ordered": [
+        "F8",
+        "F9",
+        "F11",
+        "F12",
+        "F10",
+        "F1",
+        "F3",
+        "F2",
+        "F4",
+        "F7",
+        "F5",
+        "F6"
+      ]
+    }
+  ],
+  "embedding": [
+    {
+      "left": "v07-e0",
+      "right": "v07-e1",
+      "cosine": 0.35580028663533336
+    },
+    {
+      "left": "v07-e0",
+      "right": "v07-e2",
+      "cosine": 0.10578552314451575
+    },
+    {
+      "left": "v07-e1",
+      "right": "v07-e2",
+      "cosine": 0.2568609861623108
+    },
+    {
+      "left": "v07-e0",
+      "right": "v07-e3",
+      "cosine": 0.10340769670045918
+    },
+    {
+      "left": "v07-e1",
+      "right": "v07-e3",
+      "cosine": 0.22008001519671663
+    },
+    {
+      "left": "v07-e2",
+      "right": "v07-e3",
+      "cosine": 0.16060456567685522
+    }
+  ]
+}

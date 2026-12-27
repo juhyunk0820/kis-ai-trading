@@ -1,3 +1,4 @@
+import {allowedNews} from './news-permission.ts';
 import type {PoolClient} from 'pg';
 
 type Client = Pick<PoolClient, 'query'>;
@@ -41,8 +42,8 @@ export async function newsEditions(client: Client, asOf: Date, days = 7) {
   // Each original URL can have multiple immutable editions; only use information received by the cutoff.
   const { rows } = await client.query<Edition>(
     `SELECT id,title,summary,url,date FROM (
-       SELECT DISTINCT ON(source_url) id,title,summary,source_url AS url,as_of AS date,model_allowed
-       FROM research WHERE id LIKE 'SBH-%' AND received_at <= $1
+       SELECT DISTINCT ON(source_url) id,title,summary,source_url AS url,as_of AS date,(${allowedNews}) AS model_allowed
+       FROM research r WHERE id LIKE 'SBH-%' AND received_at <= $1 AND (source_updated_at IS NULL OR source_updated_at<=$1)
          AND as_of BETWEEN $1::timestamptz - make_interval(days=>$2::int) AND $1
        ORDER BY source_url,source_updated_at DESC NULLS LAST,received_at DESC,id DESC
      ) editions WHERE model_allowed ORDER BY date DESC,id`,[asOf,days]);

@@ -79,6 +79,14 @@ try {
   assert.equal(saved.strategyVersion,2);
   assert.equal(saved.inputs[0].candidateId,(await db.query('SELECT id FROM candidates LIMIT 1')).rows[0].id);
   assert.ok(!JSON.stringify(saved).includes('fixture-only'));
+  const {refreshOntology}=await import('/app/src/ontology-worker.ts');
+  const {readDecision}=await import('/app/src/ontology-plan.ts');
+  await refreshOntology();
+  const original=await readDecision(db,'decision:'+saved.marker+':S1');
+  assert.equal(original.delivery,'verified');
+  assert.equal(original.proposed,4);
+  assert.equal(original.candidateId,saved.inputs[0].candidateId);
+  assert.equal(modelCalls,1);
   // A duplicate event fails inside a savepoint, never breaks the caller's transaction.
   const {captureEvaluation}=await import('/app/src/evaluation-capture.ts');
   const {transaction}=await import('/app/src/db.ts');
@@ -203,6 +211,8 @@ try {
   const receipt = async()=>[{...(await gateway.executions())[0],brokerOrderId:'0022',limitPrice:70000}];
   assert.equal(await linkReceipt({...gateway,executions:receipt},unresolved,'0022'),true);
   // Keep the single model-produced candidate as the only unsent candidate in this closed fixture.
+  const removed=await db.query("DELETE FROM ontology_checks WHERE candidate_id='C3' RETURNING sent");
+  assert.ok(removed.rowCount>0 && removed.rows.every(x=>x.sent!==true));
   await db.query("DELETE FROM candidates WHERE id='C3'");
   const beforeAuto=posts;
   drop=false;
@@ -212,5 +222,7 @@ try {
   assert.equal(posts,beforeAuto+1);
   const plannedOrder=(await db.query("SELECT o.status,o.quantity,o.broker_id FROM orders o JOIN candidates c ON c.id=o.candidate_id WHERE c.strategy_version=2")).rows[0];
   assert.deepEqual(plannedOrder,{status:'open',quantity:4,broker_id:String(posts).padStart(4,'0')});
+  const sent=await db.query('SELECT status FROM ontology_checks WHERE candidate_id=$1 AND sent',[original.candidateId]);
+  assert.deepEqual(sent.rows,[{status:'submitted'}]);
   console.log('Isolated PostgreSQL passed: model planning, duplicate plan suppression, fresh quotes, session expiry, funding, concurrent sends, live gate, cumulative fills, lost receipts, AX and reports.');
 }finally{await db.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');await db.end();}

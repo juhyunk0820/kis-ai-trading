@@ -6,6 +6,8 @@ import { db } from './db.ts';
 import { askModelWithTools, type ModelKey, type ModelTool } from './model.ts';
 import { axActions, runTool, toolSpecs, type AxContext } from './ax-registry.ts';
 import { evaluationToolName } from './evaluation-ax.ts';
+import { ontologyToolName } from './ontology-ax.ts';
+import { ontologyEnabled } from './ontology.ts';
 import { draftActionCard, type ChatActionView } from './chat-actions.ts';
 import { traceSpan } from './tracing.ts';
 import './ax-tools.ts';
@@ -37,9 +39,10 @@ export function toolEvidence(id:string,raw:unknown){
 }
 export type ToolSource = { id: string; label: string };
 
-export function supervisorTools(ctx: Pick<AxContext, 'owner'>, cards: boolean): ModelTool[] {
+export function supervisorTools(ctx: Pick<AxContext, 'owner'>, cards: boolean, readTurn=false): ModelTool[] {
   return [
-    ...toolSpecs({ owner: ctx.owner, ownerChat: cards && ctx.owner }),
+    ...toolSpecs({ owner: ctx.owner, ownerChat: (cards || readTurn) && ctx.owner })
+      .filter(t => (t.name !== ontologyToolName || ontologyEnabled()) && (cards || t.name !== evaluationToolName)),
     ...(cards && ctx.owner ? axActions().map((a) => ({
       name: cardPrefix + a.name,
       description: '[작업 카드] ' + a.description + ' 카드 초안만 만들고, 오너가 카드 버튼을 눌러야 실행됩니다.' +
@@ -74,7 +77,7 @@ export async function supervise(
   fetcher: typeof fetch = fetch,
 ) {
   const allowCards=!!turn && schemaName!=='ax_read' && schemaName!=='portfolio_report';
-  const ctx: AxContext = { mode, owner: true, ownerChat: !!turn, now: () => new Date() };
+  const ctx: AxContext = { mode, owner: true, ownerChat: !!turn && schemaName!=='portfolio_report', now: () => new Date() };
   const sources: ToolSource[] = [];
   const delivered:{id:string;label:string;data:unknown}[]=[];
   let card: ChatActionView | undefined;
@@ -93,7 +96,9 @@ export async function supervise(
     let result: unknown;
     try {
       result = await traceSpan('tool', name, raw, async () => {
-        if (turn && name === evaluationToolName) {
+        const symbolSearch = name === 'knowledge_search' && raw && typeof raw === 'object' &&
+          'symbol' in raw && typeof raw.symbol === 'string' && ontologyEnabled();
+        if (turn && (name === evaluationToolName || name === ontologyToolName || symbolSearch)) {
           // Mark before answering, even if the model subsequently omits the tool citation.
           // If this fails, no private result goes into a searchable chat.
           const marked = await db.query(`UPDATE chat_threads t SET evaluation_from=least(t.evaluation_from,m.id)
@@ -104,7 +109,7 @@ export async function supervise(
         return runTool(name, raw, ctx);
       });
     } catch { result = { error: '도구를 실행하지 못했습니다: ' + name }; }
-    const label = name === evaluationToolName && result && typeof result === 'object' &&
+    const label = (name === evaluationToolName || name === ontologyToolName) && result && typeof result === 'object' &&
       'sourceLabel' in result && typeof result.sourceLabel === 'string' ? result.sourceLabel : '도구 · ' + name;
     const valid=toolEvidence(id,result);
     if(valid.data!==null){
@@ -114,6 +119,6 @@ export async function supervise(
     return valid.text;
   };
   const out = await askModelWithTools(key, schemaName, schema, instructions + readRules + (allowCards ? cardRules : ''), input,
-    supervisorTools(ctx, allowCards), call, { fetcher });
+    supervisorTools(ctx, allowCards, !!turn && schemaName==='ax_read'), call, { fetcher });
   return { out, sources, delivered, card };
 }

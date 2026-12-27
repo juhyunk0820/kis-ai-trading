@@ -1,3 +1,4 @@
+import {allowedNews} from './news-permission.ts';
 import type {PoolClient} from 'pg';
 import {db,transaction} from './db.ts';
 import {credentials,mode} from './config.ts';
@@ -42,8 +43,9 @@ export async function writeChatReport(c:PoolClient,id:string,seq:number,market:M
         ORDER BY symbol,as_of DESC`,[Object.keys(indexNames),market]);
     const {rows:[valuation]}=await c.query<{nav:number|null;cash:number|null;as_of:Date}>(
       'SELECT nav::float8,cash_krw::float8 AS cash,as_of FROM valuations ORDER BY as_of DESC LIMIT 1');
-    const {rows:relatedNews}=await c.query<{id:string;title:string}>(`SELECT id,title FROM research
-      WHERE model_allowed AND market IN ('KR','US','GLOBAL') AND ($1::text IS NULL OR market IN ($1,'GLOBAL'))
+    const {rows:relatedNews}=await c.query<{id:string;title:string}>(`SELECT id,title FROM research r
+      WHERE ${allowedNews} AND market IN ('KR','US','GLOBAL') AND ($1::text IS NULL OR market IN ($1,'GLOBAL'))
+      AND received_at<=$2 AND (source_updated_at IS NULL OR source_updated_at<=$2)
       AND as_of BETWEEN $2::timestamptz-interval '3 days' AND $2::timestamptz ORDER BY as_of DESC LIMIT 5`,[market,now]);
     sources=[...(valuation?['portfolio']:[]),...indices.map(i=>i.market+':'+i.symbol),...relatedNews.map(n=>n.id)];
     basis='## '+title+'\n\n시장 자료 조회 시각 '+timestamp(now)+(market?' · '+marketLabel[market]+' 거래소 날짜 '+marketClock(market,now).date:'')+

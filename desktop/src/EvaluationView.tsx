@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Box, Button } from "./controls";
+import { DecisionTrace } from "./DecisionTrace";
+import { evaluationRef } from "./ontology-text";
 import { HttpError, request, type Session } from "./connection";
 import { theme } from "./theme";
 import {
@@ -150,6 +152,8 @@ export function EvaluationView({ session, mode, initial, onExpired }: {
             </Button>
           </View>
           {expanded === r.id && <Detail row={r} />}
+          {expanded === r.id && mode !== "live" && !r.legacy && !!evaluationRef(r.id) &&
+            <DecisionTrace session={session} onExpired={() => onExpired("오너 인증이 만료됐습니다.")} decision={evaluationRef(r.id)} asOf={data.asOf} />}
         </View>)}
       </Box>}
     </>}

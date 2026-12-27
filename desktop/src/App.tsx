@@ -31,6 +31,7 @@ import { GurusView } from "./GurusView";
 import { DisclosuresView } from "./DisclosuresView";
 import { AiOps } from "./AiOps";
 import { AutomationStatus } from "./AutomationStatus";
+import { DecisionTrace, OntologyHealth } from "./DecisionTrace";
 import { EvaluationView } from "./EvaluationView";
 import type { EvaluationFilter } from "./evaluation-text";
 import { ChatView } from "./ChatView";
@@ -553,6 +554,7 @@ function Dashboard({
           busy,
           onCheck: () => { void mutate("/api/strategy/US/power", {}, "미국 후보의 KIS 매수 가능 수량을 조회합니다."); },
         } : undefined} />
+      {data.canManageStrategy === true && data.mode !== "live" && <DecisionTrace session={session} onExpired={logout} />}
       <View style={[s.duo, compact && s.stacked]}>
         <View style={[s.feature, s.flex]}>
           <Text style={s.peek}>원화 환산 평가액</Text>
@@ -747,6 +749,7 @@ function Dashboard({
               )}
               {page === "구루 포트폴리오" && <GurusView session={session} onExpired={logout} />}
               {page === "공시 보드" && <DisclosuresView session={session} onExpired={logout} />}
+              {data.canManageStrategy === true && data.mode !== "live" && page === "AI 운영" && <OntologyHealth session={session} onExpired={logout} />}
               {data.canManageStrategy === true && page === "AI 운영" && <AiOps session={session} onExpired={logout} />}
               {data.canManageStrategy === true && page === "관심종목" && (
                 <Watchlist session={session} onExpired={logout} onChart={() => change("시장·후보")} />

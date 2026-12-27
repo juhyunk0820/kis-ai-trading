@@ -2,6 +2,7 @@ import { theme } from "./theme";
 import React,{useEffect,useRef,useState} from "react";
 import {AppState,Linking,Pressable,StyleSheet,Text,TextInput,View} from "react-native";
 import {Box,Button} from "./controls";
+import {DecisionTrace} from "./DecisionTrace";
 import {StockChart} from "./StockChart";
 import {bookLabel,watchBook,type Book} from "../../web/chart";
 import {HttpError,request,type Candidate,type Quote,type Session,type Snapshot} from "./connection";
@@ -98,6 +99,7 @@ function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapsh
     <Hint>{symbol} · {detail?.exchange || (market==="KR"?"국내":"미국")}{q?" · "+q.quality+" · "+clock(q.sourceTime||q.asOf):""}</Hint>
     {detailError?<Hint>{detailError}</Hint>:null}
     <StockChart session={session} path={path} market={market} isOpen={isOpen} onExpired={onExpired}/>
+    {data.canManageStrategy===true&&data.mode!=="live"&&<DecisionTrace session={session} onExpired={onExpired} market={market} symbol={symbol}/>}
     <View style={styles.between}><Sub>호가</Sub><Button secondary onPress={()=>void watcher.current?.refresh()}>호가 새로고침</Button></View>
     {levels.length>0 && <View style={styles.header}>{["단계","매도 호가","매도 잔량","매수 호가","매수 잔량"].map(x=><Text style={styles.cell} key={x}>{x}</Text>)}</View>}
     {levels.map(i=>{const a=book!.asks.find(x=>x.level===i),b=book!.bids.find(x=>x.level===i);

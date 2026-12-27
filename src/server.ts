@@ -27,6 +27,8 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { authorized, authorizedReportReader, createSession, revoke, validPassword,
   browserOrigin, openBrowserSession, resumeBrowserSession, endBrowserSession } from './auth.ts';
 import { db, initDb, transaction } from './db.ts';
+import {startOntology} from './ontology-worker.ts';
+import {ontologyApi,ontologyRoutes} from './ontology-api.ts';
 import { credentials, demoEnabled, mode, port, secAgentOf } from './config.ts';
 import { audit } from './snapshot.ts';
 import { dropSharedSnapshot, resetFingerprint, sharedSnapshot, snapshotChanged } from './snapshot-feed.ts';
@@ -138,6 +140,8 @@ const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
   '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/aiops.js', '/aiops.css', '/quality.js', '/quality.css', '/lineage.js', '/lineage.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js', '/evaluation.js', '/evaluation.css']);
+webAssets.add('/ontology.js');
+webAssets.add('/ontology.css');
 // Web files are read once: their bytes, gzip copy and ETag stay in memory until the server restarts with a new image.
 const assetCache = new Map<string, Promise<{ data: Buffer; gzip: Buffer; etag: string }>>();
 function webAsset(name: string) {
@@ -384,6 +388,11 @@ const server = http.createServer(async (req, res) => {
       if (!authorized(token, 'owner')) return reply(res, 403, {error:'오너 로그인이 필요합니다.'});
       if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
       const part = path.slice('/api/semantic/'.length), q = new URL(req.url!, 'http://localhost').searchParams;
+      if(ontologyRoutes.has(part)){
+        const result=await ontologyApi(part,q,true,method);
+        if(!authorized(token,'owner'))return reply(res,403,{error:'오너 로그인이 필요합니다.'});
+        return reply(res,result.status,result.body);
+      }
       try {
         if (part === 'catalog') return reply(res, 200, { entities, playbooks: playbooks.map((p) => ({ name: p.name, title: p.title, description: p.description, chip: p.chip })),
           tools: semanticTools.map((t) => ({ name: t.name, description: t.description })), shapedTools });
@@ -413,9 +422,12 @@ const server = http.createServer(async (req, res) => {
       const asOf = typeof input?.asOf === 'string' && input.asOf ? new Date(input.asOf) : null;
       if (asOf && Number.isNaN(asOf.getTime())) return reply(res, 400, {error:'기준 시각을 읽을 수 없습니다.'});
       const kinds = Array.isArray(input?.kinds) ? input.kinds.filter((k: unknown): k is KbKind => typeof k === 'string' && Object.hasOwn(kbKinds, k)) : [];
-      const symbol = typeof input?.symbol === 'string' && /^[A-Z0-9.]{1,12}$/.test(input.symbol) ? input.symbol : null;
+      const symbol = typeof input?.symbol === 'string' && /^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(input.symbol) ? input.symbol : null;
+      if(input?.symbol && !symbol)return reply(res,400,{error:'종목 코드를 확인하세요.'});
       const key = mode === 'fixture' ? null : (await credentials()).openai ?? null;
-      return reply(res, 200, { hits: await searchKnowledge({ query, asOf, kinds, symbol, limit: 6 }, key) });
+      const hits=await searchKnowledge({query,asOf,kinds,symbol,limit:6,ownerLinks:true},key);
+      if(!authorized(token,'owner'))return reply(res,403,{error:'오너 로그인이 필요합니다.'});
+      return reply(res,200,{hits});
     }
     if (path === '/api/ai-roles') {
       // 담당 AI: 역할별 모델·상태·오늘 호출. POST {role, model|null}로 역할의 모델을 바꾼다(null이면 기본 모델).
@@ -733,6 +745,7 @@ const janitor = setInterval(() => {
 janitor.unref();
 await initDb();
 const stop = await startWorker(workerChanged);
+const stopOntology=startOntology();
 const stopReports = startReportWorker(workerChanged);
 const stopEvaluations = startEvaluations(mode==='paper'?tickQualityJobs:undefined);
 server.listen(port, process.env.HOST ?? '0.0.0.0', () =>
@@ -748,7 +761,7 @@ async function shutdown() {
   stopEvaluations();
   for (const ws of peers.keys()) ws.terminate();
   server.close();
-  await Promise.all([stop(), stopReports()]);
+  await Promise.all([stop(), stopReports(),stopOntology()]);
   await db.end();
 }
 process.once('SIGTERM', () => void shutdown());

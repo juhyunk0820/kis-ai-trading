@@ -18,6 +18,8 @@ import type { Market } from './kis/types.ts';
 import { askModelWithReceipt, objectSchema, textField, type ModelKey } from './model.ts';
 import { currentTrace, withTrace } from './tracing.ts';
 import { captureEvaluation } from './evaluation-capture.ts';
+import { ontologyEnabled } from './ontology.ts';
+import { recordScreen, screenItems, type Screening } from './ontology-screen.ts';
 import { riskFlags, type RiskFlag } from './dart.ts';
 import { decisionOutcomes, summarizeFeedback } from './feedback.ts';
 import { aiGate, gateInstruction, gatePicks } from './ai-gate.ts';
@@ -122,6 +124,7 @@ async function prepareInputs(
   day: string,
   settings: StrategyDraft,
   asOf: Date,
+  screen?: Screening,
 ) {
   const latest = (
     await client.query(
@@ -157,7 +160,9 @@ async function prepareInputs(
   // Weighted ranking must see every passing symbol. LIMIT NULL leaves SQL
   // unbounded only on this path; the final limit follows the cross-section.
   const bars=params.push(scoring?scoring.lookback+1:2);
-  const { rows:eligible } = await client.query<ResearchRow&{closes:number[];volumes:(number|null)[]}>(
+  const sort = `($8::boolean AND q.held>0) DESC NULLS LAST,${rankingSql[settings.ranking]},q.symbol`;
+  // Collect one compact side row from the same statement snapshot. No price series for rejects.
+  const { rows:eligible } = await client.query<ResearchRow&{closes:number[];volumes:(number|null)[];reasons?:Record<string,string>}>(
     `WITH q AS (
        SELECT i.symbol,i.exchange,i.name,p.days[1] AS day,p.closes[1] AS close,p.closes[2] AS previous_close,
          100*(p.closes[1]/NULLIF(p.closes[2],0)-1) AS move,p.volumes[1] AS volume,
@@ -169,18 +174,36 @@ async function prepareInputs(
          FROM (SELECT day,close,volume FROM daily_prices d WHERE d.market=i.market AND d.symbol=i.symbol
                AND d.day<$2::date ORDER BY day DESC LIMIT $${bars}::int) daily
        ) p
-       WHERE i.market=$1 AND i.active AND p.days[1]>=($2::date-$4::int) AND p.closes[2]>0
-     )
+       WHERE i.market=$1 AND i.active
+     ), eligible AS (
      SELECT q.symbol,q.exchange,q.name,q.day::text,q.close::float8 AS price,q.previous_close::float8 AS "previousClose",
-       q.move::float8,q.volume::float8,q.held::float8,q.closes::float8[],q.volumes::float8[] FROM q
-     WHERE ($5::numeric IS NULL OR q.move >= $5) AND ($6::numeric IS NULL OR q.move <= $6)
+       q.move::float8,q.volume::float8,q.held::float8,q.closes::float8[],q.volumes::float8[]
+       ${screen?' ,row_number() OVER (ORDER BY '+sort+') AS ord':''} FROM q
+     WHERE q.day>=($2::date-$4::int) AND q.previous_close>0
+       AND ($5::numeric IS NULL OR q.move >= $5) AND ($6::numeric IS NULL OR q.move <= $6)
        AND ($7::numeric IS NULL OR q.volume >= $7) AND (coalesce(q.held,0)>0 OR NOT q.symbol=ANY($10::text[]))
        AND ${predicate}
-     ORDER BY ($8::boolean AND q.held>0) DESC NULLS LAST,${rankingSql[settings.ranking]},q.symbol LIMIT $9::int`,
+     ORDER BY ${sort} LIMIT $9::int)
+     SELECT * ${screen?',NULL::jsonb AS reasons':''} FROM eligible ${screen?`
+     UNION ALL SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
+       coalesce(jsonb_object_agg(q.symbol, CASE
+         WHEN q.day IS NULL OR q.previous_close IS NULL OR q.previous_close<=0 THEN '일봉 부족'
+         WHEN q.day<($2::date-$4::int) THEN '일봉 유효기간'
+         WHEN q.move<$5 OR q.move>$6 THEN '등락률'
+         WHEN $7 IS NOT NULL AND (q.volume IS NULL OR q.volume<$7) THEN '거래량'
+         WHEN coalesce(q.held,0)<=0 AND q.symbol=ANY($10::text[]) THEN '위험 제한'
+         WHEN (${predicate}) IS NOT TRUE THEN '전략 조건'
+         ELSE '순위 밖' END),'{}'::jsonb) FROM q
+     ORDER BY ord`:''}`,
     params,
   );
+  const reasons=screen?eligible.pop()?.reasons:null;
   const weighted=scoring?await weightedSelection(client,market,asOf,eligible,scoring,settings.preferHeld,settings.limit):null;
   const rows:ResearchRow[]=weighted?.selected??eligible;
+  if(screen&&reasons){
+    screen.items=screenItems(reasons,rows);
+    screen.inputDigest=createHash('sha256').update(JSON.stringify([settings,rows])).digest('hex');
+  }
   const coverage = (
     await client.query<{ total: number; recent: number }>(
       `SELECT count(*)::int AS total,count(*) FILTER (WHERE scanned_at BETWEEN $2::timestamptz-interval '24 hours' AND $2)::int AS recent
@@ -488,6 +511,7 @@ type PlanningEvidence = {
 type EvaluationInput = {
   ref: string; symbol: string; name: string; exchange: string; closeDay: string; close: number;
   held: number | null; rank: number; buyable: number | null; evidence: string[];
+  afterExchangeQuantity?:number|null;
   previousClose: number; changePct: number; volume: number | null; selection?: Score;
   estimatedCashShares: number | null; buyingPowerCheckedAt: string | null;
   kind: 'buy' | 'sell' | 'hold' | 'unselected' | 'invalid';
@@ -495,8 +519,11 @@ type EvaluationInput = {
   price: number | null; effectiveQuantity: number | null; candidateId: string | null;
   gate: 'reduced' | 'stopped' | null; blocked: 'risk' | 'unknown' | 'quantity' | 'budget' | null;
 };
+type PickBasket={budgetUsd:number|null;exchangeRate:number|null;checkedAt:string|null;cashKrw:number|null;cashUsd:number|null};
 type ModelDecision = Awaited<ReturnType<typeof modelDecisions>>;
 export type EvaluationCapture = {
+  basket?:PickBasket;
+  marketCutoff?: string;
   market: Market; day: string; marker: string; strategyVersion: number | null; strategyHash: string;
   selectedAt: string; decidedAt: string;
   call: ModelDecision['call'] & { traceId: string | null };
@@ -526,6 +553,7 @@ function evaluationInputs(prepared: Prepared, decision: ModelDecision, ids: Map<
       ref, symbol, name: row.name, exchange: row.exchange, closeDay: row.day, close, held, rank: i + 1,
       previousClose, changePct, volume, estimatedCashShares, selection: row.selection,
       buyable: power?.quantity ?? null, buyingPowerCheckedAt: power?.checkedAt ?? null,
+      ...(power?{afterExchangeQuantity:power.afterExchangeQuantity}:{}),
       evidence: availableEvidence(prepared, row),
       kind: pick?.side ?? (hold ? 'hold' : decision.observations.invalid.has(ref) ? 'invalid' : 'unselected'),
       side: pick?.side ?? hold?.side ?? null, reason: pick?.reason.slice(0, 2500) ?? hold?.reason ?? null,
@@ -558,6 +586,7 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
   const previous = prior.find(row => row.key === progress);
   const evidence: PlanningEvidence = { startedAt: new Date().toISOString() };
   let stage: PlanningStage = 'selection';
+  let screen:Screening|undefined;
   function notify() {
     try { changed(); } catch { /* A disconnected desk must not change the trade. */ }
   }
@@ -585,19 +614,22 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
     const work = await transaction(async (c) => {
       if ((await c.query('SELECT 1 FROM worker_state WHERE key=$1', [marker])).rowCount) return;
       const strategy = await getStrategy(market, c, day);
-      const prepared = await prepareInputs(c, market, day, strategy.settings, new Date());
+      const asOf=new Date();
+      if(ontologyEnabled())screen={at:asOf.toISOString(),version:strategy.version,items:[]};
+      const prepared = await prepareInputs(c, market, day, strategy.settings, asOf,screen);
       if (prepared.notice) return { waiting: prepared.notice, shortlist: prepared.rows.length };
       await c.query(
         'INSERT INTO strategy_sessions(market,trading_date,strategy_version) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
         [market, day, strategy.version],
       );
       const strategyHash = createHash('sha256').update(JSON.stringify(strategy.settings)).digest('hex');
-      return { ...prepared, version: strategy.version, strategyHash };
+      return { ...prepared, marketCutoff:asOf.toISOString(),version: strategy.version, strategyHash };
     });
     if (!work) return;
     if ('waiting' in work) {
       evidence.shortlist = work.shortlist;
       if (work.waiting !== previous?.waiting || work.shortlist !== previous?.shortlist) await report(true, work.waiting);
+      if(screen)await recordScreen(guard,market,day,screen,'waiting',work.waiting??null);
       return { waiting: work.waiting };
     }
     const selectedAt = new Date().toISOString();
@@ -685,7 +717,9 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
         candidateIds.set(pick.ref, id);
       }
       await captureEvaluation(c, {
-        marker, market, day, selectedAt, decidedAt, strategyVersion: work.version, strategyHash: work.strategyHash,
+        ...(prepared.power?{basket:{budgetUsd:prepared.power.budgetUsd,exchangeRate:prepared.power.exchangeRate,
+          checkedAt:prepared.power.checkedAt,cashKrw:prepared.power.cashKrw,cashUsd:prepared.power.cashUsd}}:{}),
+        marker, market, day, marketCutoff:work.marketCutoff,selectedAt, decidedAt, strategyVersion: work.version, strategyHash: work.strategyHash,
         call: { ...call, traceId: currentTrace()?.id ?? null },
         holdReasons: holdReasons ?? { buy: '', sell: '' }, invalidHolds: decision.observations.rejected,
         inputs: evaluationInputs(prepared, decision, candidateIds),
@@ -693,9 +727,12 @@ async function planSessionOnce(key: ModelKey, market: Market, day: string, fetch
       return { picks: picks.length };
     });
     if (result) notify();
+    if(result&&screen)await recordScreen(guard,market,day,screen,'committed',null);
     return result;
   } catch (error) {
     if (locked) await report(true);
+    if(locked&&!destroy&&screen)await recordScreen(guard,market,day,screen,'failed',
+      stage==='selection'?'선별 자료 확인 실패':stage==='power'?'구매력 조회 실패':'모델 판단 또는 계획 확정 실패');
     throw error;
   } finally {
     try {

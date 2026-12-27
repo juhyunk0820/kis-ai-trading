@@ -9,6 +9,9 @@ import { credentials, mode } from './config.ts';
 import { embedTexts, type ModelKey } from './model.ts';
 import { registerTools, type AxTool } from './ax-registry.ts';
 import { traceSpan } from './tracing.ts';
+import {bindScope,ontologyEnabled} from './ontology.ts';
+import {ontologyMatchSql} from './ontology-editions.ts';
+import {allowedNews} from './news-permission.ts';
 
 export type KbKind = 'report' | 'news' | 'disclosure' | 'journal' | 'chat';
 export const kbKinds: Record<KbKind, string> = { report: '보고서', news: '뉴스', disclosure: '공시', journal: '매매 일지', chat: '지난 AX 대화' };
@@ -57,7 +60,7 @@ const sources: Source[] = [
     // A pending daily report gets its analysis later; it is indexed once ready. Its analysis is written for as_of.
     where: "analysis_status='ready'",
     doc: (r) => ({ id: 'report:' + r.id, kind: 'report', title: r.title, body: r.body, market: null, symbol: null, knownAt: r.as_of }) },
-  { kind: 'news', select: 'id,market,title,summary,greatest(as_of,received_at,source_updated_at) AS known', from: 'research', time: 'received_at', id: 'id', where: 'model_allowed',
+  { kind: 'news', select: 'id,market,title,summary,greatest(as_of,received_at,source_updated_at) AS known', from: 'research r', time: 'received_at', id: 'id', where: allowedNews,
     doc: (r) => ({ id: 'news:' + r.id, kind: 'news', title: r.title, body: r.title + '\n' + r.summary, market: r.market, symbol: null, knownAt: r.known }) },
   { kind: 'disclosure', select: 'receipt_no,market,symbol,corp_name,report_name,filer,received_date,remark,category,fetched_at', from: 'disclosures',
     time: 'fetched_at', id: 'receipt_no', where: 'true',
@@ -133,7 +136,7 @@ export async function indexDocs(docs: Doc[]) {
 // The index is a cache, not the authority for access. Recheck before sending
 // text to the embedding service and before returning search excerpts.
 const eligible = `CASE d.kind
-  WHEN 'news' THEN EXISTS (SELECT 1 FROM research r WHERE r.id=substr(d.id,6) AND r.model_allowed)
+  WHEN 'news' THEN EXISTS (SELECT 1 FROM research r WHERE r.id=substr(d.id,6) AND ${allowedNews})
   WHEN 'report' THEN EXISTS (SELECT 1 FROM reports r WHERE r.id=substr(d.id,8) AND r.analysis_status='ready')
   WHEN 'chat' THEN EXISTS (SELECT 1 FROM ax_searchable_chat m WHERE m.id=substr(d.id,6)::bigint AND m.status='answered')
   WHEN 'journal' THEN EXISTS (SELECT 1 FROM journal j WHERE j.id=substr(d.id,9)::bigint)
@@ -188,7 +191,7 @@ export async function indexTick(key: ModelKey | null, fetcher: typeof fetch = fe
 }
 
 export type Hit = { ref: string; kind: KbKind; kindLabel: string; title: string; knownAt: string; market: string | null; symbol: string | null; text: string; score: number; matchedBy: string[] };
-export type SearchInput = { query: string; asOf?: Date | null; kinds?: KbKind[]; symbol?: string | null; limit?: number };
+export type SearchInput = { query: string; asOf?: Date | null; kinds?: KbKind[]; symbol?: string | null; limit?: number; ownerLinks?:boolean };
 /**
  * Hybrid search. Keyword: bigram terms ranked by ts_rank (OR of the query's pieces). Vector: cosine distance when
  * embeddings exist and a key is given. Both lists (30 each) merge by reciprocal rank (k=60).
@@ -196,10 +199,13 @@ export type SearchInput = { query: string; asOf?: Date | null; kinds?: KbKind[];
 export async function searchKnowledge(input: SearchInput, key: ModelKey | null = null, fetcher: typeof fetch = fetch): Promise<Hit[]> {
   const limit = Math.min(Math.max(input.limit ?? 6, 1), 20);
   const terms = bigrams(input.query).map((t) => t.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).slice(0, 60);
+  const linked=Boolean(input.symbol && input.ownerLinks && ontologyEnabled());
+  if(linked)await bindScope(db);
+  const relation=linked?' OR '+ontologyMatchSql('d','$4','NULL::text','$2'):'';
   // The cache only stores the latest text. A corrected document cannot be
   // backdated to the event it describes. Omit editions we cannot establish.
   const filter = `d.known_at <= least($2::timestamptz,now()) AND ($2 IS NULL OR d.indexed_at <= $2)
-    AND (cardinality($3::text[])=0 OR d.kind = ANY($3)) AND ($4::text IS NULL OR d.symbol=$4) AND ${eligible}`;
+    AND (cardinality($3::text[])=0 OR d.kind = ANY($3)) AND ($4::text IS NULL OR d.symbol=$4${relation}) AND ${eligible}`;
   const args = [input.asOf?.toISOString() ?? null, input.kinds ?? [], input.symbol ?? null];
   const lists: { by: string; ids: string[] }[] = [];
   if (terms.length) {
@@ -231,9 +237,12 @@ export async function searchKnowledge(input: SearchInput, key: ModelKey | null =
   const { rows } = await db.query(`SELECT c.id::text,c.body,d.id AS doc,d.kind,d.title,d.known_at,d.market,d.symbol FROM kb_chunks c JOIN kb_docs d ON d.id=c.doc_id WHERE c.id = ANY($1::bigint[]) AND ${filter}`,
     [top.map(([id]) => id), ...args]);
   const byId = new Map(rows.map((r) => [r.id, r]));
+  const seen=new Set<string>();
   return top.flatMap(([id, s]) => {
     const r = byId.get(id);
     if (!r) return [];
+    if(linked && seen.has(r.doc))return [];
+    seen.add(r.doc);
     return [{ ref: r.doc, kind: r.kind, kindLabel: kbKinds[r.kind as KbKind], title: r.title, knownAt: new Date(r.known_at).toISOString(), market: r.market, symbol: r.symbol,
       text: r.body, score: Math.round(s.score * 10000) / 10000, matchedBy: [...s.by] }];
   });
@@ -255,19 +264,19 @@ const searchTool: AxTool<{ query: string; as_of?: string; kinds?: KbKind[]; symb
       query: { type: 'string', maxLength: 300, description: '찾을 내용(문장 그대로 써도 됨)' },
       as_of: { type: 'string', maxLength: 30, pattern: '^\\d{4}-\\d{2}-\\d{2}(T[0-9:.]+(Z|[+-]\\d{2}:\\d{2}))?$', description: '이 시각까지 알던 글만(ISO 날짜·시각). 과거 판단을 재현할 때' },
       kinds: { type: 'array', items: { type: 'string', enum: Object.keys(kbKinds) }, maxItems: 5, description: '글 종류로 거르기' },
-      symbol: { type: 'string', maxLength: 12, pattern: '^[A-Z0-9.]{1,12}$', description: '종목 코드로 거르기(공시·일지)' },
+      symbol: { type: 'string', maxLength: 12, pattern: '^[A-Z0-9][A-Z0-9.-]{0,11}$', description: '종목 코드로 거르기' },
       limit: { type: 'integer', minimum: 1, maximum: 12, description: '최대 조각 수(기본 6)' },
     },
     required: ['query'],
     additionalProperties: false,
   },
   ownerOnly: true,
-  run: async (i) => {
+  run: async (i,ctx) => {
     const key = mode === 'fixture' ? null : (await credentials()).openai ?? null;
     const asOf = i.as_of ? new Date(i.as_of) : null;
     if (asOf && Number.isNaN(asOf.getTime())) return { error: 'as_of 날짜를 읽을 수 없습니다.' };
     const hits = await traceSpan('retrieval', 'knowledge_search', i, () =>
-      searchKnowledge({ query: i.query, asOf, kinds: i.kinds, symbol: i.symbol ?? null, limit: i.limit }, key));
+      searchKnowledge({ query: i.query, asOf, kinds: i.kinds, symbol: i.symbol ?? null, limit: i.limit, ownerLinks:ctx.owner&&ctx.ownerChat }, key));
     return hits.length ? { hits } : { hits: [], note: '찾은 조각이 없습니다. 다른 말로 다시 찾거나 다른 도구를 쓰세요.' };
   },
 };

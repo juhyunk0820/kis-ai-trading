@@ -1,3 +1,4 @@
+import {allowedNews} from '../news-permission.ts';
 import type { Pool } from 'pg';
 import { ref, type Ref } from './refs.ts';
 
@@ -55,9 +56,9 @@ export async function replayAtDecision(r:Ref, reader:Reader) {
   const news=(await reader.query(`SELECT 'news:'||id AS ref,title,as_of AS "asOf",
       greatest(as_of,received_at,source_updated_at) AS "knownAt" FROM (
       SELECT DISTINCT ON (edition) * FROM (
-        SELECT id,title,as_of,received_at,source_updated_at,model_allowed,
+        SELECT id,title,as_of,received_at,source_updated_at,(${allowedNews}) AS model_allowed,
           CASE WHEN id LIKE 'SBH-%' THEN coalesce(source_url,id) ELSE id END AS edition
-        FROM research WHERE market IN ($1,'WORLD') AND as_of<=$2 AND received_at<=$2
+        FROM research r WHERE market IN ($1,'WORLD') AND as_of<=$2 AND received_at<=$2
           AND (source_updated_at IS NULL OR source_updated_at<=$2)
       ) visible ORDER BY edition,source_updated_at DESC NULLS LAST,received_at DESC,id DESC
     ) dated WHERE model_allowed ORDER BY as_of DESC,id DESC LIMIT 5`,[a.market,cutoff])).rows;

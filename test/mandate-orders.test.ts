@@ -101,7 +101,7 @@ test('자율 주문은 위임 한도 안에서만 나가고, 넘으면 제안으
 
       // 비중은 평가에 아직 안 잡힌 매수까지 센다: 평가 뒤에 낸 지시 매수 4.95M + 이번 0.1M = 50.5%.
       await c.query("INSERT INTO valuations(as_of,nav,cash_krw,fx,holdings,note) VALUES('2026-12-03T00:58:00Z',10000000,10000000,1400,'[]','회복')");
-      await c.query("INSERT INTO orders(id,market,symbol,exchange,side,quantity,price,status,trading_date) VALUES('O-PEND','KR','PEND','KRX','buy',99,50000,'open',$1)", [day]);
+      await c.query("INSERT INTO orders(id,market,symbol,exchange,side,quantity,price,status,trading_date,created_at,updated_at) VALUES('O-PEND','KR','PEND','KRX','buy',99,50000,'open',$1,'2026-12-03T00:59Z','2026-12-03T00:59Z')", [day]);
       await add('K', 'PEND', 2, 50000);
       await tradeSession(gateway, 'live', 'KR', day, now);
       assert.deepEqual(await proposal('K'), {code: 'weight', status: 'pending'});

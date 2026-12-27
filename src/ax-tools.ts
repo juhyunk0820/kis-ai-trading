@@ -102,7 +102,7 @@ const proposalAccept: AxAction<{ candidate_id: string }> = {
     };
   },
   execute: async (i, ctx) => {
-    const problem = await decideProposal(i.candidate_id, true, ctx.now(), 'AX 카드 ' + ctx.cardId);
+    const problem = await decideProposal(i.candidate_id, true, ctx.now(), 'AX 카드 ' + ctx.cardId,{cardId:ctx.cardId});
     if (problem) throw new AxActionError(problem);
     return '제안을 확인했습니다. 이번 정규장 주문 처리 때 지시 주문으로 전송합니다.';
   },

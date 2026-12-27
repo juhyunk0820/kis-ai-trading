@@ -19,9 +19,9 @@ test('price revisions need an actual calendar close, including delayed and short
     [{day:'2026-11-27',open:null,close:103.51,session_close:'2026-11-27T18:00:00.000Z'}]);
 });
 test('unknown, closed, malformed or future sessions never become post-close prices',()=>{
-  const prices=['20251201','2026-12-06','20260230','20261225','20261231','20270104','20270105']
+  const prices=['20251201','2026-12-06','20260230','20261225','20261231','20271118','20271119']
     .map(tradingDate=>({tradingDate,open:5,close:6}));
-  const now=new Date('2027-01-04T20:00:00+09:00');
+  const now=new Date('2027-11-18T20:00:00+09:00');
   assert.deepEqual(closedPrices('KR',prices,now),[]);
   assert.deepEqual(closedPrices('KR',[{tradingDate:'20261204',open:1,close:Infinity}],now),[]);
 });

@@ -356,7 +356,7 @@ function Dashboard({
   const pageScroll = useRef<ScrollView>(null);
   useEffect(() => { pageScroll.current?.scrollTo({ y: 0, animated: false }); }, [page]);
   const [ownerAction, setOwnerAction] = useState<
-      { type: "approve"; candidate: Candidate } | { type: "enable" } | null
+      { type: "approve"; candidate: Candidate; expectedVersion?: string } | { type: "enable" } | null
     >(null),
     [verification, setVerification] = useState(""),
     [times, setTimes] = useState<string | null>(null),
@@ -456,7 +456,7 @@ function Dashboard({
   }
   function openApproval(candidate: Candidate) {
     setVerification("");
-    setOwnerAction({ type: "approve", candidate: { ...candidate } });
+    setOwnerAction({ type: "approve", candidate: { ...candidate }, expectedVersion: data?.settingsVersion });
     setNotice("");
     setError("");
   }
@@ -489,7 +489,7 @@ function Dashboard({
     }
     void mutate(
       "/api/approve",
-      { candidateId: candidate.id, password: verification },
+      { candidateId: candidate.id, expectedVersion: ownerAction.expectedVersion, password: verification },
       candidate.symbol + " 주문 조건을 승인했습니다.",
     );
   }

@@ -3,10 +3,12 @@
 // 마지막에 manifest.json을 올려야 그 백업이 완성된 것으로 본다. 복원은 ops/restore-backup.mjs.
 import { statfs } from 'node:fs/promises';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type pg from 'pg';
-import { db } from './db.ts';
-import { credentials, dataDir, mode } from './config.ts';
+import { db, installSchema } from './db.ts';
+import { credentials, dataDir, mode, production } from './config.ts';
+import { bindScope } from './ontology.ts';
+import { lockRestoredAccount, requireIsolatedTarget } from './recovery.ts';
 import { registerTools, type AxTool } from './ax-registry.ts';
 import { recordEvent } from './events.ts';
 import { setState } from './market-data.ts';
@@ -22,11 +24,21 @@ export const seoulDate = (at: Date) => new Date(at.getTime() + 9 * 3600_000).toI
 export const backupPrefix = (date: string) => `${mode}/backups/${date}/`;
 
 export type BackupManifest = {
-  version: 1; mode: string; date: string; createdAt: string; finishedAt: string;
-  /** Folder of this attempt's parts under the date (absent in the first format: parts directly under the date). */
-  attempt?: string;
-  tables: { name: string; rows: number; parts: number; bytes: number }[];
+  version: 2; mode: string; production: boolean; scope: string; schema: string; lastObservation: string;
+  date: string; createdAt: string; finishedAt: string; attempt: string;
+  tables: { name: string; rows: number; parts: number; bytes: number; sha256: string[] }[];
 };
+const excluded = new Set(['storage_runs','browser_sessions','mcp_clients','live_approvals','recovery_guard','recovery_retired_candidates']);
+const hash = (data: Uint8Array|string) => createHash('sha256').update(data).digest('hex');
+const lastObservation = async (c: Client): Promise<string> =>
+  (await c.query('SELECT coalesce(max(sequence),0)::text AS seq FROM report_order_states')).rows[0].seq;
+async function schemaHash(c: Client) {
+  const columns = await c.query(`SELECT t.relname,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attidentity,a.attgenerated
+    FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_attribute a ON a.attrelid=t.oid
+    WHERE n.nspname=current_schema() AND t.relkind='r' AND a.attnum>0 AND NOT a.attisdropped
+    ORDER BY t.relname COLLATE "C",a.attname COLLATE "C"`);
+  return hash(JSON.stringify(columns.rows));
+}
 
 async function startRun(kind: string, label: string) {
   return (await db.query('INSERT INTO storage_runs(kind,label) VALUES($1,$2) RETURNING id', [kind, label])).rows[0].id as string;
@@ -44,29 +56,36 @@ export async function appTables(c: Client = db): Promise<string[]> {
 const ident = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 
 /**
- * Writes one consistent backup of every table under <mode>/backups/<Seoul date>/. Each table is cut into gzip parts of
+ * Writes one consistent backup without sessions or reusable credentials. Each table is cut into gzip parts of
  * 5,000 rows; manifest.json goes last. A second run the same day overwrites the same keys.
  */
-export async function runBackup(store: Store, now = new Date(), pool: pg.Pool = db): Promise<BackupManifest> {
+export async function runBackup(store: Store, fixedTime?: Date, pool: pg.Pool = db): Promise<BackupManifest> {
+  const now=fixedTime??new Date();
   // Each attempt writes its parts under its own folder; the date's manifest.json is replaced only after every part
   // is stored, so a retry never mixes with (or breaks) the last complete backup of the day.
   const date = seoulDate(now), attempt = 'a' + Date.now().toString(36) + randomBytes(3).toString('hex');
   const prefix = backupPrefix(date) + attempt + '/';
   const run = await startRun('backup', date);
-  const manifest: BackupManifest = { version: 1, mode, date, createdAt: now.toISOString(), finishedAt: '', attempt, tables: [] };
   let objects = 0, bytes = 0, rows = 0;
   const c = await pool.connect();
   try {
+    await bindScope(c,true);
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    // The storage worker may have spent minutes archiving before this transaction began.
+    const snapshot:Date=fixedTime??(await c.query('SELECT clock_timestamp() AS captured')).rows[0].captured;
+    if(seoulDate(snapshot)!==date)throw Error('백업 중 기준일 변경 · 다음 주기에 재확인');
+    const manifest: BackupManifest = { version:2, mode, production, date, createdAt:snapshot.toISOString(), finishedAt:'', attempt, tables:[],
+      scope:await bindScope(c), schema:await schemaHash(c), lastObservation:await lastObservation(c) };
     for (const name of await appTables(c)) {
-      if (name === 'browser_sessions') continue;
+      if (excluded.has(name)) continue;
       await c.query(`DECLARE backup_rows NO SCROLL CURSOR FOR SELECT row_to_json(t)::text AS j FROM ${ident(name)} t`);
-      const entry = { name, rows: 0, parts: 0, bytes: 0 };
+      const entry = { name, rows: 0, parts: 0, bytes: 0, sha256:[] as string[] };
       for (;;) {
         const chunk = (await c.query(`FETCH ${partRows} FROM backup_rows`)).rows;
         if (!chunk.length && entry.parts > 0) break;
         const gz = gzipSync(chunk.map((r) => r.j).join('\n') + (chunk.length ? '\n' : ''));
         await store.put(`${prefix}${name}/${String(entry.parts).padStart(5, '0')}.ndjson.gz`, gz, 'application/gzip');
+        entry.sha256.push(hash(gz));
         entry.parts++; entry.rows += chunk.length; entry.bytes += gz.length;
         if (chunk.length < partRows) break;
       }
@@ -176,7 +195,7 @@ export async function storageTick(store: Store | null, now = new Date()) {
   if (!store) return;
   if (await backupDue(now)) {
     try {
-      await runBackup(store, now);
+      await runBackup(store);
       await pruneBackups(store, now);
     } catch { /* recorded in storage_runs and app_events */ }
   }
@@ -202,44 +221,75 @@ export async function readManifest(store: Store, date: string): Promise<BackupMa
   return raw ? JSON.parse(new TextDecoder().decode(raw)) : null;
 }
 
-/**
- * Replaces every table in the manifest with the backup's rows, in one transaction (all or nothing). Run it with the app
- * stopped (ops/restore-backup.mjs). Triggers and foreign keys are off during the load; columns are matched by name, so a
- * backup from an older schema loads into a newer one (new columns take their defaults). Sequences restart after the max.
- */
+// Preserve the database's FK checks. Replay parent tables first and suppress only
+// application triggers (events and order observations are already in the backup).
+async function loadOrder(c: Client, manifest: BackupManifest) {
+  const dependencies = (await c.query<{child:string; parent:string}>(`SELECT t.relname AS child,p.relname AS parent
+    FROM pg_constraint f JOIN pg_class t ON t.oid=f.conrelid JOIN pg_class p ON p.oid=f.confrelid
+    JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname=current_schema() AND f.contype='f'`)).rows;
+  const remaining = new Map(manifest.tables.map(t=>[t.name,t]));
+  const ordered: BackupManifest['tables'] = [];
+  while (remaining.size) {
+    const next = [...remaining.values()].find(t=>!dependencies.some(f=>f.child===t.name && remaining.has(f.parent)));
+    if (!next) throw Error('복원 순서를 결정할 수 없는 외래 키가 있습니다.');
+    ordered.push(next);
+    remaining.delete(next.name);
+  }
+  return ordered;
+}
+
+/** Only a fresh recovery database can be initialized, loaded and locked. The source is never truncated. */
 export async function restoreBackup(store: Store, date: string, pool: pg.Pool = db) {
   const manifest = await readManifest(store, date);
   if (!manifest) throw new Error(date + ' 백업이 없거나 완성되지 않았습니다.');
-  if (manifest.mode !== mode) throw new Error(`백업 계좌 환경(${manifest.mode})과 지금 환경(${mode})이 다릅니다.`);
+  if (manifest.version !== 2) throw Error('구형 백업은 계좌 결속과 조각 지문이 없어 조회만 가능합니다.');
+  if (manifest.mode !== mode || manifest.production !== production) throw Error('백업 계좌 환경이 다릅니다.');
+  if (manifest.date !== date || !/^a[a-z0-9]+$/.test(manifest.attempt) ||
+      !Number.isFinite(Date.parse(manifest.createdAt)) || seoulDate(new Date(manifest.createdAt)) !== date ||
+      !Number.isFinite(Date.parse(manifest.finishedAt)) || !Array.isArray(manifest.tables))
+    throw Error('백업 판본이나 시각이 잘못되었습니다.');
   const c = await pool.connect();
   const restored: { name: string; rows: number }[] = [];
   try {
     await c.query('BEGIN');
-    await c.query('SET LOCAL session_replication_role = replica');
-    const present = new Set(await appTables(c));
-    // storage_runs stays as it is here: it records this server's own backup history, including the backup being restored.
-    if (present.has('browser_sessions')) await c.query('TRUNCATE browser_sessions');
-    const tables = manifest.tables.filter((t) => present.has(t.name) && !['storage_runs','browser_sessions'].includes(t.name));
-    if (tables.length) await c.query('TRUNCATE ' + tables.map((t) => ident(t.name)).join(','));
-    for (const t of tables) {
-      const columns = new Set((await c.query(`SELECT attname FROM pg_attribute WHERE attrelid=$1::regclass AND attnum>0 AND NOT attisdropped AND attgenerated=''`,
-        [ident(t.name)])).rows.map((r) => r.attname as string));
-      let rows = 0;
+    await c.query('SELECT pg_advisory_xact_lock(4172501)');
+    await requireIsolatedTarget(c);
+    if ((await appTables(c)).length) throw Error('비어 있는 격리 DB만 복원할 수 있습니다.');
+    await installSchema(c);
+    const present = await appTables(c);
+    if (manifest.schema !== await schemaHash(c) ||
+        JSON.stringify(manifest.tables.map(t=>t.name).sort()) !== JSON.stringify(present.filter(t=>!excluded.has(t)).sort()))
+      throw Error('백업의 표 또는 스키마가 다릅니다. 백업을 만든 버전을 사용하세요.');
+    // Newly initialized tables include default configuration rows.
+    await c.query('TRUNCATE ' + present.map(ident).join(','));
+    const triggers = (await c.query(`SELECT DISTINCT t.relname FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+      JOIN pg_trigger g ON g.tgrelid=t.oid WHERE n.nspname=current_schema() AND NOT g.tgisinternal`)).rows;
+    for (const t of triggers) await c.query('ALTER TABLE '+ident(t.relname)+' DISABLE TRIGGER USER');
+    for (const t of await loadOrder(c, manifest)) {
+      if (!Number.isSafeInteger(t.rows) || t.rows<0 || t.parts!==Math.max(1,Math.ceil(t.rows/partRows)) ||
+          !Array.isArray(t.sha256) || t.sha256.length!==t.parts) throw Error('백업 조각 목록이 맞지 않습니다.');
+      const cols = (await c.query(`SELECT attname FROM pg_attribute
+        WHERE attrelid=$1::regclass AND attnum>0 AND NOT attisdropped AND attgenerated='' ORDER BY attnum`,
+        [ident(t.name)])).rows.map(r=>ident(r.attname)).join(',');
+      let rows = 0, bytes = 0;
       for (let part = 0; part < t.parts; part++) {
-        const raw = await store.get(`${backupPrefix(date)}${manifest.attempt ? manifest.attempt + '/' : ''}${t.name}/${String(part).padStart(5, '0')}.ndjson.gz`);
+        const raw = await store.get(`${backupPrefix(date)}${manifest.attempt}/${t.name}/${String(part).padStart(5, '0')}.ndjson.gz`);
         if (!raw) throw new Error(`${t.name} ${part}번 조각이 없습니다.`);
+        if (hash(raw)!==t.sha256[part]) throw Error(`${t.name} ${part}번 조각의 지문이 다릅니다.`);
+        bytes += raw.length;
         const lines = gunzipSync(raw).toString('utf8').split('\n').filter(Boolean);
         if (!lines.length) continue;
-        const cols = Object.keys(JSON.parse(lines[0])).filter((k) => columns.has(k)).map(ident).join(',');
         for (let i = 0; i < lines.length; i += 500) {
           await c.query(`INSERT INTO ${ident(t.name)}(${cols}) OVERRIDING SYSTEM VALUE SELECT ${cols} FROM json_populate_recordset(NULL::${ident(t.name)}, $1::json)`,
             ['[' + lines.slice(i, i + 500).join(',') + ']']);
         }
         rows += lines.length;
       }
-      if (rows !== t.rows) throw new Error(`${t.name} 행 수가 맞지 않습니다 (${rows}/${t.rows}).`);
+      if (rows !== t.rows || bytes!==t.bytes) throw Error(`${t.name} 행 수 또는 크기가 맞지 않습니다.`);
       restored.push({ name: t.name, rows });
     }
+    if (manifest.scope!==await bindScope(c) || manifest.lastObservation!==await lastObservation(c))
+      throw Error('백업 계좌 또는 주문 관측 순번이 일치하지 않습니다.');
     // Serial and identity columns continue after the restored maximum.
     const seqs = (await c.query(`SELECT c.relname AS t, a.attname AS col, pg_get_serial_sequence(quote_ident(c.relname), a.attname) AS seq
       FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -250,8 +300,10 @@ export async function restoreBackup(store: Store, date: string, pool: pg.Pool = 
       const next = BigInt((await c.query(`SELECT coalesce(max(${ident(s.col)}), 0)::text AS m FROM ${ident(s.t)}`)).rows[0].m) + 1n;
       await c.query(`ALTER SEQUENCE ${s.seq} RESTART WITH ${next}`);
     }
+    const generation = await lockRestoredAccount(c,manifest.scope,manifest.createdAt);
+    for (const t of triggers) await c.query('ALTER TABLE '+ident(t.relname)+' ENABLE TRIGGER USER');
     await c.query('COMMIT');
-    return { date, tables: restored, skipped: manifest.tables.filter((t) => !present.has(t.name)).map((t) => t.name) };
+    return { date, tables: restored, generation };
   } catch (e) {
     await c.query('ROLLBACK').catch(() => {});
     throw e;

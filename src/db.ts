@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { mode } from './config.ts';
+import { bindScope } from './ontology.ts';
 
 const password = process.env.DB_PASSWORD_FILE
   ? (await readFile(process.env.DB_PASSWORD_FILE, 'utf8')).trim()
@@ -57,6 +58,16 @@ export async function atomic<T>(c: Pick<pg.PoolClient, 'query'>, fn: (c: Pick<pg
 }
 export async function initDb() {
   await transaction(async (c) => {
+    await installSchema(c);
+    const guard = (await c.query('SELECT source_scope,released_at FROM recovery_guard')).rows[0];
+    if (guard) {
+      if (!guard.released_at) throw Error('복구 대사와 오너 확인 전에는 앱을 기동할 수 없습니다.');
+      if (mode!=='paper' || await bindScope(c)!==guard.source_scope) throw Error('복구 계좌를 다시 확인하세요.');
+    }
+  });
+}
+// The recovery CLI initializes a clean database inside the same transaction as the restore.
+export async function installSchema(c:pg.PoolClient) {
     await c.query('SELECT pg_advisory_xact_lock(4172501)');
     await c.query(
       'CREATE TABLE IF NOT EXISTS account_environment (singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), mode text NOT NULL)',
@@ -69,5 +80,4 @@ export async function initDb() {
       await c.query(await readFile(new URL(name, import.meta.url), 'utf8'));
     for (const name of ['ontology-schema.sql','ontology-identity.sql','ontology-editions.sql','ontology-screen.sql','ontology-plan.sql','ontology-checks.sql','graph-store.sql','shadow.sql'])
       await c.query(await readFile(new URL(name, import.meta.url), 'utf8'));
-  });
 }

@@ -164,7 +164,8 @@ export function automationProgress(market:Market, session:Session, controls:Cont
     if (reason) heldOrders.push(r.symbol+' '+kind+' · '+reason);
     else planned.push(r.symbol+' '+kind+' '+r.quantity+'주');
   }
-  const hold = pending.length && (pause || (unavailable?'KIS 자격 등록 대기':'') || (error?'주문 검사 보류':'') ||
+  const calendarHold = phase==='거래 일정 미확인' ? '거래 일정 미확정 · 신규 주문 중지' : '';
+  const hold = pending.length && (pause || calendarHold || (unavailable?'KIS 자격 등록 대기':'') || (error?'주문 검사 보류':'') ||
     (heldOrders.length?'주문 조건 보류':'') || (closed?'장 마감 · 미접수':''));
   if (error && (pending.length || active.length)) notes.push(error);
   notes.push(...heldOrders);

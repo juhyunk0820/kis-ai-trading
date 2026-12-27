@@ -53,6 +53,7 @@ export async function planSchedule(i: Input, now = new Date()) {
     return '전략 예산 ' + i.budgetPct + '%(약 ' + money(budget, i.market) + ')로는 한 번 매수분(약 ' + money(perBuy, i.market) + ')도 살 수 없습니다. 예산을 늘려 주세요.';
   const clock = marketClock(i.market, now);
   const first = firstScheduled(i.market, plan.every, bars.day!, now);
+  if (!first) return '첫 매수일이 미확정이라 정기 매수 등록을 보류합니다. 거래소 공지와 달력을 확인한 뒤 다시 요청하세요.';
   return { plan, name: inst.name, close: bars.close, closeDay: bars.day!, limit, perBuy, budget, open: clock.phase === 'open' && first === clock.date, session: first,
     perMonth: perBuy * tradingDaysPerMonth[i.every] };
 }
@@ -95,7 +96,7 @@ const startAction: AxAction<Input> = {
     if (typeof p === 'string') return p;
     const mode = i.mode ?? 'auto';
     const when = p.open ? '지금 장이 열려 있어 오늘 바로 첫 매수를 내고, 다음 거래일부터는 개장 때 삽니다.'
-      : '첫 매수는 ' + (p.session ?? '다음 거래일') + ' 개장 때입니다.';
+      : '첫 매수는 ' + p.session + ' 개장 때입니다.';
     return { title: '정기 매수 · ' + p.name + ' ' + scheduleText(p.plan, i.market), confirmLabel: '승인 · 전략 만들고 실행', expiresSec: 300,
       description: p.name + '(' + i.symbol + ') ' + scheduleText(p.plan, i.market) + ' 매수합니다. 지정가는 전날 종가 +' + scheduleHeadroomPct +
         '%(최근 종가 ' + money(p.close, i.market) + ', ' + p.closeDay + ' 기준 ' + money(p.limit, i.market) + ')라 ' +

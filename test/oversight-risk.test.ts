@@ -5,6 +5,7 @@ import test from 'node:test';
 import {replayHash} from '../src/model.ts';
 import {syncIdentities} from '../src/ontology-identity.ts';
 import {riskReview,unresolvedOrders} from '../src/oversight-risk.ts';
+import {checkMandate,readMandate} from '../src/mandate.ts';
 
 const now=new Date('2026-12-10T14:59Z');
 test('risk review rejects an invalid cutoff before accessing account data',async()=>{
@@ -59,6 +60,7 @@ test('read-only risk review uses as-of observations, scoped holdings and verifie
   assert.match(result.unresolved[1].note,/3\/5주.+23:35.+23:36/);
   assert.doesNotMatch(JSON.stringify(result),/hidden/);
   assert.equal(metric('주문 대사').state,'warning');
+  assert.match(metric('주문 대사').note,/US AMD.+동일 종목/);
   assert.equal(metric('미국 자율 매수 한도').value,'500 USD');
   assert.equal(metric('미국 자율 매수 한도').state,'warning');
   assert.equal(metric('동일 발행사 최대 비중').value,'50%');
@@ -66,8 +68,11 @@ test('read-only risk review uses as-of observations, scoped holdings and verifie
   assert.equal(metric('종목별 평가 비중').state,'warning');
   assert.equal(metric('하루 손실 한도').state,'warning');
   assert.equal(metric('장중 시세 지연·미확인').value,'5 / 5개');
+  assert.match(metric('장중 시세 지연·미확인').note,/주문 직전 종목별 시세/);
   assert.equal(metric('미국 장전 공동 구매 예산').value,'300 / 800 USD');
   await db.query(`UPDATE trading_mandate SET max_weight_pct=10;
+    INSERT INTO valuations(as_of,nav,fx,holdings) VALUES
+      ('2026-12-10T14:29Z',5000000,1000,'[{"market":"US","symbol":"NVDA","quantity":1,"valueKrw":100000}]');
     UPDATE valuations SET nav=5000000,cash_krw=4600000,account_details='{"cash":{"KRW":4600000,"USD":0}}',
       holdings='[{"market":"US","symbol":"NVDA","quantity":4,"marketValue":400,"valueKrw":400000}]'
       WHERE as_of='2026-12-10T14:40Z'`);
@@ -97,8 +102,14 @@ test('read-only risk review uses as-of observations, scoped holdings and verifie
     UPDATE orders SET updated_at='2026-12-10T14:58Z',status='filled',filled=5 WHERE id='O'`);
   const changed=await read();
   assert.deepEqual(changed.result.unresolved,[]);
-  assert.equal(changed.metric('미체결 반영 종목 비중').value,'10%');
-  assert.equal(changed.metric('미체결 반영 종목 비중').state,'ok');
+  assert.equal(changed.metric('미체결 반영 종목 비중').value,'14%');
+  assert.equal(changed.metric('미체결 반영 종목 비중').state,'warning');
+  const intent={market:'US',symbol:'NVDA',side:'buy',quantity:1,price:100,tradingDate:'2026-12-10'} as const;
+  const limits={...await readMandate(db),dailyBuyMax:{KR:null,US:null},maxWeightPct:14};
+  const hold=await checkMandate(db,intent,limits,now);
+  assert.equal(hold?.code,'weight');
+  assert.match(hold!.reason,/16\.0%/);
+  assert.equal(await checkMandate(db,intent,{...limits,maxWeightPct:16},now),null);
   await db.query("UPDATE ontology_codes SET known_from='2026-12-11' WHERE symbol='NVDA'");
   const missing=await read();
   assert.equal(missing.metric('동일 발행사 최대 비중').state,'pending');

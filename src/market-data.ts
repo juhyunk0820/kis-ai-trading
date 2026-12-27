@@ -22,10 +22,10 @@ export function accountView(a:AccountBalances){
   const basis=a.mode==='paper'?'모의계좌 조회에 증권사 순자산이 포함되지 않습니다.':'증권사 순자산 확인 대기';
   return {cash,nav,holdings,note:nav===null?basis+(fx===null?' · 환율 확인 대기':''):'증권사 원화 계좌 평가 · 기준 시각 확인'};
 }
-export async function recordBalance(a:AccountBalances,client:QueryClient=db){
+export async function recordBalance(a:AccountBalances,client:QueryClient=db,balanceStartedAt?:string){
   const v=accountView(a);
   const details={mode:a.mode,cash:a.cash,exchangeRateUsdKrw:a.exchangeRateUsdKrw,totalNavKrw:a.totalNavKrw,
-    overseasSecuritiesKrw:a.overseasSecuritiesKrw ?? null};
+    overseasSecuritiesKrw:a.overseasSecuritiesKrw ?? null,balanceStartedAt};
   await client.query('INSERT INTO valuations(as_of,nav,cash_krw,fx,holdings,note,account_details) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',
     [a.receivedAt,v.nav,v.cash,a.exchangeRateUsdKrw,JSON.stringify(v.holdings),v.note,JSON.stringify(details)]);
 }

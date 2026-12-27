@@ -28,7 +28,7 @@ export function reviewWeek(market: Market, now: Date) {
   const s = marketClock(market, now);
   if (!s.open || !s.close || now.getTime() < Date.parse(s.close) + 2 * 3600_000) return null;
   const next = nextSession(market, now);
-  if (next && isoWeek(next.date) === isoWeek(s.date)) return null;
+  if (!next || isoWeek(next.date) === isoWeek(s.date)) return null;
   return isoWeek(s.date);
 }
 

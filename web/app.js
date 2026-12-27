@@ -415,6 +415,10 @@ async function refresh() {
         !prev ||
         prev.mode !== value.mode ||
         prev.liveEnabled !== value.liveEnabled ||
+        prev.halted !== value.halted ||
+        prev.autonomousLive !== value.autonomousLive ||
+        (prev.navKrw > 0) !== (value.navKrw > 0) ||
+        prev.mandate?.version !== value.mandate?.version ||
         prev.running !== value.running
       )
         drawActions();
@@ -871,11 +875,11 @@ function drawActions() {
         "주문 제어",
         note("자율 주문 일시중지는 AI가 정한 주문만 멈춥니다. 비상 정지는 대화로 지시한 주문까지 모든 신규 주문을 멈춥니다. 접수된 주문의 체결 대사는 계속합니다.") +
           '<div class="controls">' +
-          detailButton(
+          (s.halted ? note("비상 정지 해제 후 자율 주문을 별도로 재개하세요.") : detailButton(
             "control",
             s.running ? "pause" : "resume",
             s.running ? "자율 주문 일시중지" : "자율 주문 재개",
-          ) +
+          )) +
           detailButton("control", s.halted ? "unhalt" : "halt", s.halted ? "비상 정지 해제" : "비상 정지") +
           "</div>",
       ) +
@@ -883,6 +887,7 @@ function drawActions() {
         ? panel(
             "운용 위임 한도",
             note("자율 주문은 건별 승인 없이 이 한도 안에서만 나갑니다. 넘는 주문은 제안으로 남습니다.") +
+            (!(s.navKrw > 0) ? note("증권사 순자산 미확인 · 종목 비중이나 하루 손실 한도를 설정하면 순자산 확인 전까지 자율 매수를 보류합니다.") : "") +
               row("위임 시장", "", (s.mandate.markets || []).map(marketName).join(" · ") || "없음") +
               row("1건 최대", "국내 · 미국", limitText(s.mandate.orderMax.KR, "KR") + " · " + limitText(s.mandate.orderMax.US, "US")) +
               row("하루 매수 최대", "국내 · 미국", limitText(s.mandate.dailyBuyMax.KR, "KR") + " · " + limitText(s.mandate.dailyBuyMax.US, "US")) +
@@ -1065,15 +1070,15 @@ function details(kind, id) {
     const controlText = {
       pause: ["자율 주문 일시중지", "AI가 정한 자율 주문을 멈춥니다. 대화로 지시한 주문과 채택한 시그널은 계속 나갑니다."],
       resume: ["자율 주문 재개", "장전 판단과 자율 주문을 다시 허용합니다."],
-      halt: ["비상 정지", "자율·지시를 가리지 않고 모든 신규 주문을 멈춥니다. 접수된 주문의 체결 대사는 계속합니다."],
-      unhalt: ["비상 정지 해제", "지시 주문을 다시 받습니다. 자율 주문은 자율 주문 허용 설정을 따릅니다."],
+      halt: ["비상 정지", "신규 주문을 멈추고 기존 예약과 주문 카드를 만료시킵니다. 이미 전송한 주문은 계속 대사합니다."],
+      unhalt: ["비상 정지 해제", "지시 주문을 다시 받습니다. 자율 주문은 별도로 재개하세요."],
     }[id];
     if (!controlText) return;
     dialog(
       controlText[0],
       row("계좌 환경", "", modes[s.mode]) +
-        form("control", note(controlText[1]), "변경 확인"),
-      { kind, id },
+        form("control", note(controlText[1]) + (s.mode === "live" && ["resume","unhalt"].includes(id) ? password() : ""), "변경 확인"),
+      { kind, id, expectedVersion:s.settingsVersion },
     );
     return;
   }
@@ -1089,6 +1094,7 @@ function details(kind, id) {
       form(
         "mandate",
         note("자율 주문(장전 AI)이 건별 승인 없이 나갈 수 있는 범위입니다. 빈칸은 제한 없음입니다." +
+          (!(s.navKrw > 0) ? " 증권사 순자산을 확인할 수 없어 비중이나 손실 한도를 설정하면 자율 매수를 보류합니다." : "") +
           (s.mode === "live" ? " 실전 자율 운용 중에는 위임 시장의 금액 한도와 하루 손실 한도를 비울 수 없습니다." : "")) +
           '<div class="checks">' + market("KR") + market("US") + "</div>" +
           '<div class="split-fields">' +
@@ -1240,7 +1246,7 @@ function details(kind, id) {
     )
       html += form("approve", password(), "표시된 실전 주문 승인");
     if (s.canManageStrategy) html += lineageView.section("candidate:" + rec.id);
-    dialog(rec.name + " 장전 판단", html, { kind, id, candidate: { ...rec } });
+    dialog(rec.name + " 장전 판단", html, { kind, id, candidate: { ...rec }, expectedVersion:s.settingsVersion });
     void lineageView.fill();
   }
   if (kind === "news") {
@@ -1291,7 +1297,7 @@ async function submitAction(event) {
     switch (type) {
       case "control":
         path = "control";
-        body = { action: ctx.id };
+        body = { action: ctx.id, expectedVersion:ctx.expectedVersion, password:values.password };
         break;
       case "mandate": {
         // Empty means no limit; anything else must be a positive number ("-" must not become "no limit").
@@ -1321,7 +1327,7 @@ async function submitAction(event) {
       case "proposal-dismiss":
         path = "proposals";
         body = {
-          candidateId: ctx.id,
+          candidateId: ctx.id, expectedVersion:ctx.expectedVersion,
           decision: type === "proposal-accept" ? "accept" : "dismiss",
           ...(s.mode === "live" && type === "proposal-accept" ? { password: values.password } : {}),
         };
@@ -1376,7 +1382,7 @@ async function submitAction(event) {
         )
           throw Error("표시된 주문 조건이 바뀌었습니다. 다시 검토하세요.");
         path = "approve";
-        body = { candidateId: ctx.id, password: values.password };
+        body = { candidateId: ctx.id, expectedVersion:ctx.expectedVersion, password: values.password };
         break;
       }
       case "reconcile":

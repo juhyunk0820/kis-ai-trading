@@ -5,8 +5,8 @@
 ## 1. 저장소 관리 (`src/backup.ts`, `src/object-store.ts`)
 
 - 집 PC 디스크를 아끼려고 오래된 것은 Cloudflare R2(S3 호환, 무료 송신)로 보낸다. SDK 없이 SigV4 서명 fetch로 넣기·읽기·지우기·목록만 쓴다.
-- 밤 백업: 매일 06:30(KST) 이후 한 번, 한 시점(REPEATABLE READ) 기준으로 모든 표를 5,000행씩 NDJSON.gz로 `<모드>/backups/<날짜>/<표>/NNNNN.ndjson.gz`에 올리고 마지막에 `manifest.json`을 올린다. 30일 지난 백업은 지운다(manifest 먼저).
-- 복원: `ops/restore-backup.mjs`(앱 정지 후 한 번 실행). 한 트랜잭션, 트리거·외래키 끈 채로 이름이 같은 열만 넣고, 시퀀스는 최댓값 다음으로 맞춘다. `storage_runs`(이 서버의 백업 기록)는 되돌리지 않는다.
+- 매일 06:30(KST) 이후 한 번, 한 시점(REPEATABLE READ) 기준으로 5,000행씩 NDJSON.gz를 `<모드>/backups/<날짜>/<시도>/<표>/NNNNN.ndjson.gz`에 보낸 뒤 `manifest.json`을 마지막에 올린다. 30일 지난 백업은 manifest부터 지운다. 브라우저 세션, MCP 인증, 주문 승인과 복구 잠금은 복제하지 않는다.
+- [오너의 격리 복구 절차](recovery.md)에 따라 별도의 빈 DB에만 복원한다. 원래 DB와 배포 설정은 유지한다. 잠금을 해제해도 운용은 정지 상태다.
 - 디스크 경보: 10분마다 데이터 폴더 디스크의 여유를 보고 15% 미만 주의, 5% 미만 위험(`storage.low`, 하루 한 번).
 - R2 자격: `ops/Register-Credentials.ps1 -Provider R2` → `credentials.json`의 `r2`. 등록하지 않아도 디스크 경보는 돈다.
 

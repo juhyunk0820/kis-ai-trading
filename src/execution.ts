@@ -8,6 +8,7 @@ import { limitPrice } from './strategy.ts';
 import type { BrokerGateway, BrokerOrder, Market, OrderRequest } from './kis/types.ts';
 import { riskFlags } from './dart.ts';
 import { checkMandate, orderClass, proposeOrder, readMandate } from './mandate.ts';
+import {beginCheck,finishCheck,saveChecks,type Check,type FinishedCheck} from './ontology-checks.ts';
 export type ExecutionGateway=BrokerGateway & {
   buyableQuantity:(r:OrderRequest)=>Promise<number|null>;
   paperUsOutstanding?:()=>Promise<BrokerOrder[]|undefined>;
@@ -155,6 +156,17 @@ export async function reconcile(gw:ExecutionGateway,market:Market,day:string,cha
   if(historyFailed)throw Error('미국 모의 과거 주문 이력 조회 실패');
 }
 export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',intent:Intent,clock=()=>new Date(),record?:CheckObserver){
+  const check=beginCheck();
+  let status='error';
+  try{
+    const result=await executeIntent(gw,account,intent,clock,check,record);
+    status=result;
+    return result;
+  }finally{
+    if(account==='paper')await saveChecks([finishCheck(intent,status,check)]);
+  }
+}
+async function executeIntent(gw:ExecutionGateway,account:'paper'|'live',intent:Intent,clock:()=>Date,check:Check,record?:CheckObserver){
   if(!['KR','US'].includes(intent.market)||!['buy','sell'].includes(intent.side)||!Number.isSafeInteger(intent.quantity)||
     intent.quantity<1||intent.quantity>2147483647||!Number.isFinite(intent.price)||intent.price<=0||
     !/^\d+(?:\.\d{1,8})?$/.test(String(intent.price))||(intent.market==='KR'&&!Number.isSafeInteger(intent.price))||
@@ -162,8 +174,11 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
   if(!fitsSession(intent.market,intent.tradingDate,clock()))return 'closed';
   let costBasis:number|null=null;
   record?.('checking');
+  check.step('power');
   if(intent.side==='buy'){
     const qty=await gw.buyableQuantity(intent);
+    check.step('power_response');
+    check.facts.available=qty!==null&&Number.isSafeInteger(qty)&&qty>=0?qty:null;
     if(qty===null||!Number.isSafeInteger(qty)||qty<intent.quantity){
       record?.('power',qty!==null&&Number.isSafeInteger(qty)&&qty>=0?'insufficient':'unknown');
       return 'power';
@@ -174,6 +189,8 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
     const h=a.holdings.find(h=>h.market===intent.market&&h.symbol===intent.symbol);
     costBasis=h?.averagePrice??null;
     const qty=h?.availableQuantity;
+    check.step('power_response');
+    check.facts.available=qty!=null&&Number.isFinite(qty)&&qty>=0?qty:null;
     if(qty==null||!Number.isFinite(qty)||qty<intent.quantity){
       record?.('power',qty!=null&&Number.isFinite(qty)&&qty>=0?'insufficient':'unknown');
       return 'power';
@@ -182,10 +199,13 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
   record?.('checking','sufficient');
   const requested=clock();
   if(!fitsSession(intent.market,intent.tradingDate,requested))return 'closed';
+  check.step('quote');
   const quoted=await gw.quote(intent.market,intent.symbol,intent.exchange);
   const received=Date.parse(quoted.receivedAt), source=quoted.sourceTime===null ? null : Date.parse(quoted.sourceTime);
   if(!Number.isFinite(quoted.price)||quoted.price<=0||quoted.market!==intent.market||quoted.symbol!==intent.symbol||
     quoted.currency!==(intent.market==='KR'?'KRW':'USD')||!['snapshot','trade'].includes(quoted.kind))return 'quote';
+  check.facts.quote={price:quoted.price,sourceTime:quoted.sourceTime,receivedAt:quoted.receivedAt};
+  check.step('quote_response');
   const review=(now:Date)=>{
     if(!fitsSession(intent.market,intent.tradingDate,now))return 'closed';
     // REST snapshots can omit the exchange timestamp. Bound this entire observation to one KIS HTTP timeout.
@@ -198,6 +218,7 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
   const stop=review(clock());
   if(stop)return stop;
   const attempt='O-'+randomUUID();
+  check.step('claim');
   // Publish only fixed labels after the claim has finished. The lock never waits for the display.
   let blockedDetail:string|undefined;
   const block = (reason:string) => { blockedDetail=reason; return false as const; };
@@ -220,8 +241,10 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
     if(autonomous&&!controls.running)return block('자율 주문 일시중지');
     // The mandate as it is now (locked against a concurrent save), not as it was before the broker preflight.
     if(autonomous){
-      const hold=await checkMandate(c,intent,await readMandate(c,true),clock());
-      if(hold){ await proposeOrder(c,intent.id,hold); return 'mandate' as const; }
+      const mandate=await readMandate(c,true);
+      check.facts.mandateVersion=mandate.version;
+      const hold=await checkMandate(c,intent,mandate,clock());
+      if(hold){ check.facts.detail=hold.reason; await proposeOrder(c,intent.id,hold); return 'mandate' as const; }
     }
     // Live: an owner approval (card, password, accepted proposal) or, for autonomous orders, the owner's live mandate.
     if(account==='live'&&!owner&&!(autonomous&&controls.autonomous_live))return block('실전 주문 승인 또는 위임 대기');
@@ -237,7 +260,7 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
     await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'전송 시작',$3)",[attempt+'-send',id,intent.side+' '+intent.quantity+'주 · 지정가 '+intent.price]);
     return id;
   });
-  if(!claim){record?.('blocked',undefined,blockedDetail);return 'blocked';}
+  if(!claim){check.facts.detail=blockedDetail??null;record?.('blocked',undefined,blockedDetail);return 'blocked';}
   if(claim==='mandate')return 'mandate';
   const id=claim, beforeSend=review(clock());
   if(beforeSend){
@@ -249,6 +272,8 @@ export async function sendIntent(gw:ExecutionGateway,account:'paper'|'live',inte
   }
   try{
     record?.('sending');
+    check.step('sending');
+    check.facts.sent=null;
     const receipt=await gw.order(intent);
     if(!receipt.brokerOrderId)throw Error('missing receipt');
     await db.query("UPDATE orders SET status='open',broker_id=$2,branch=$3,updated_at=now() WHERE id=$1",[id,receipt.brokerOrderId,receipt.branch]);
@@ -287,20 +312,28 @@ export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',ma
   // A risk filing published after the pre-open decision still stops the automatic buy before it is sent.
   const risky = market==='KR' ? await riskFlags(db,r.rows.filter(x=>x.side==='buy'&&x.origin==='strategy').map(x=>x.symbol),day) : new Map();
   const log=preflightLog(market,day,controls.preflight,clock,changed);
+  const early:FinishedCheck[]=[];
   try {
     for (const {origin,ai_gate,owner,source,...row} of r.rows) {
       const autonomous=orderClass(origin,owner)==='autonomous';
       const record=autonomous&&source==='preopen'?log.track(row as Intent):undefined;
-      if (autonomous&&!controls.running) {record?.('paused');continue;}
+      if (autonomous&&!controls.running) {record?.('paused');early.push(finishCheck(row as Intent,'paused'));continue;}
       // AI 재량 매수 정지: the decision stays on record (and is scored) but is never sent.
-      if (origin==='strategy'&&row.side==='buy'&&ai_gate==='stopped') { holds.aigate = (holds.aigate ?? 0) + 1; record?.('aigate'); continue; }
-      if (origin==='strategy'&&row.side==='buy'&&risky.has(row.symbol)) { holds.risk = (holds.risk ?? 0) + 1; record?.('risk'); continue; }
+      if (origin==='strategy'&&row.side==='buy'&&ai_gate==='stopped') { holds.aigate = (holds.aigate ?? 0) + 1; record?.('aigate'); early.push(finishCheck(row as Intent,'aigate')); continue; }
+      if (origin==='strategy'&&row.side==='buy'&&risky.has(row.symbol)) { holds.risk = (holds.risk ?? 0) + 1; record?.('risk'); early.push(finishCheck(row as Intent,'risk')); continue; }
       if (autonomous) {
         // Over the owner's mandate: kept as a proposal the owner can accept (then it is a directed order) instead of being dropped.
         // Read the mandate for each candidate: the owner may change it while an earlier one waits on the broker.
         // The claim in sendIntent checks it once more under lock before anything is sent.
-        const hold=await checkMandate(db,row,await readMandate(),clock());
-        if (hold) { await proposeOrder(db,row.id,hold); holds.mandate = (holds.mandate ?? 0) + 1; record?.('mandate'); continue; }
+        const mandate=await readMandate();
+        const hold=await checkMandate(db,row,mandate,clock());
+        if (hold) {
+          await proposeOrder(db,row.id,hold); holds.mandate = (holds.mandate ?? 0) + 1; record?.('mandate');
+          const check=beginCheck();
+          check.facts.mandateVersion=mandate.version;
+          check.facts.detail=hold.reason;
+          early.push(finishCheck(row as Intent,'mandate',check));continue;
+        }
       }
       const status = await sendIntent(gw,account,row as Intent,clock,record).catch(error => {
         record?.('error');
@@ -313,6 +346,7 @@ export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',ma
     }
   } finally {
     await log.flush();
+    if(account==='paper')await saveChecks(early);
   }
   return holds;
 }

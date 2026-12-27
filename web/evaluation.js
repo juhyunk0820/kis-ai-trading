@@ -71,7 +71,8 @@ const evaluationView = (() => {
     const intro = '<div class="ev-heading"><h2>' + esc(r.name) + '</h2>' + tag(r) +
       (r.legacy ? '<span class="ev-warn">과거 일부 복원</span>' : '') + '</div>' +
       '<p class="ev-meta">' + esc(["현지 거래일 " + r.day,marketName(r.market),r.symbol,r.decidedAt ? clock(r.decidedAt) : "판단 시각 미확인"].filter(Boolean).join(" · ")) + '</p>' +
-      '<p class="ev-reason">' + esc(reason) + '</p>';
+      '<p class="ev-reason">' + esc(reason) + '</p>' +
+      (typeof ontologyView==="undefined"?"":ontologyView.evaluation(r));
     const audit = '<details class="ev-audit"><summary>판단 당시 자료와 버전</summary>' +
       '<p>모델 ' + esc(r.model || '미확인') + ' · 프롬프트 ' + esc(r.prompt || '미확인') + ' · 전략 ' + esc(r.strategy ?? '미확인') + '</p>' +
       (r.symbol ? '<p>후보 순위 ' + unit(r.rank,'위') + ' · 보유 ' + unit(r.held,'주') + ' · 구매 가능 ' + unit(r.buyable,'주') +

@@ -403,6 +403,11 @@ async function refresh() {
       if (id !== epoch) return;
       const prev = snapshot;
       snapshot = value;
+      if (dialogContext?.kind === "ontology" && (value.canManageStrategy !== true || prev?.mode !== value.mode)) {
+        dialogContext = null;
+        byId("dialogBody").replaceChildren();
+        byId("detail").close();
+      }
       if (ownerPages.has(page) && value.canManageStrategy !== true) navigate("home");
       if (prev?.canManageStrategy !== value.canManageStrategy) drawMenu();
       drawData();
@@ -645,6 +650,7 @@ function home(s) {
   const latest = s.orders[0];
   return (
     automationPanel(s.automation, s.mode === "paper" && s.canManageStrategy === true, s.canManageStrategy === true) +
+    (typeof ontologyView === "undefined" ? "" : ontologyView.home(s)) +
     '<div class="home-grid">' +
     '<div class="home-value">' + homeValueCard(s) + "</div>" +
     '<div class="home-order">' +

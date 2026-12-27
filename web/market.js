@@ -127,7 +127,7 @@ const marketView = (() => {
     byId("marketStockTitle").textContent=detail?.name || stocks(s).find(x=>x.symbol===selected)?.name || selected;
     patch("marketStockSummary", row(selected,detail?.exchange || marketName(market),q?fmt(q.price)+' '+(market==="KR"?"KRW":"USD"):"현재가 대기")+
       (q?note(q.quality+" · "+clock(q.sourceTime||q.asOf)):"")+(detailMessage?note(detailMessage):""));
-    patch("marketWatch",watchButton());
+    patch("marketWatch",watchButton()+(typeof ontologyView==="undefined"?"":ontologyView.stock(s,market,selected)));
     showChart();patch("marketBook",bookMarkup());patch("marketHealth",healthMarkup());patch("marketSources",sourcesMarkup());
     const phase=marketIsOpen();
     if(phase!==chartPhase){chartPhase=phase;if(phase && !document.hidden)void bookWatch?.refresh();}

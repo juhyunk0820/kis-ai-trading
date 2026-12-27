@@ -331,6 +331,7 @@ const aiOpsView = (() => {
       qualityView.mount(root.querySelector("#qualityPanel"), st.tab);
       return;
     }
+    if (typeof ontologyView !== "undefined" && (st.tab === "overview" || st.tab === "datamap")) html += ontologyView.health();
     html += st.tab === "overview" ? overview() : st.tab === "traces" ? traceList() : st.tab === "versions" ? versions() : st.tab === "knowledge" ? knowledge() : st.tab === "mcp" ? mcp() : st.tab === "datamap" ? datamap() : storage();
     root.innerHTML = html;
     root.querySelectorAll(".ops-bar[data-h]").forEach((el) => (el.style.height = Math.max(Number(el.dataset.h), 2) + "%"));

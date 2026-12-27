@@ -5,6 +5,7 @@ import { entities, entity, type Entity } from './entities.ts';
 import { formatRef, parseRef, ref, symbolPattern, type Ref } from './refs.ts';
 import { riskFlags } from '../dart.ts';
 import { replayAtDecision } from './strict-replay.ts';
+import {allowedNews} from '../news-permission.ts';
 
 type Row = Record<string, any>;
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v == null ? null : String(v));
@@ -34,7 +35,8 @@ export async function entityGet(raw: unknown) {
   if (!r || !e) throw badRef(raw);
   const where = keyWhere(e, r);
   // Both the entity_get tool and MCP resource reads resolve their references here.
-  const table = e.kind === 'chat' ? 'ax_searchable_chat' : e.table;
+  const table = e.kind === 'chat' ? 'ax_searchable_chat' :
+    e.kind==='news' ? `(SELECT r.* FROM research r WHERE ${allowedNews})` : e.table;
   const { rows: [found] } = await db.query(`SELECT to_jsonb(t) AS row FROM ${table} t WHERE ${where.sql}`, where.args);
   if (!found) return { ref: formatRef(r), found: false, note: `${e.label}을(를) 찾지 못했습니다.` };
   const row = found.row as Row;
@@ -275,7 +277,7 @@ export async function decisionReplay(raw: unknown, strict = false) {
   const disclosures = await before(`SELECT 'disclosure:'||receipt_no AS ref,report_name AS title,received_date::text AS day,severity FROM disclosures
     WHERE market=$1 AND symbol=$2 AND received_date <= ($3::timestamptz AT TIME ZONE 'Asia/Seoul')::date AND fetched_at <= $3 ORDER BY received_date DESC LIMIT 5`);
   // 뉴스: 그 시장 뉴스와 공통(WORLD) 뉴스. 기사 시각과 앱이 받은 시각이 모두 판단 전이어야 한다.
-  const news = await before(`SELECT 'news:'||id AS ref,title,as_of AS "asOf" FROM research WHERE market IN ($1,'WORLD') AND model_allowed AND as_of <= $2 AND received_at <= $2
+  const news = await before(`SELECT 'news:'||id AS ref,title,as_of AS "asOf" FROM research r WHERE market IN ($1,'WORLD') AND ${allowedNews} AND as_of <= $2 AND received_at <= $2 AND (source_updated_at IS NULL OR source_updated_at<=$2)
     ORDER BY as_of DESC LIMIT 5`, [d.market, at]);
   const reports = await before(`SELECT 'report:'||id AS ref,title,as_of AS "asOf" FROM reports WHERE as_of <= $1 ORDER BY as_of DESC LIMIT 3`, [at]);
   const events = await before(`SELECT 'event:'||id AS ref,kind,title,at FROM app_events WHERE subject=$1 AND at <= $2 ORDER BY at DESC LIMIT 5`, [ref('stock', d.symbol, d.market), at]);

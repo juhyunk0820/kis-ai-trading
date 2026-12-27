@@ -1,0 +1,24 @@
+#detail:has(.onto){width:min(920px,96vw)}
+.onto{display:grid;gap:16px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.onto section,.onto-bar,.onto blockquote{padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.onto section,.onto-bar,.onto section h3,.onto blockquote,.onto p,.onto dl,.onto dd{margin:0}
+.onto section,.onto-links{display:grid;gap:10px;min-width:0}
+.onto section h3{font-size:1rem}
+.onto strong,.onto-bar strong,.onto-links b{color:var(--mint)}
+.onto-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px}
+.onto-bar span,.onto dt,.onto p,.onto li{color:var(--muted);font-size:.88rem}
+.onto-bar span{margin-right:auto}
+.onto .onto-bar{padding:0;border:0;align-items:end;background:none;margin:0}
+.onto-bar label{display:grid;gap:6px;font-size:.82rem;max-width:100%}
+.onto-bar input,.onto-bar select{min-width:0;width:100%;min-height:40px}
+#ontoSymbol{width:112px}
+.onto dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(163px,100%),1fr));gap:8px}
+.onto dl div{background:var(--surface-2);padding:10px 12px;border-radius:8px}
+.onto dd{font-weight:600;margin-top:4px;font-size:.94rem}
+.onto blockquote{border-left:4px solid var(--mint);line-height:1.65;white-space:pre-wrap}
+.onto-links button{display:flex;justify-content:space-between;gap:10px;text-align:left;flex-wrap:wrap;width:100%;padding:12px;white-space:normal}
+.onto summary{cursor:pointer}
+.onto ul{columns:2;padding-left:18px}
+.onto li{margin-bottom:6px;break-inside:avoid}
+#marketWatch{display:inline-flex;gap:6px;flex-wrap:wrap}
+@media(max-width:560px){.onto ul{columns:1}.onto section,.onto-bar{padding:10px}.onto-bar span{flex-basis:100%}.onto{gap:12px}}

@@ -1,3 +1,4 @@
+import {allowedNews} from './news-permission.ts';
 import {db} from './db.ts';
 import {marketClock} from './market-calendar.ts';
 import {replayHash} from './model.ts';
@@ -41,7 +42,7 @@ async function recordings(marker:string|null) {
             ORDER BY pr.revision DESC LIMIT 1) IS DISTINCT FROM (i->>'close')::float8)
       AND NOT EXISTS (
         SELECT 1 FROM jsonb_array_elements((p.request#>'{input,news}')||(p.request#>'{input,articles}')) AS doc
-        WHERE NOT EXISTS(SELECT 1 FROM research r WHERE r.id=doc->>'id' AND r.model_allowed
+        WHERE NOT EXISTS(SELECT 1 FROM research r WHERE r.id=doc->>'id' AND ${allowedNews}
           AND r.title=doc->>'title' AND r.as_of<=(e.event#>>'{call,requestedAt}')::timestamptz
           AND r.received_at<=(e.event#>>'{call,requestedAt}')::timestamptz
           AND (NOT (doc ? 'url') OR (r.source_url=doc->>'url' AND r.summary=doc->>'summary'

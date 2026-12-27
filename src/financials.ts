@@ -9,7 +9,7 @@ export type Year = {
   year: number; revenue: number | null; operatingIncome: number | null; netIncome: number | null; assets: number | null; liabilities: number | null;
   equity: number | null; currentAssets: number | null; currentLiabilities: number | null; capital: number | null; operatingCashFlow: number | null;
 };
-export type Statements = { market: 'KR' | 'US'; unit: 'KRW' | 'USD'; source: string; basis: string; years: Year[] };
+export type Statements = { market: 'KR' | 'US'; unit: 'KRW' | 'USD'; source: string; basis: string; years: Year[]; cik?: string };
 export type Check = { group: '수익성' | '성장' | '건전성'; label: string; state: 'pass' | 'warn' | 'fail' | 'na'; value: string; rule: string };
 
 const empty = (year: number): Year => ({ year, revenue: null, operatingIncome: null, netIncome: null, assets: null, liabilities: null, equity: null,
@@ -208,7 +208,7 @@ export async function financialHealth(c: Client, market: 'KR' | 'US', symbol: st
         const res = await fetcher('https://data.sec.gov/api/xbrl/companyfacts/CIK' + String(cik).padStart(10, '0') + '.json', { headers, signal: AbortSignal.timeout(30_000) });
         if (!res.ok && res.status !== 404) throw Error('SEC 응답 ' + res.status);
         const years = res.status === 404 ? [] : parseCompanyFacts(((await res.json()) as { facts?: Record<string, Record<string, { units?: Record<string, Fact[]> }>> }).facts ?? {});
-        if (years.length) data = { market: 'US', unit: 'USD', source: 'SEC XBRL companyfacts · 10-K 연간', basis: '연결', years };
+        if (years.length) data = { market: 'US', unit: 'USD', source: 'SEC XBRL companyfacts · 10-K 연간', basis: '연결', years, cik: String(cik).padStart(10,'0') };
         else error = '10-K 연간 수치가 없습니다(20-F·40-F 외국 기업은 해당 없음).';
       }
     }

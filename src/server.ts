@@ -146,6 +146,7 @@ webAssets.add('/ontology.css');
 webAssets.add('/graph.js');
 webAssets.add('/graph.css');
 webAssets.add('/shadow.js');
+webAssets.add('/oversight.js');
 // Web files are read once: their bytes, gzip copy and ETag stay in memory until the server restarts with a new image.
 const assetCache = new Map<string, Promise<{ data: Buffer; gzip: Buffer; etag: string }>>();
 function webAsset(name: string) {

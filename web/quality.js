@@ -147,7 +147,9 @@ const qualityView = (() => {
   function mount(root,tab) {
     // Keep previews and task revisions bound to this panel. Logging out detaches it.
     let data=null, run=null, selected="", preview=null, raw=null, busy=false, role=0, scope="ax", recap=null;
-    root.innerHTML='<p role="status" aria-live="polite"></p><div class="q-content"></div>';
+    const oversight=tab==="jobs"&&typeof oversightView!=="undefined";
+    root.innerHTML='<p role="status" aria-live="polite"></p>'+(oversight?'<div data-oversight-root></div>':"")+'<div class="q-content"></div>';
+    if(oversight)oversightView.mount(root.querySelector("[data-oversight-root]"));
     const status=root.querySelector('[role="status"]'), content=root.querySelector(".q-content");
     const draw=()=>{
       let body="";

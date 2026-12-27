@@ -14,6 +14,8 @@ assert.equal((await health.json()).mode, 'fixture');
 assert.equal((await endpoint('/api/snapshot')).status, 401);
 assert.equal((await endpoint('/api/report-settings')).status, 401);
 assert.equal((await endpoint('/api/lab/reports')).status, 401);
+const privateReviews=['graph','preview','shadow','oversight'].map(name=>'/api/ai/quality/'+name);
+for(const path of privateReviews)assert.equal((await endpoint(path)).status,401,path);
 for (const path of ['/api/archive/reports','/api/archive/questions','/api/market/KR/005930','/api/market/US/AAPL/sources'])
   assert.equal((await endpoint(path)).status, 401, path);
 assert.equal((await post('/api/session',{password:'not-an-owner-password'})).status, 401);
@@ -27,6 +29,7 @@ if (stage === 'production') {
   const {token} = await session.json();
   assert.ok(typeof token === 'string' && token.length > 20);
   const headers = {authorization: 'Bearer ' + token};
+  for(const path of privateReviews)assert.equal((await endpoint(path,{headers})).status,403,path);
   const snapshot = await endpoint('/api/snapshot',{headers});
   assert.equal(snapshot.status, 200);
   const account = await snapshot.json();

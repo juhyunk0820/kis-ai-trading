@@ -4,6 +4,9 @@ import {db,transaction} from './db.ts';
 import {mode,dataDir} from './config.ts';
 import {marketClock} from './market-calendar.ts';
 import {publicationReader} from './evaluation-store.ts';
+import {oversightLines} from './oversight.ts';
+import {goodCapture} from './ontology-plan.ts';
+import {formula} from './evaluation.ts';
 import {fingerprint} from './quality-cases.ts';
 import {GrantError} from './quality-grants.ts';
 import type {EvaluationCapture} from './strategy.ts';
@@ -108,7 +111,8 @@ async function close(j:Job,now:Date){
     (SELECT count(*) FROM order_proposals p JOIN candidates c ON p.candidate_id=c.id
       WHERE c.market=$1 AND c.trading_date=$2 AND c.source='preopen' AND p.status='pending' AND p.created_at<=$3) AS pending`,
     [j.market,j.period,now]);
-  const event=snapshot.event as EvaluationCapture|null;
+  const raw=snapshot.event as EvaluationCapture|null;
+  const event=goodCapture(raw,'plan-'+j.market+'-'+j.period)&&Date.parse(raw.decidedAt)<=+now?raw:null;
   const lines:string[]=[];
   const candidates=new Set(event?.inputs.map(i=>i.candidateId).filter(Boolean));
   if(event){
@@ -116,7 +120,8 @@ async function close(j:Job,now:Date){
     lines.push('매수 '+n('buy')+' · 매도 '+n('sell')+' · 종목 보류 '+n('hold')+' · 미선정 '+n('unselected'),
       '시장 보류 '+(['buy','sell'] as const).filter(side=>event.holdReasons[side]).length+
       ' · 구매력 차단 '+event.inputs.filter(i=>i.blocked&&i.blocked!=='risk').length+
-      ' · 위험 차단 '+event.inputs.filter(i=>i.blocked==='risk').length+' · 승인 대기 '+snapshot.pending);
+      ' · 위험 차단 '+event.inputs.filter(i=>i.blocked==='risk').length+
+      ' · 매수 중지 '+event.inputs.filter(i=>!i.blocked&&i.gate==='stopped').length+' · 승인 대기 '+snapshot.pending);
     for(const side of ['buy','sell'] as const)if(event.holdReasons[side])
       lines.push((side==='buy'?'매수':'매도')+' 보류 · '+event.holdReasons[side]);
     lines.push('장전 판단 · '+event.marker+(event.call?.traceId?' · trace:'+event.call.traceId:''));
@@ -131,8 +136,13 @@ async function close(j:Job,now:Date){
   }
   if(!snapshot.orders?.length)lines.push('장전 후보 연결 주문 없음');
   const published=await readEvaluation().catch(()=>null);
-  const records=published?.result.records.filter(r=>r.market===j.market&&r.day===j.period);
-  if(!published||!records?.length)lines.push('해당 거래일 평가본 확인 대기');
+  const records=event&&published&&published.result.mode===mode&&published.result.formula===formula&&
+      Date.parse(published.result.asOf)<=+now&&Date.parse(published.result.asOf)>=Date.parse(event.decidedAt)
+    ?published.result.records.filter(r=>r.market===j.market&&r.day===j.period&&!r.legacy&&
+      r.callId===event.call.callId&&r.traceId===event.call.traceId&&r.prompt===event.call.promptVersion&&
+      r.strategyHash===event.strategyHash):[];
+  const linked=event&&event.inputs.every(i=>records.some(r=>r.id===j.market+'/'+j.period+'/'+i.ref&&r.symbol===i.symbol));
+  if(!published||!linked)lines.push('해당 거래일 평가본 확인 대기');
   else{
     const levels=records.flatMap(r=>r.levels);
     lines.push('평가 '+published.revision.slice(0,10)+' · '+published.result.asOf+(published.stale?' · 이전 검증본':''),
@@ -140,7 +150,7 @@ async function close(j:Job,now:Date){
       ' · 달력 미확인 '+levels.filter(l=>l.state==='calendar').length+' · 판단 시각 미확인 '+levels.filter(l=>l.state==='unknown_time').length);
   }
   return {title:(j.market==='KR'?'국내':'미국')+' '+j.period+' 장 마감 점검',lines,
-    awaitingEvaluation:Boolean(event?.inputs.length&&(!records?.length||published?.stale))};
+    awaitingEvaluation:Boolean(event?.inputs.length&&(!linked||published?.stale))};
 }
 
 async function take(now:Date){
@@ -215,6 +225,7 @@ async function processJob(job:Job,now:Date){
   }
   if(job.checkpoint&&job.input_hash)return finish(job,job.checkpoint,job.input_hash);
   const output={...await (job.kind==='close'?close(job,now):weekly(job.period)),asOf:now.toISOString()};
+  output.lines.push(...await oversightLines(job,now));
   const stamp=hash(output);
   const saved=await db.query(`UPDATE ax_jobs SET stage='summarized',checkpoint=$3,input_hash=$4,updated_at=now()
     WHERE id=$1 AND generation=$2 AND status='running'`,[...args,output,stamp]);

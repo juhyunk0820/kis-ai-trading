@@ -1,6 +1,8 @@
 -- 주문 분류: 자율 주문(AI·규칙이 정함, 위임 한도 안에서 건별 승인 없이 전송)과 지시 주문(오너가 정함, 한 번 확인 후 전송).
 -- halted = 비상 정지: 모든 신규 주문을 막는다. running = 자율 주문 허용(지시 주문에는 영향 없음).
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS halted boolean NOT NULL DEFAULT false;
+-- Fence earlier reservations and approvals across a halt and subsequent release.
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_halt_at timestamptz;
 -- 실전 계좌에서 자율 주문을 건별 승인 없이 보낼지. 오너 비밀번호로만 켜고, 실전 활성화가 바뀌면 꺼진다.
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS autonomous_live boolean NOT NULL DEFAULT false;
 

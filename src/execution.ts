@@ -1,4 +1,5 @@
-import { KisOrderRejected } from './kis/http.ts';
+import { KisOrderRejected,type Dispatch } from './kis/http.ts';
+import { KisClient } from './kis/client.ts';
 import { recordExternal } from './external-orders.ts';
 import { randomUUID } from 'node:crypto';
 import { db, transaction } from './db.ts';
@@ -14,6 +15,11 @@ export type ExecutionGateway=BrokerGateway & {
   paperUsOutstanding?:()=>Promise<BrokerOrder[]|undefined>;
 };
 type Intent=OrderRequest & {id:string;tradingDate:string;exchange:string};
+type Hold='blocked'|'mandate'|'closed'|'quote';
+class DispatchHeld extends Error {
+  readonly reason:Hold;
+  constructor(reason:Hold){ super(reason);this.reason=reason; }
+}
 type PowerResult = 'sufficient' | 'insufficient' | 'unknown';
 type CheckStatus = 'paused' | 'aigate' | 'risk' | 'mandate' | 'invalid' | 'power' | 'quote' |
   'blocked' | 'closed' | 'submitted' | 'rejected' | 'uncertain' | 'error' | 'checking' | 'sending';
@@ -172,6 +178,7 @@ async function executeIntent(gw:ExecutionGateway,account:'paper'|'live',intent:I
     !/^\d+(?:\.\d{1,8})?$/.test(String(intent.price))||(intent.market==='KR'&&!Number.isSafeInteger(intent.price))||
     limitPrice(intent.market,intent.price,0,intent.side)!==intent.price)return 'invalid';
   if(!fitsSession(intent.market,intent.tradingDate,clock()))return 'closed';
+  const {rows:[{version}]}=await db.query('SELECT settings_version::text AS version FROM settings');
   let costBasis:number|null=null;
   record?.('checking');
   check.step('power');
@@ -219,35 +226,66 @@ async function executeIntent(gw:ExecutionGateway,account:'paper'|'live',intent:I
   if(stop)return stop;
   const attempt='O-'+randomUUID();
   check.step('claim');
-  // Publish only fixed labels after the claim has finished. The lock never waits for the display.
-  let blockedDetail:string|undefined;
-  const block = (reason:string) => { blockedDetail=reason; return false as const; };
-  const claim=await transaction(async c=>{
-    const controls=(await c.query('SELECT running,live_enabled,halted,autonomous_live FROM settings FOR UPDATE')).rows[0];
-    // 비상 정지 stops every new order; the 자율 주문 pause only stops orders no person set.
-    if(controls.halted||(account==='live'&&!controls.live_enabled))return block(controls.halted?'비상 정지':'실전 주문 비활성');
-    const stopped=review(clock());
-    if(stopped)return block(stopped==='closed'?'정규장 종료':'주문 직전 시세 확인시간 경과');
-    if((await c.query("SELECT 1 FROM orders WHERE status IN ('sending','uncertain') LIMIT 1")).rowCount)
-      return block('앞선 주문의 전송 결과 확인 대기');
-    const approved=await c.query(`SELECT c.origin,EXISTS(SELECT 1 FROM live_approvals a WHERE a.candidate_id=c.id AND a.expires_at>$9) AS owner
-      FROM candidates c WHERE c.id=$1 AND c.market=$2 AND c.symbol=$3 AND c.exchange=$4 AND c.side=$5
+  // The first commit makes every potential submission durable. The second short
+  // settings lock serializes the final dispatch with the owner's stop controls.
+  type Client=import('pg').PoolClient;
+  let detail:string|undefined;
+  const deny=(reason:string):'blocked'=>{ detail=reason;return 'blocked'; };
+  async function verify(c:Client,reserved?:string):Promise<Hold|null>{
+    const controls=(await c.query(`SELECT running,live_enabled,halted,autonomous_live,settings_version::text AS version,
+        EXISTS(SELECT FROM recovery_guard WHERE released_at IS NULL) AS recovering
+      FROM settings FOR UPDATE`)).rows[0];
+    if(controls.recovering)return deny('복원 후 대사 및 재개 승인 대기');
+    if(controls.halted)return deny('비상 정지');
+    if(account==='live'&&!controls.live_enabled)return deny('실전 주문 비활성');
+    if(controls.version!==version)return deny('주문 확인 중 운용 설정 변경');
+    const now=clock();
+    const stale=review(now);
+    if(stale)return stale;
+    if(reserved&&!(await c.query(`SELECT FROM orders WHERE id=$1 AND candidate_id=$2
+        AND status='sending' AND broker_id IS NULL FOR UPDATE`,[reserved,intent.id])).rowCount)
+      return deny('기존 예약 상태 변경');
+    const previous=(await c.query(`SELECT status FROM orders WHERE id IS DISTINCT FROM $1
+      AND (status IN ('sending','uncertain') OR (status='unknown' AND market=$2 AND symbol=$3)) LIMIT 1`,
+      [reserved??null,intent.market,intent.symbol])).rows[0];
+    if(previous)return deny(previous.status==='unknown'?'동일 종목의 앞선 주문 최종 상태 확인 대기':'앞선 주문의 전송 결과 확인 대기');
+    const approved=await c.query(`SELECT c.origin,a.candidate_id IS NOT NULL AS owner
+      FROM candidates c CROSS JOIN settings s LEFT JOIN live_approvals a ON a.candidate_id=c.id
+      LEFT JOIN order_proposals p ON p.candidate_id=c.id
+      WHERE c.id=$1 AND c.market=$2 AND c.symbol=$3 AND c.exchange=$4 AND c.side=$5
       AND c.quantity=$6 AND c.price=$7 AND c.trading_date=$8
+      AND NOT EXISTS(SELECT FROM recovery_retired_candidates WHERE candidate_id=c.id)
+      AND NOT EXISTS(SELECT FROM orders WHERE candidate_id=c.id AND created_at<=s.last_halt_at)
+      AND (c.origin<>'owner_chat' OR s.last_halt_at IS NULL OR c.created_at>s.last_halt_at)
+      AND (a.candidate_id IS NULL OR (a.expires_at>$9 AND (s.last_halt_at IS NULL OR a.approved_at>s.last_halt_at)))
+      AND (p.candidate_id IS NULL OR (p.status='accepted' AND a.candidate_id IS NOT NULL))
+      AND NOT(c.origin='strategy' AND c.side='buy' AND c.ai_gate IS NOT DISTINCT FROM 'stopped')
       AND (c.source IS DISTINCT FROM 'adopted' OR (NOT EXISTS(SELECT 1 FROM strategy_intents i WHERE i.candidate_id=c.id AND i.status='cancelled') AND EXISTS(SELECT 1 FROM strategy_allocations s WHERE s.strategy_id=c.strategy_id AND s.adopted_at<=c.created_at))) FOR SHARE OF c`,
-      [intent.id,intent.market,intent.symbol,intent.exchange,intent.side,intent.quantity,intent.price,intent.tradingDate,clock()]);
-    if(!approved.rowCount)return block('주문과 일치하는 유효 후보 없음');
+      [intent.id,intent.market,intent.symbol,intent.exchange,intent.side,intent.quantity,intent.price,intent.tradingDate,now]);
+    if(!approved.rowCount)return deny('주문과 일치하는 유효 후보 또는 승인 없음');
     const {origin,owner}=approved.rows[0];
     const autonomous=orderClass(origin,owner)==='autonomous';
-    if(autonomous&&!controls.running)return block('자율 주문 일시중지');
-    // The mandate as it is now (locked against a concurrent save), not as it was before the broker preflight.
+    if(autonomous&&!controls.running)return deny('자율 주문 일시중지');
     if(autonomous){
       const mandate=await readMandate(c,true);
       check.facts.mandateVersion=mandate.version;
-      const hold=await checkMandate(c,intent,mandate,clock());
-      if(hold){ check.facts.detail=hold.reason; await proposeOrder(c,intent.id,hold); return 'mandate' as const; }
+      const hold=await checkMandate(c,intent,mandate,now,reserved);
+      if(hold){
+        check.facts.detail=hold.reason;
+        await proposeOrder(c,intent.id,hold);
+        return 'mandate';
+      }
     }
-    // Live: an owner approval (card, password, accepted proposal) or, for autonomous orders, the owner's live mandate.
-    if(account==='live'&&!owner&&!(autonomous&&controls.autonomous_live))return block('실전 주문 승인 또는 위임 대기');
+    if(account==='live'&&!owner&&!(autonomous&&controls.autonomous_live))return deny('실전 주문 승인 또는 위임 대기');
+    return null;
+  }
+  const held=(result:Hold)=>{
+    if(result==='blocked'){check.facts.detail=detail??null;record?.('blocked',undefined,detail);}
+    return result;
+  };
+  const claim=await transaction(async c=>{
+    const hold=await verify(c);
+    if(hold)return {hold};
     const r=await c.query(`INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,status,trading_date,cost_basis,owner_approved_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'sending',$9,$10,(SELECT approved_at FROM live_approvals WHERE candidate_id=$2))
       ON CONFLICT(candidate_id) DO UPDATE SET status='sending',cost_basis=excluded.cost_basis,owner_approved_at=excluded.owner_approved_at,updated_at=now()
@@ -255,30 +293,54 @@ async function executeIntent(gw:ExecutionGateway,account:'paper'|'live',intent:I
         (orders.market,orders.symbol,orders.exchange,orders.side,orders.quantity,orders.price,orders.trading_date)=
         (excluded.market,excluded.symbol,excluded.exchange,excluded.side,excluded.quantity,excluded.price,excluded.trading_date) RETURNING id`,
       [attempt,intent.id,intent.market,intent.symbol,intent.exchange,intent.side,intent.quantity,intent.price,intent.tradingDate,costBasis]);
-    if(!r.rowCount)return block('같은 후보의 중복 주문 차단');
+    if(!r.rowCount)return {hold:deny('같은 후보의 중복 주문 차단')};
     const id:string=r.rows[0].id;
-    await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'전송 시작',$3)",[attempt+'-send',id,intent.side+' '+intent.quantity+'주 · 지정가 '+intent.price]);
-    return id;
+    await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'전송 예약',$3)",[attempt+'-claim',id,intent.side+' '+intent.quantity+'주 · 지정가 '+intent.price]);
+    return {id};
   });
-  if(!claim){check.facts.detail=blockedDetail??null;record?.('blocked',undefined,blockedDetail);return 'blocked';}
-  if(claim==='mandate')return 'mandate';
-  const id=claim, beforeSend=review(clock());
-  if(beforeSend){
-    await transaction(async c=>{
-      await c.query("UPDATE orders SET status='not_sent',updated_at=now() WHERE id=$1 AND status='sending' AND broker_id IS NULL",[id]);
-      await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'미전송',$3)",[attempt+'-skip',id,beforeSend==='closed'?'정규장 종료':'주문 직전 시세 확인시간 경과']);
+  if(claim.hold)return held(claim.hold);
+  const id=claim.id;
+  let started=false;
+  const dispatch:Dispatch=async start=>{
+    const outcome=await transaction(async c=>{
+      if(started)throw Error('중복 전송 차단');
+      const hold=await verify(c,id);
+      if(hold)return {hold};
+      const stale=review(clock());
+      if(stale)return {hold:stale} as const;
+      // No await between the final check and initiating fetch. Return the
+      // promise in a box to release the lock before waiting for the broker.
+      check.step('sending');
+      check.facts.sent=null;
+      started=true;
+      const pending=start();
+      void pending.catch(()=>{}); // A fast rejection can precede COMMIT.
+      await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,clock_timestamp(),'전송 시작',$3)",
+        [attempt+'-send',id,intent.side+' '+intent.quantity+'주 · 지정가 '+intent.price]);
+      return {pending};
     });
-    return beforeSend;
-  }
-  try{
+    if(outcome.hold!==undefined)throw new DispatchHeld(outcome.hold);
     record?.('sending');
-    check.step('sending');
-    check.facts.sent=null;
-    const receipt=await gw.order(intent);
+    return await outcome.pending;
+  };
+  try{
+    // OAuth and throttling must finish before the final check. In-memory
+    // gateways used by tests start at the invocation of their order method.
+    const receipt=gw instanceof KisClient?await gw.order(intent,dispatch):await dispatch(()=>gw.order(intent));
     if(!receipt.brokerOrderId)throw Error('missing receipt');
-    await db.query("UPDATE orders SET status='open',broker_id=$2,branch=$3,updated_at=now() WHERE id=$1",[id,receipt.brokerOrderId,receipt.branch]);
+    const accepted=await db.query("UPDATE orders SET status='open',broker_id=$2,branch=$3,updated_at=now() WHERE id=$1 AND status='sending' AND broker_id IS NULL",[id,receipt.brokerOrderId,receipt.branch]);
+    if(!accepted.rowCount)return 'uncertain';
     return 'submitted';
   }catch(error){
+    if(!started){
+      const result=error instanceof DispatchHeld?error.reason:deny('전송 전 인증 또는 검사 실패');
+      const text=result==='closed'?'정규장 종료':result==='quote'?'주문 직전 시세 확인시간 경과':detail??check.facts.detail??'조건 재확인 필요';
+      await transaction(async c=>{
+        const skipped=await c.query("UPDATE orders SET status='not_sent',updated_at=now() WHERE id=$1 AND status='sending' AND broker_id IS NULL",[id]);
+        if(skipped.rowCount)await c.query("INSERT INTO journal(event_key,order_id,occurred_at,event,detail) VALUES($1,$2,now(),'미전송',$3)",[attempt+'-skip',id,text]);
+      });
+      return held(result);
+    }
     if(error instanceof KisOrderRejected){
       await transaction(async c=>{
         await c.query("UPDATE orders SET status='rejected',updated_at=now() WHERE id=$1 AND status='sending'",[id]);
@@ -302,6 +364,8 @@ export async function tradeSession(gw:ExecutionGateway,account:'paper'|'live',ma
     FROM candidates c LEFT JOIN orders o ON o.candidate_id=c.id LEFT JOIN live_approvals a ON a.candidate_id=c.id
     LEFT JOIN order_proposals p ON p.candidate_id=c.id
     WHERE c.market=$1 AND c.trading_date=$2 AND (o.id IS NULL OR o.status='not_sent') AND c.origin IN ('strategy','signal')
+      AND NOT EXISTS(SELECT FROM recovery_retired_candidates WHERE candidate_id=c.id)
+      AND NOT EXISTS(SELECT FROM settings WHERE o.created_at<=last_halt_at OR a.approved_at<=last_halt_at)
       AND (p.candidate_id IS NULL OR p.status='accepted')
       -- An adopted strategy's candidate goes out only while the strategy is still adopted, unless the owner accepted it.
       -- A candidate whose intent was cancelled (전략 중지) never goes out, even after re-adoption or an earlier acceptance;

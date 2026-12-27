@@ -25,7 +25,9 @@ test('quality calendar · Korean close, American holiday, early close, DST, prev
   assert.equal(window('2026-07-07T20:29Z','2026-07-07T20:30Z')[0].market,'US');
   const weekly=window('2026-12-06T21:59Z','2026-12-06T22:00Z');
   assert.deepEqual(weekly.map(s=>[s.kind,s.period]),[['weekly','2026-11-30']]);
-  assert.equal(window('2027-01-04T11:59Z','2027-01-04T12:00Z')[0].unknown,true);
+  assert.deepEqual(window('2027-01-04T06:59Z','2027-01-04T12:30Z').map(s=>[s.market,s.at.toISOString()]),[
+    ['KR','2027-01-04T07:00:00.000Z'],['KR','2027-01-04T12:30:00.000Z']]);
+  assert.equal(window('2027-11-18T11:59Z','2027-11-18T12:00Z')[0].unknown,true);
 });
 
 test('quality job · catch up once, fenced resume, revision deduplication and manual controls',{skip:!connection},async()=>{

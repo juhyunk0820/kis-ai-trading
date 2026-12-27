@@ -1,37 +1,64 @@
-// 외부 저장소(R2) 백업에서 DB를 되살린다. 앱을 멈춘 뒤 같은 이미지로 한 번 실행한다:
-//   docker compose stop app gateway
-//   docker compose run --rm --no-deps app node ops/restore-backup.mjs            (완성된 백업 날짜 목록)
-//   docker compose run --rm --no-deps app node ops/restore-backup.mjs --date 2026-12-10            (내용만 확인)
-//   docker compose run --rm --no-deps app node ops/restore-backup.mjs --date 2026-12-10 --confirm  (표를 백업 내용으로 바꿈)
-//   docker compose start app gateway
-// 자격은 credentials.json의 r2 칸(ops/Register-Credentials.ps1 -Provider R2)을 쓴다. 전부 한 트랜잭션이라 실패하면 바뀌지 않는다.
-import { credentials } from '../src/config.ts';
-import { db, initDb } from '../src/db.ts';
-import { ObjectStore, r2Config } from '../src/object-store.ts';
-import { listBackups, readManifest, restoreBackup } from '../src/backup.ts';
+// Run one step at a time with the app stopped. No automatic promotion. See docs/recovery.md.
+import { parseArgs } from 'node:util';
+import { createInterface } from 'node:readline/promises';
+import { Writable } from 'node:stream';
+import { credentials, mode } from '../src/config.ts';
 
-const args = process.argv.slice(2);
-const at = args.indexOf('--date');
-const date = at >= 0 ? args[at + 1] : null;
-const r2 = r2Config((await credentials()).r2);
-if (!r2) { console.error('R2 자격이 등록되지 않았습니다. ops/Register-Credentials.ps1 -Provider R2 를 먼저 실행하세요.'); process.exit(2); }
-const store = new ObjectStore(r2);
-try {
-  if (!date) {
-    const dates = await listBackups(store);
-    console.log(dates.length ? '완성된 백업:\n' + dates.join('\n') : '완성된 백업이 없습니다.');
-  } else if (!args.includes('--confirm')) {
-    const m = await readManifest(store, date);
-    if (!m) throw new Error(date + ' 백업이 없거나 완성되지 않았습니다.');
-    console.log(`${m.date} (${m.mode}) ${m.tables.length}개 표, ${m.tables.reduce((s, t) => s + t.rows, 0)}행. 바꾸려면 --confirm 을 붙여 다시 실행하세요.`);
-  } else {
-    await initDb();
-    const r = await restoreBackup(store, date);
-    console.log(`복원 완료: ${r.tables.length}개 표, ${r.tables.reduce((s, t) => s + t.rows, 0)}행.` + (r.skipped.length ? ` 지금 스키마에 없는 표: ${r.skipped.join(', ')}` : ''));
+async function readPassword() {
+  if (!process.stdin.isTTY) throw Error('오너 비밀번호는 대화형 터미널에 입력하세요.');
+  const silent = new Writable({write(_chunk,_enc,done){done();}});
+  const terminal = createInterface({input:process.stdin,output:silent,terminal:true,historySize:0});
+  process.stdout.write('오너 비밀번호 (표시되지 않음) ');
+  try { return await terminal.question(''); }
+  finally { terminal.close(); process.stdout.write('\n'); }
+}
+async function run() {
+  const {values:{date,confirm,target,release}} = parseArgs({options:{
+    date:{type:'string'}, confirm:{type:'boolean'}, target:{type:'string'}, release:{type:'string'}
+  }});
+  if (confirm || target || release) {
+    if (!confirm || !/^recovery_[a-z0-9_]{1,48}$/.test(target ?? '') || !!release===!!date ||
+        process.env.DATABASE_URL || target===process.env.DB_NAME)
+      throw Error('복원 또는 해제는 --date 또는 --release 하나와 --target recovery_... --confirm 이 필요합니다. 기존 DB 연결을 사용할 수 없습니다.');
+    // db.ts reads the environment at module load. Import it only after choosing the isolated DB.
+    process.env.DB_NAME = target;
   }
-} catch (e) {
-  console.error('복원 실패: ' + (e instanceof Error ? e.message : String(e)));
+  const {db} = await import('../src/db.ts');
+  try {
+    const keys = await credentials();
+    if (release) {
+      if (mode!=='paper' || !keys.kis) throw Error('KIS 모의계좌에서만 복구 잠금을 해제할 수 있습니다.');
+      const {KisClient} = await import('../src/kis/client.ts');
+      const {releaseRecoveredPaper} = await import('../src/recovery.ts');
+      const proof = await releaseRecoveredPaper(db,new KisClient('paper',keys.kis),release,await readPassword());
+      console.log('모의 원장과 잔고 확인 완료', proof);
+      console.log('복구 잠금만 해제했습니다. 비상 정지와 자율 운용 중지는 유지됩니다.');
+      return;
+    }
+    const {ObjectStore,r2Config} = await import('../src/object-store.ts');
+    const {listBackups,readManifest,restoreBackup} = await import('../src/backup.ts');
+    const r2 = r2Config(keys.r2);
+    if (!r2) throw Error('R2 자격 등록이 필요합니다.');
+    const store = new ObjectStore(r2);
+    if (!date) {
+      const dates = await listBackups(store);
+      console.log(dates.join('\n') || '백업이 없습니다.');
+    } else if (!confirm) {
+      const m = await readManifest(store,date);
+      if (!m) throw Error('백업이 없거나 완성되지 않았습니다.');
+      console.log(`${m.date} (${m.mode}, v${m.version}) ${m.tables.length}개 표, ${m.tables.reduce((s,t)=>s+t.rows,0)}행.`);
+      if (m.version!==2) console.log('구형 백업은 조회만 가능합니다.');
+    } else {
+      const restored = await restoreBackup(store,date,db);
+      console.log(`격리 복원 완료 · ${restored.tables.length}개 표 · 복구 세대 ${restored.generation}`);
+      console.log('복구 세대를 별도로 기록하세요. 오너 승인과 모의 원장 대조 전에는 앱 기동이 차단됩니다.');
+    }
+  } finally {
+    await db.end();
+  }
+}
+try { await run(); }
+catch (e) {
+  console.error('복구 중단 ·', e instanceof Error ? e.message : '절차와 환경을 확인하세요.');
   process.exitCode = 1;
-} finally {
-  await db.end();
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { db, initDb, transaction } from '../../src/db.ts';
 import { axAction } from '../../src/ax-registry.ts';
-import '../../src/schedule-strategy.ts';
+import { planSchedule } from '../../src/schedule-strategy.ts';
 import { generateSignals } from '../../src/signals.ts';
 import { listIntents } from '../../src/adoption.ts';
 import { routeDay } from '../../src/intent-router.ts';
@@ -28,6 +28,7 @@ try {
   assert.match(await start.draft({ market: 'KR', symbol: '999999', every: 'day', shares: 1, budgetPct: 1.5 }, ctx), /종목 마스터/);
   assert.match(await start.draft({ market: 'KR', symbol: '005930', every: 'day', shares: 1, budgetPct: 0.2 }, ctx), /한 번 매수분/);
   const input = { market: 'KR', symbol: '005930', every: 'day', shares: 1, budgetPct: 1.5 };
+  assert.match(await planSchedule(input, new Date('2027-11-17T09:00Z')), /첫 매수일.*미확정/);
   const card = await start.draft(input, ctx);
   assert.equal(card.title, '정기 매수 · 삼성전자 매 거래일 개장 때 1주');
   assert.match(card.description, /삼성전자\(005930\) 매 거래일 개장 때 1주 매수합니다.*전날 종가 \+2%.*기준 51,000원\)라 한 번에 51,000원 이하.*팔지 않고 모읍니다.*150,000원/);
@@ -170,9 +171,15 @@ try {
     async order() { sends++; return { brokerOrderId: 'B' + sends, branch: '01' }; },
   };
   assert.equal((await db.query('SELECT status FROM order_proposals WHERE candidate_id=$1', [routed.candidateId])).rows[0].status, 'accepted');
+  const approve = () => db.query('INSERT INTO live_approvals(candidate_id,expires_at) VALUES($1,$2)', [routed.candidateId,new Date(+at+60000)]);
+  await approve();
   await tradeSession(gw, 'paper', 'KR', routed.tradingDate, () => at);
   assert.equal(sends, 0, 'tradeSession does not retry a not_sent order of a stopped-and-readopted strategy');
   await db.query(`UPDATE strategy_allocations SET adopted_at='2000-01-01' WHERE strategy_id=$1`, [lab.id]);
+  await db.query('DELETE FROM live_approvals WHERE candidate_id=$1',[routed.candidateId]);
+  await tradeSession(gw, 'paper', 'KR', routed.tradingDate, () => at);
+  assert.equal(sends, 0, 'an accepted proposal alone cannot substitute for an active approval');
+  await approve();
   const holds = await tradeSession(gw, 'paper', 'KR', routed.tradingDate, () => at);
   assert.equal(sends, 1, 'control: the same path sends it when the adoption predates it ' + JSON.stringify(holds));
   await db.query(`UPDATE settings SET running=false`);

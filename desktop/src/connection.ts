@@ -101,6 +101,7 @@ export type Snapshot = {
   state?: {key: string; value: {message?: string}; updatedAt: string}[];
   liveEnabled?: boolean;
   halted?: boolean;
+  settingsVersion?: string;
   autonomousLive?: boolean;
   mandate?: Mandate;
   reports: Report[];

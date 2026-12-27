@@ -96,6 +96,21 @@ test('실전 AX 주문은 카드 안 비밀번호 한 번으로 바로 제출된
       const item = (await c.query('SELECT state,result FROM chat_action_items WHERE message_id=$1', [legacy.id])).rows[0];
       assert.equal(item.state, 'failed');
       assert.match(item.result, /비밀번호를 확인한 경우에만/);
+
+      // An owner card issued before the halt must not become executable again on release.
+      const previous=await card('005380');
+      const {runAction}=await import('../src/service.ts');
+      const act=(body:Record<string,unknown>)=>runAction('/api/control',body,()=>{});
+      assert.equal((await act({action:'halt'})).status,200);
+      const expectedVersion=(await c.query('SELECT settings_version::text FROM settings')).rows[0].settings_version;
+      assert.equal((await act({action:'unhalt',expectedVersion})).status,403);
+      assert.equal((await act({action:'unhalt',expectedVersion,password:'correct horse'})).status,200);
+      const stale=await changeChatAction(previous,true,runtime,undefined,'correct horse');
+      assert.equal((stale.body as {action:{status:string}}).action.status,'failed');
+      assert.equal(sent.length,before);
+      const fresh=await card('035420');
+      assert.equal((await changeChatAction(fresh,true,runtime,undefined,'correct horse')).status,200);
+      assert.deepEqual(sent,['005930','035420']);
     } finally {
       await db.end();
     }

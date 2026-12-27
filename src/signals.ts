@@ -16,6 +16,7 @@ type Market = 'KR' | 'US';
 export function nextSession(market: Market, now: Date): { date: string; close: string } | null {
   for (let k = 0; k < 12; k++) {
     const s = marketClock(market, new Date(now.getTime() + k * 86_400_000));
+    if (s.phase === 'unknown') return null; // Never roll an unverified trading day into a later order.
     if (!s.open || !s.close) continue;
     if (k === 0 && (s.phase === 'post' || now.getTime() >= Date.parse(s.close))) continue;
     return { date: s.date, close: s.close };

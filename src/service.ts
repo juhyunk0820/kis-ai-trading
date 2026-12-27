@@ -5,6 +5,7 @@ import { audit } from './snapshot.ts';
 import { AxError, chat, makeReport } from './ax.ts';
 import { currentBroker } from './worker.ts';
 import { linkReceipt } from './execution.ts';
+import { setOrderControl, restoreBlocked } from './order-control.ts';
 import { marketClock } from './market-calendar.ts';
 import { decideProposal, liveMandateGaps, MandateError, readMandate, saveMandate, validateMandate } from './mandate.ts';
 export { startWorker } from './worker.ts';
@@ -40,11 +41,14 @@ export async function runAction(
     const id = await makeReport();
     changed();
     return { status: 201, body: { id, ok: true } };
-  } else if (path === '/api/control' && (input.action === 'halt' || input.action === 'unhalt')) {
-    // 비상 정지: every new order stops, directed ones too. Reconciliation continues.
+  } else if (path === '/api/control') {
     if (!owner) return error(403, '오너 로그인이 필요합니다.');
-    await db.query('UPDATE settings SET halted=$1,settings_version=settings_version+1', [input.action === 'halt']);
-    await audit('worker.' + input.action, mode);
+    const action=input.action;
+    if(action!=='pause'&&action!=='resume'&&action!=='halt'&&action!=='unhalt')return error(400,'운용 명령을 확인하세요.');
+    if(mode==='live'&&(action==='resume'||action==='unhalt')&&!await validPassword(input.password))
+      return error(403,'실전 운용 재개와 비상 정지 해제에는 오너 비밀번호가 필요합니다.');
+    const issue=await setOrderControl(action,input.expectedVersion,mode,mode);
+    if(issue)return error(409,issue);
   } else if (path === '/api/mandate') {
     if (!owner) return error(403, '오너 로그인이 필요합니다.');
     if (mode === 'live' && !(await validPassword(input.password))) return error(403, '실전 위임 한도는 오너 비밀번호로 바꿉니다.');
@@ -65,6 +69,7 @@ export async function runAction(
     const problem = await transaction(async (c) => {
       const s = (await c.query('SELECT live_enabled FROM settings FOR UPDATE')).rows[0];
       if (input.enabled) {
+        if((await c.query('SELECT FROM recovery_guard WHERE released_at IS NULL')).rowCount)return restoreBlocked;
         if (!s.live_enabled) return '실전 거래를 먼저 활성화하세요.';
         const gaps = liveMandateGaps(await readMandate(c));
         if (gaps.length) return '실전 자율 운용 전에 위임 한도를 정하세요: ' + gaps.join(', ');
@@ -81,24 +86,13 @@ export async function runAction(
       return error(400, '제안과 결정을 확인하세요.');
     const accept = input.decision === 'accept';
     if (accept && mode === 'live' && !(await validPassword(input.password))) return error(403, '실전 주문은 오너 비밀번호로 확인합니다.');
-    const problem = await decideProposal(input.candidateId, accept, new Date(), '설정 화면');
+    const problem = await decideProposal(input.candidateId, accept, new Date(), '설정 화면',{expectedVersion:input.expectedVersion});
     if (problem) return error(409, problem);
-  } else if (path === '/api/control') {
-    if (!['pause', 'resume'].includes(String(input.action))) return error(400, '운용 명령을 확인하세요.');
-    const running = input.action === 'resume';
-    if (running && mode !== 'fixture') {
-      const k = await credentials();
-      if (!k.kis || !k.openai) return error(409, 'KIS 및 OpenAI 자격 등록 대기');
-    }
-    const set = await db.query(
-      "UPDATE settings SET running=$1,settings_version=settings_version+1 WHERE NOT $1 OR $2 <> 'live' OR live_enabled RETURNING running",
-      [running, mode],
-    );
-    if (!set.rowCount) return error(409, '오너의 실전 활성화가 필요합니다.');
-    await audit('worker.' + input.action, mode);
   } else if (path === '/api/live-enable' || path === '/api/live-disable') {
+    if(!owner)return error(403,'오너 로그인이 필요합니다.');
     if (mode !== 'live') return error(409, '별도로 배포된 실전 환경에서만 가능합니다.');
     const enabled = path === '/api/live-enable';
+    if(enabled&&(await db.query('SELECT FROM recovery_guard WHERE released_at IS NULL')).rowCount)return error(409,restoreBlocked);
     if (!(await validPassword(input.password)) || (enabled && input.confirm !== true))
       return error(403, '오너의 비밀번호 재확인이 필요합니다.');
     if (enabled) {
@@ -116,13 +110,15 @@ export async function runAction(
       ]);
     });
   } else if (path === '/api/approve') {
+    if(!owner)return error(403,'오너 로그인이 필요합니다.');
     if (mode !== 'live') return error(409, '실전 후보 전용 승인입니다.');
     if (!(await validPassword(input.password))) return error(403, '오너 비밀번호를 확인하세요.');
     const {
       rows: [candidate],
     } = await db.query(
       `SELECT c.market,c.trading_date::text AS day,s.live_enabled,(c.origin='strategy' AND c.side='buy' AND c.ai_gate='stopped') AS gated
-       FROM candidates c CROSS JOIN settings s WHERE c.id=$1`,
+       FROM candidates c CROSS JOIN settings s WHERE c.id=$1 AND NOT s.halted
+       AND NOT EXISTS(SELECT FROM recovery_retired_candidates WHERE candidate_id=c.id)`,
       [input.candidateId],
     );
     if (!candidate || !candidate.live_enabled) return error(409, '활성화된 실전 후보를 확인하세요.');
@@ -131,10 +127,11 @@ export async function runAction(
     const session = marketClock(candidate.market, new Date());
     if (candidate.day !== session.date || !['pre', 'open'].includes(session.phase))
       return error(409, '이 후보의 승인 가능 시간이 지났습니다.');
-    await db.query(
-      'INSERT INTO live_approvals(candidate_id,expires_at) VALUES($1,$2) ON CONFLICT(candidate_id) DO UPDATE SET approved_at=now(),expires_at=excluded.expires_at',
-      [input.candidateId, session.close],
-    );
+    const result=await db.query(`INSERT INTO live_approvals(candidate_id,expires_at)
+      SELECT $1,$2 FROM settings WHERE NOT halted AND live_enabled AND settings_version::text=$3 FOR SHARE
+      ON CONFLICT(candidate_id) DO UPDATE SET approved_at=now(),expires_at=excluded.expires_at`,
+      [input.candidateId, session.close,input.expectedVersion]);
+    if(!result.rowCount)return error(409,'운용 설정이 바뀌었습니다. 현재 상태와 후보를 다시 확인하세요.');
     await audit('order.approved', String(input.candidateId));
   } else if (path === '/api/cashflow') {
     if (mode === 'fixture') return error(409, '합성 데이터에는 입출금을 기록할 수 없습니다.');

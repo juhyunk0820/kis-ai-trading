@@ -14,6 +14,8 @@ test('주간 리뷰: ISO 주, 그 주 마지막 거래일 장 마감 2시간 뒤
   assert.equal(reviewWeek('KR', new Date('2026-12-11T09:00Z')), '2026-W50');
   assert.equal(reviewWeek('KR', new Date('2026-12-10T09:00Z')), null, 'Thursday is not the last session');
   assert.equal(reviewWeek('KR', new Date('2026-12-12T09:00Z')), null, 'no session on Saturday');
+  assert.equal(reviewWeek('KR', new Date('2027-11-17T09:00Z')), null, 'an unresolved Thursday cannot finish the week on Wednesday');
+  assert.equal(reviewWeek('KR', new Date('2026-12-30T09:00Z')), '2026-W53', 'confirmed holiday week ending');
 });
 test('주간 리뷰 예시 제안: 약한 성적표면 손절을 2%p 좁힌다', () => {
   const rules = { version: 1 as const, market: 'KR' as const, entry: { all: [] }, exit: {}, stopLossPct: 7 };

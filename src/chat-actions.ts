@@ -2,6 +2,7 @@ import {db, transaction} from './db.ts';
 import {credentials, mode, type Mode} from './config.ts';
 import {currentBroker} from './worker.ts';
 import {sendIntent, type ExecutionGateway} from './execution.ts';
+import {setOrderControl} from './order-control.ts';
 import {limitPrice} from './strategy.ts';
 import {marketClock} from './market-calendar.ts';
 import {fixtureAt} from './fixture.ts';
@@ -40,7 +41,8 @@ export async function getChatActions(ids:string[]) {
   const out = new Map<string,ChatActionView>();
   if (!ids.length) return out;
   const {rows} = await db.query(`SELECT a.message_id::text AS id,a.title,a.description,a.confirm_label AS "confirmLabel",a.expires_at AS "expiresAt",
-    (a.payload->>'kind'='order' OR (a.payload->>'kind'='action' AND a.payload->>'moneyMoving'='true')
+    (a.payload->>'kind' IN ('order','resume','unhalt') OR (a.payload->>'kind'='action' AND a.payload->>'moneyMoving'='true')
+      OR (a.payload->>'name'='controls_change' AND a.payload->'input'->>'change' IN ('resume','unhalt'))
       OR EXISTS(SELECT 1 FROM chat_action_items x WHERE x.message_id=a.message_id AND x.payload->>'kind'='order')) AS has_order,
     CASE WHEN a.status='pending' AND a.expires_at<=now() THEN 'expired'
          WHEN o.status IN ('sending','uncertain','unknown') THEN 'processing'
@@ -152,9 +154,10 @@ async function controlDraft(kind:Control):Promise<Draft|string> {
   if (kind==='halt'||kind==='unhalt') {
     const halt=kind==='halt';
     if (halt===row.halted) return '현재 비상 정지가 이미 '+(halt?'걸려':'풀려')+' 있습니다.';
-    return {title:halt?'비상 정지':'비상 정지 해제',description:modeName[mode]+' · '+(halt?'자율·지시 주문을 모두 멈추고 접수된 주문의 체결 대사만 계속합니다.':'지시 주문을 다시 받습니다. 자율 주문은 자율 주문 허용 설정을 따릅니다.'),confirmLabel:'승인 · '+(halt?'비상 정지':'해제'),payload:{kind,version:row.version}};
+    return {title:halt?'비상 정지':'비상 정지 해제',description:modeName[mode]+' · '+(halt?'신규 주문을 멈추고 기존 예약과 주문 카드를 만료시킵니다. 이미 전송한 주문은 계속 대사합니다.':'지시 주문을 다시 받습니다. 자율 주문은 별도로 재개하세요.'),confirmLabel:'승인 · '+(halt?'비상 정지':'해제'),payload:{kind,version:row.version}};
   }
   const resume=kind==='resume';
+  if(resume&&row.halted)return '비상 정지를 먼저 해제하세요.';
   if (resume===row.running) return '현재 자율 주문은 이미 '+(resume?'허용':'일시중지')+' 상태입니다.';
   return {title:resume?'자율 주문 재개':'자율 주문 일시중지',description:modeName[mode]+' · '+(resume?'장전 판단과 자율 주문을 다시 허용합니다.':'AI·규칙이 정한 자율 주문을 멈춥니다. 대화로 지시한 주문과 체결 대사는 계속합니다.'),confirmLabel:'승인 · '+(resume?'재개':'일시중지'),payload:{kind,version:row.version}};
 }
@@ -226,7 +229,10 @@ async function executeOrder(candidate:string,payload:Order,runtime:Runtime,cardI
     if(session.phase!=='open' || session.date!==day) throw new CommandError('정규장 또는 주문 거래일이 지났습니다.');
     if(!gateway) throw new CommandError('KIS 연결을 확인한 뒤 다시 요청해 주세요.');
     await transaction(async c=>{
-      const state=(await c.query('SELECT halted,live_enabled FROM settings FOR SHARE')).rows[0];
+      const state=(await c.query(`SELECT halted,live_enabled,
+        EXISTS(SELECT FROM chat_messages m WHERE m.id=$1 AND m.as_of<=s.last_halt_at) AS stale
+        FROM settings s FOR SHARE`,[cardId])).rows[0];
+      if(state.stale)throw new CommandError('비상 정지 전 주문 카드입니다. 새로 요청하세요.');
       // A directed order is the owner's own decision: only 비상 정지 (and a disabled live account) stops it.
       if(state.halted || (account==='live' && !state.live_enabled)) throw new CommandError('비상 정지 중이거나 실전 거래가 활성화되지 않았습니다.');
       if(account==='live' && !(await c.query('SELECT 1 FROM chat_actions WHERE message_id=$1 AND password_confirmed_at IS NOT NULL',[cardId])).rowCount)
@@ -288,29 +294,15 @@ async function executeApproved(id:string,payload:Payload,runtime:Runtime) {
 }
 
 async function executeControl(kind:Control,version:string,id:string,account:Mode) {
-  if (kind==='halt'||kind==='unhalt') {
-    const halt=kind==='halt';
-    await transaction(async c=>{
-      const updated=await c.query(`UPDATE settings SET halted=$1,settings_version=settings_version+1 WHERE settings_version=$2 RETURNING halted`,[halt,version]);
-      if (!updated.rowCount) throw new CommandError('계좌 설정이 변경되었습니다. 현재 설정을 확인한 뒤 다시 요청하세요.');
-      await c.query('INSERT INTO activity(action,detail) VALUES($1,$2)',['worker.'+kind,'AX 대화 '+id+' · '+account]);
-    });
-    return halt?'비상 정지했습니다. 모든 신규 주문을 멈추고 체결 대사만 계속합니다.':'비상 정지를 해제했습니다.';
-  }
-  const resume=kind==='resume';
-  if (resume && account!=='fixture') {
-    const keys=await credentials();
-    if(!keys.kis || !keys.openai) throw new CommandError('재개하려면 KIS와 OpenAI 자격을 등록하세요.');
-  }
-  await transaction(async c=>{
-    const updated=await c.query(`UPDATE settings SET running=$1,settings_version=settings_version+1
-      WHERE settings_version=$2 AND (NOT $1 OR $3<>'live' OR live_enabled) RETURNING running`,[resume,version,account]);
-    if (!updated.rowCount) throw new CommandError('계좌 설정이 변경되었거나 실전 승인이 필요합니다. 현재 설정을 확인한 뒤 다시 요청하세요.');
-    await c.query('INSERT INTO activity(action,detail) VALUES($1,$2)',['worker.'+kind,'AX 대화 '+id+' · '+account]);
-  });
-  return resume?'자율 주문을 재개했습니다.':'자율 주문을 일시중지했습니다. 대화로 지시한 주문은 계속 받습니다.';
+  const issue=await setOrderControl(kind,version,account,'AX 대화 '+id+' · '+account);
+  if(issue)throw new CommandError(issue);
+  return {
+    halt:'비상 정지했습니다. 신규 주문을 멈추고 이미 전송한 주문의 대사는 계속합니다.',
+    unhalt:'비상 정지를 해제했습니다. 자율 주문은 별도로 재개하세요.',
+    resume:'자율 주문을 재개했습니다.',
+    pause:'자율 주문을 일시중지했습니다. 비상 정지 중에는 지시 주문도 중지됩니다.',
+  }[kind];
 }
-
 export async function changeChatAction(id:string, approve:boolean, runtime:Runtime={account:mode,gateway:currentBroker(),now:marketNow}, selected?:unknown, password?:unknown) {
   const missing={status:404,body:{error:'작업 요청을 찾을 수 없습니다.'}};
   if (!/^[1-9]\d{0,18}$/.test(id) || BigInt(id)>9223372036854775807n || runtime.account!==mode) return missing;

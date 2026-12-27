@@ -100,7 +100,8 @@ export class MarketFeed {
   }
   async tick(now: Date) {
     await this.task('account', 60_000, async () => {
-      await recordBalance(await this.client.balances());
+      const startedAt=new Date().toISOString();
+      await recordBalance(await this.client.balances(),db,startedAt);
     });
     for (const market of ['KR', 'US'] as const) {
       const clock = marketClock(market, now);

@@ -1,5 +1,5 @@
 import { KisHttp, object, rows, number, requiredNumber, string } from './http.ts';
-import type { KisOptions } from './http.ts';
+import type { Dispatch, KisOptions } from './http.ts';
 import { streamTrades, type StreamStatus } from './stream.ts';
 import type { AccountBalances, AccountMode, BrokerGateway, BrokerOrder, DailyPrice, ExecutionQuery, Holding, Instrument, KisCredentials, Market, OrderReceipt, OrderRequest, Quote, UsExchange } from './types.ts';
 
@@ -202,16 +202,16 @@ export class KisClient implements BrokerGateway {
     const amount = number(object(body.output).nrcvb_buy_qty);
     return amount !== null && amount >= 0 && Number.isSafeInteger(Math.floor(amount)) ? Math.floor(amount) : null;
   }
-  async order(req: OrderRequest): Promise<OrderReceipt> {
+  async order(req: OrderRequest, dispatch?: Dispatch): Promise<OrderReceipt> {
     validateOrder(req);
     const h = this.http, buy = req.side === 'buy';
     const common = {...h.account,PDNO:req.symbol,ORD_DVSN:'00',ORD_QTY:String(req.quantity)};
     const {body} = req.market === 'KR'
       ? await h.request(KR+'trading/order-cash', buy ? h.id('TTTC0012U','VTTC0012U') : h.id('TTTC0011U','VTTC0011U'),
-        {...common,ORD_UNPR:String(req.price),EXCG_ID_DVSN_CD:'KRX',...(!buy && {SLL_TYPE:'01'})},'POST')
+        {...common,ORD_UNPR:String(req.price),EXCG_ID_DVSN_CD:'KRX',...(!buy && {SLL_TYPE:'01'})},'POST','',dispatch)
       : await h.request(US+'trading/order',buy ? h.id('TTTT1002U','VTTT1002U') : h.id('TTTT1006U','VTTT1001U'),
         {...common,OVRS_EXCG_CD:exchangeCode(req.exchange),OVRS_ORD_UNPR:String(req.price),CTAC_TLNO:'',MGCO_APTM_ODNO:'',
-          ORD_SVR_DVSN_CD:'0',...(!buy && {SLL_TYPE:'00'})},'POST');
+          ORD_SVR_DVSN_CD:'0',...(!buy && {SLL_TYPE:'00'})},'POST','',dispatch);
     const receipt = object(body.output), brokerOrderId = string(receipt.ODNO);
     if (!/^\d+$/.test(brokerOrderId)) throw new Error('KIS 주문번호 확인 필요');
     return {brokerOrderId,branch:string(receipt.KRX_FWDG_ORD_ORGNO) || null,brokerTime:string(receipt.ORD_TMD) || null};

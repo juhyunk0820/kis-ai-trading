@@ -14,6 +14,17 @@ const picked = saved({proposedBuys:1,proposedSells:0,picks:1,holdReasons:{buy:''
 const view = (path:Partial<OrderPath>,now=open) =>
   automationProgress('US',us(now),controls,[picked],[{...row,...path}],now);
 
+test('달력을 미확정으로 정정해도 기존 주문 대사를 남기고 새 주문만 중지로 표시한다',()=>{
+  const at = new Date('2027-11-18T10:00:00+09:00');
+  const session = automationSession('KR',at);
+  const present = (path:Partial<OrderPath>) => automationProgress('KR',session,controls,
+    [{key:'plan-KR-'+session.day,value:{shortlist:1,picks:1}}],[{...row,...path}],at);
+  assert.match(present({}).headline,/거래 일정.*신규 주문 중지/);
+  assert.equal(present({status:'uncertain'}).headline,'주문·체결 확인 필요');
+  const filled=present({status:'filled',receipt:true,filled:4});
+  assert.equal(filled.headline,'체결 완료');
+});
+
 test('수동 구매력 조회, 이전 거래일의 오류와 결정을 당일 장전 진행으로 사용하지 않는다',()=>{
   const now = new Date(day+'T13:45Z');
   const s = automationProgress('US',us(now),controls,[

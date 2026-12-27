@@ -85,6 +85,7 @@ test('카드의 첫 매수일은 시그널과 같은 규칙: 매주는 다음 �
   assert.equal(firstScheduled('KR', 'day', '2026-12-08', now), '2026-12-09');
   assert.equal(firstScheduled('KR', 'week', '2026-12-08', now), '2026-12-14');
   assert.equal(firstScheduled('KR', 'month', '2026-11-24', new Date('2026-11-25T01:00:00Z')), '2026-12-01');
+  assert.equal(firstScheduled('KR', 'day', '2027-11-17', new Date('2027-11-17T09:00:00Z')), null);
 });
 
 test('정기 매수 전략: AX 카드 → 저장·채택·시그널 → 매일 정해진 수량의 자율 후보, 보유 중에도 계속', { skip: !process.env.TEST_EXTERNAL_DATABASE_URL }, async () => {

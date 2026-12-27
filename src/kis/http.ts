@@ -5,6 +5,8 @@ type Json = Record<string, unknown>;
 export type Params = Record<string, string>;
 export interface KisOptions { fetch?: typeof fetch; intervalMs?: number }
 export type Page = { body: Json; more: boolean };
+/** Invoke the transport at most once, after the token and rate-limit waits. */
+export type Dispatch = <T>(start:()=>Promise<T>)=>Promise<T>;
 
 /** A definitive business refusal received from the order endpoint, before an order number was assigned. */
 export class KisOrderRejected extends Error {
@@ -74,11 +76,12 @@ export class KisHttp {
     this.#interval = options.intervalMs ?? (mode === 'paper' ? 1050 : 350);
   }
   id(live: string, paper: string) { return this.mode === 'paper' ? paper : live; }
-  async #send(url: URL, init: RequestInit) {
+  async #send(url: URL, init: RequestInit, dispatch?: Dispatch) {
     const at = Math.max(Date.now(), this.#next);
     this.#next = at + this.#interval;
     if (at > Date.now()) await delay(at - Date.now());
-    return await this.#fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(15000) });
+    const start=()=>this.#fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(15000) });
+    return dispatch ? dispatch(start) : start();
   }
   async #oauth(path: string, fields: Params) {
     const r = await this.#send(new URL(path, this.#base), {
@@ -107,7 +110,7 @@ export class KisHttp {
     if (!key) throw new Error('KIS 소켓 승인키 응답 오류');
     return key;
   }
-  async request(path: string, id: string, params: Params, method: 'GET'|'POST' = 'GET', cont = ''): Promise<Page> {
+  async request(path: string, id: string, params: Params, method: 'GET'|'POST' = 'GET', cont = '', dispatch?: Dispatch): Promise<Page> {
     const url = new URL(path, this.#base);
     if (url.origin !== this.#base || !url.pathname.startsWith('/uapi/')) throw new Error('KIS API 경로 오류');
     if (method === 'GET') url.search = new URLSearchParams(params).toString();
@@ -117,7 +120,7 @@ export class KisHttp {
         method, headers: { authorization:'Bearer ' + token, appkey:this.#credentials.appKey, appsecret:this.#credentials.appSecret,
           tr_id:id, tr_cont:cont, custtype:'P', 'Content-Type':'application/json; charset=utf-8' },
         ...(method === 'POST' && { body:JSON.stringify(params) }),
-      });
+      },dispatch);
       const b = object(await r.json());
       if (r.ok && b.rt_cd === '0') return { body:b, more:['M','F'].includes(r.headers.get('tr_cont') ?? '') };
       const code = string(b.msg_cd).match(/^[A-Z0-9]{1,24}$/)?.[0] ?? 'UNKNOWN';

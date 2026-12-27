@@ -79,6 +79,22 @@ test('missed paper planning can recover briefly after the exchange opens', () =>
   }
 });
 
+test('운용 데스크는 거래소별로 다음 미확정일과 현재 중지 사유를 구별한다', () => {
+  const view = (time:string) => {
+    const at = new Date(time);
+    return presentMarketAutomation(trades,automationSession('KR',at),[],at);
+  };
+  assert.match(view('2026-12-30T15:30:00+09:00').schedule,/09:30 KST.*10:00 KST/);
+  const today = view('2027-11-17T11:00:00+09:00');
+  assert.equal(today.phase,'정규장');
+  assert.match(today.schedule,/다음.*2027-11-18.*미확정/);
+  const blocked = view('2027-11-18T09:30:00+09:00');
+  assert.equal(blocked.phase,'거래 일정 미확인');
+  assert.match(blocked.schedule,/2027-11-18.*미확정.*신규 주문.*중지.*대사/);
+  assert.equal(automationSession('KR',new Date('2027-11-18T09:30:00+09:00')).nextOpen,null);
+  assert.ok(automationSession('US',new Date('2027-11-18T09:30:00+09:00')).nextOpen);
+});
+
 test('AI 재량 게이트가 닫히면 이유와 보류 건수를 보여 준다', () => {
   const reason = 'AI 재량 매수 정지 · 최근 90일 매수 30건 · 5거래일 평균 -2.5% · 오른 비율 30%';
   const view = presentMarketAutomation({...trades,candidates:2},session,[

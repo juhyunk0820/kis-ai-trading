@@ -85,14 +85,14 @@ function Install-ReleaseImage($Manifest, [string]$DigestRef, $Artifacts, $Header
 }
 
 function Test-TradingReplacement {
-    if ($Mode -ne 'paper') { return $true }
-    # A cold start must still be able to recover a stopped service.
-    if (!(Invoke-TradingCompose @('ps','--quiet','--status','running','app'))) { return $true }
+    if ($Mode -eq 'fixture') { return $true }
+    # A paper cold start may recover a stopped service. Never assume a missing live worker is idle.
+    if (!(Invoke-TradingCompose @('ps','--quiet','--status','running','app'))) { return ($Mode -eq 'paper') }
     $sql = @'
 SELECT coalesce(max(value->>'phase') FILTER (WHERE key='session-KR'),'unknown') || ',' ||
        coalesce(max(value->>'phase') FILTER (WHERE key='session-US'),'unknown')
 FROM worker_state WHERE key IN ('session-KR','session-US') AND updated_at > now() - interval '90 seconds'
- AND NOT EXISTS (SELECT 1 FROM orders WHERE status='sending')
+ AND updated_at <= now() AND NOT EXISTS (SELECT 1 FROM orders WHERE status='sending')
 '@
     $state = Invoke-TradingCompose @('exec','-T','db','psql','-XAt','-v','ON_ERROR_STOP=1','-U','trading','-d','trading','-c',$sql)
     $phases = "$state".Split(',')

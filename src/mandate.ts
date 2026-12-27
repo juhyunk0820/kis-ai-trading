@@ -6,6 +6,7 @@ import type { PoolClient } from 'pg';
 import { db, transaction } from './db.ts';
 import type { Market } from './kis/types.ts';
 import { marketClock } from './market-calendar.ts';
+import { dailyChange, exposure, type RiskBalance } from './mandate-risk.ts';
 
 type Client = Pick<PoolClient, 'query'>;
 export type OrderClass = 'autonomous' | 'directed';
@@ -108,7 +109,7 @@ const money = (n: number, market: Market) =>
 type Candidate = { market: Market; symbol: string; side: 'buy' | 'sell'; quantity: number; price: number; tradingDate: string };
 
 /** Whether an autonomous order fits the owner's mandate. Sells only need a delegated market: they never add exposure. */
-export async function checkMandate(c: Client, o: Candidate, m: Mandate, now = new Date()): Promise<MandateHold | null> {
+export async function checkMandate(c: Client, o: Candidate, m: Mandate, now = new Date(), reservedOrderId?:string): Promise<MandateHold | null> {
   if (!m.markets.includes(o.market)) return { code: 'market', reason: (o.market === 'KR' ? '국내' : '미국') + ' 시장은 자율 운용 위임 밖입니다.' };
   if (o.side === 'sell') return null;
   const amount = o.quantity * o.price;
@@ -120,38 +121,26 @@ export async function checkMandate(c: Client, o: Candidate, m: Mandate, now = ne
     // Autonomous buys already handed to the broker today. Owner-approved orders are directed and do not use the mandate.
     const { rows: [d] } = await c.query(`SELECT coalesce(sum(o.quantity*o.price),0)::float8 AS used FROM orders o JOIN candidates c ON c.id=o.candidate_id
       WHERE o.market=$1 AND o.trading_date=$2 AND o.side='buy' AND c.origin=ANY($3) AND o.owner_approved_at IS NULL
-      AND o.status NOT IN ('rejected','not_sent')`, [o.market, o.tradingDate, autonomousOrigins]);
+      AND o.id IS DISTINCT FROM $4 AND o.status NOT IN ('rejected','not_sent')`, [o.market, o.tradingDate, autonomousOrigins,reservedOrderId??null]);
     if (d.used + amount > dailyMax)
       return { code: 'daily', reason: '오늘 자율 매수 ' + money(d.used, o.market) + ' + 이번 ' + money(amount, o.market) + '가 하루 한도 ' + money(dailyMax, o.market) + '를 넘습니다.' };
   }
   if (m.maxWeightPct !== null || m.dailyLossPct !== null) {
-    const { rows: [v] } = await c.query(`SELECT as_of,nav::float8,fx::float8,holdings FROM valuations WHERE as_of > $1::timestamptz - interval '3 days'
-      ORDER BY as_of DESC LIMIT 1`, [now]);
+    const { rows: [v] } = await c.query<RiskBalance>(`SELECT as_of,nav::float8,fx::float8,holdings,account_details
+      FROM valuations WHERE as_of<=$1 ORDER BY as_of DESC LIMIT 1`, [now]);
     if (m.maxWeightPct !== null) {
       const fx = o.market === 'US' ? v?.fx : 1;
-      if (!v || !(v.nav > 0) || !(fx > 0)) return { code: 'weight', reason: '최근 계좌 평가나 환율이 없어 종목 비중을 확인하지 못했습니다.' };
-      const held = (v.holdings as { market: string; symbol: string; valueKrw?: number | null }[])
-        .find((h) => h.market === o.market && h.symbol === o.symbol);
-      if (held && typeof held.valueKrw !== 'number') return { code: 'weight', reason: '보유 평가액이 없어 종목 비중을 확인하지 못했습니다.' };
-      // Buys of this symbol the valuation does not show yet: orders placed after it (whole amount, filled or not),
-      // and the unfilled rest of earlier buys still working. Directed buys count too: they are exposure all the same.
-      const { rows: [p] } = await c.query(`SELECT coalesce(sum(CASE WHEN o.created_at > $3 THEN o.quantity*o.price
-          ELSE (o.quantity-o.filled)*o.price END),0)::float8 AS pending
-        FROM orders o WHERE o.market=$1 AND o.symbol=$2 AND o.side='buy'
-          AND (o.created_at > $3 OR o.status IN ('sending','uncertain','unknown','open','partial'))
-          AND o.status NOT IN ('rejected','not_sent')`, [o.market, o.symbol, v.as_of]);
-      const weight = ((held?.valueKrw ?? 0) + (p.pending + amount) * fx) / v.nav * 100;
+      const values=v&&await exposure(c,v,now,o,reservedOrderId);
+      if (!values || !v.nav || !fx || !Number.isFinite(fx) || fx<=0)
+        return {code:'weight',reason:'당일 평가·환율 또는 매수 체결 반영 여부를 확인하지 못해 자율 매수를 보류합니다.'};
+      const weight=((values.get(o.market+':'+o.symbol)??0)+amount*fx)*100/v.nav;
       if (weight > m.maxWeightPct)
         return { code: 'weight', reason: '매수 후 ' + o.symbol + ' 비중 ' + weight.toFixed(1) + '%가 한도 ' + m.maxWeightPct + '%를 넘습니다.' };
     }
-    if (m.dailyLossPct !== null && !(v?.nav > 0))
-      return { code: 'loss', reason: '최근 계좌 평가가 없어 하루 손실 한도를 확인하지 못했습니다.' };
     if (m.dailyLossPct !== null) {
-      // Loss against the last valuation before today in Korea. Without one (first day) there is nothing to compare.
-      const { rows: [base] } = await c.query(`SELECT nav::float8 FROM valuations WHERE nav > 0
-        AND as_of < date_trunc('day', $1::timestamptz AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul' ORDER BY as_of DESC LIMIT 1`, [now]);
-      const change = base ? (v.nav / base.nav - 1) * 100 : null;
-      if (change !== null && change <= -m.dailyLossPct)
+      const {change,reason}=await dailyChange(c,v,now);
+      if (change === null) return {code:'loss',reason};
+      if (change <= -m.dailyLossPct)
         return { code: 'loss', reason: '오늘 계좌 평가 ' + change.toFixed(2) + '%로 하루 손실 한도 -' + m.dailyLossPct + '%에 닿아 자율 매수를 멈췄습니다.' };
     }
   }
@@ -170,8 +159,17 @@ export async function proposeOrder(c: Client, candidateId: string, hold: { code:
  * so the next trade session sends it as a directed order. Returns null, or the sentence explaining why nothing changed.
  * Password checks belong to the caller (settings screen, AX card).
  */
-export async function decideProposal(candidateId: string, accept: boolean, now: Date, via: string): Promise<string | null> {
+export async function decideProposal(candidateId: string, accept: boolean, now: Date, via: string,
+  proof?:{cardId:string}|{expectedVersion:unknown}): Promise<string | null> {
   return await transaction(async (c) => {
+    if(accept){
+      const s=(await c.query(`SELECT halted,settings_version::text AS version,
+          EXISTS(SELECT FROM chat_messages WHERE id=$1 AND (s.last_halt_at IS NULL OR as_of>s.last_halt_at)) AS current_card,
+          EXISTS(SELECT FROM recovery_retired_candidates WHERE candidate_id=$2) AS retired
+        FROM settings s FOR UPDATE`,[proof&&'cardId' in proof?proof.cardId:null,candidateId])).rows[0];
+      if(s.halted||s.retired||!proof||('cardId' in proof?!s.current_card:s.version!==proof.expectedVersion))
+        return '비상 정지 또는 운용 설정 변경으로 승인할 수 없습니다. 최신 제안을 다시 확인하세요.';
+    }
     const { rows: [p] } = await c.query(`SELECT p.status,c.market,c.trading_date::text AS day FROM order_proposals p
       JOIN candidates c ON c.id=p.candidate_id WHERE p.candidate_id=$1 FOR UPDATE OF p`, [candidateId]);
     if (!p || p.status !== 'pending') return '처리할 제안이 없습니다.';

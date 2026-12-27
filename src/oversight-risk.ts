@@ -1,6 +1,8 @@
 import {assetAllocation} from './asset-allocation.ts';
+import {currentBalance,dailyChange,exposure} from './mandate-risk.ts';
 import {readMandate,liveMandateGaps,orderClass} from './mandate.ts';
 import {marketClock} from './market-calendar.ts';
+import {automationSession} from './automation-status.ts';
 import {marketTape} from './market-tape.ts';
 import {bindScope,ontologyEnabled,type Reader} from './ontology.ts';
 import {delivery} from './ontology-proof.ts';
@@ -125,37 +127,15 @@ async function sharedPower(c:Reader,now:Date):Promise<Metric>{
       (partial?' · 당일 전체 구매력 미확인':'')+' · 현재 주문 가능액과 구분'};
 }
 
-// Mirror checkMandate's existing exposure, before any hypothetical new purchase.
-// Directed purchases count too. A newer buy can be fully filled but still absent from the valuation.
-function projectedWeight(v:Balance|undefined,orders:Order[],complete:boolean,max:number|null):Metric{
+async function projectedWeight(c:Reader,v:Balance|undefined,now:Date,max:number|null):Promise<Metric>{
   const label='미체결 반영 종목 비중';
-  const note='평가 이후 매수 전액 + 이전 매수 잔량 · 직접 주문 포함 · '+(max===null?'한도 미설정':'한도 '+max+'%');
-  if(!complete||!v?.nav||v.nav<=0)return {label,note:note+' · 평가 확인 필요',state:'pending',value:'미확인'};
-  const amounts=new Map<string,number>();
-  const add=(key:string,amount:number)=>amounts.set(key,(amounts.get(key)??0)+amount);
-  let missing=false;
-  for(const h of v.holdings){
-    if(!h.quantity)continue;
-    if(typeof h.valueKrw!=='number'||!Number.isFinite(h.valueKrw)||h.valueKrw<0){missing=true;continue;}
-    add(h.market+':'+h.symbol,h.valueKrw);
-  }
-  for(const o of orders){
-    if(o.side!=='buy')continue;
-    if(!o.status||o.filled===null||!Number.isSafeInteger(o.filled)||o.filled<0||o.filled>o.quantity||
-      (state(o)==='unknown'&&o.status!=='unknown')){missing=true;continue;}
-    if(o.status==='not_sent'||o.status==='rejected')continue;
-    const shares=+o.created>+v.as_of?o.quantity:state(o)?o.quantity-o.filled:0;
-    if(!shares)continue;
-    const fx=o.market==='US'?v.fx:1;
-    if(!fx||fx<=0||!o.price||o.price<=0){missing=true;continue;}
-    add(o.market+':'+o.symbol,shares*o.price*fx);
-  }
+  const note='평가 후 체결분 + 유효 매수 잔량 · 직접·외부 주문 포함 · '+(max===null?'한도 미설정':'한도 '+max+'%');
+  const amounts=v&&await exposure(c,v,now);
+  if(!amounts||!v?.nav)return {label,note:note+' · 평가·환율·체결 대사 필요',state:'pending',value:'미확인'};
   const [key,amount]=[...amounts].sort((a,b)=>b[1]-a[1])[0]??['',0];
-  const weight=amount/v.nav*100;
-  const over=max!==null&&weight>max;
-  return {label,value:missing&&!over?'미확인':(missing?'최소 ':'')+number(weight)+'%',
-    state:over?'warning':missing||max===null?'pending':'ok',
-    note:(key?key+' · ':'')+note+(missing?' · 주문·평가·환율 확인 필요':'')};
+  const weight=amount*100/v.nav;
+  return {label,value:number(weight)+'%',state:max===null?'pending':weight>max?'warning':'ok',
+    note:(key?key+' · ':'')+note};
 }
 
 // Caller holds the account-bound, REPEATABLE READ READ ONLY snapshot shared by this review.
@@ -164,11 +144,18 @@ export async function riskReview(c:Reader,now:Date):Promise<Review>{
   const orders=await ledger(c,now),unresolved=unresolvedFrom(orders,now);
   const metrics:Metric[]=[];
   const sessions={KR:marketClock('KR',now),US:marketClock('US',now)};
+  for(const market of ['KR','US'] as const){
+    const {unknownDay}=automationSession(market,now);
+    if(unknownDay)metrics.push({label:(market==='KR'?'국내':'미국')+' 거래 일정',state:'warning',
+      value:unknownDay+' 미확정',note:'거래소 일정 확인 필요 · 해당일 장전 판단과 신규 주문 보류 · 기존 주문 대사 유지'});
+  }
   const v=(await c.query<Balance>(`SELECT as_of,nav::float8,cash_krw::float8,fx::float8,account_details,holdings
     FROM valuations WHERE as_of<=$1 ORDER BY as_of DESC LIMIT 1`,[now])).rows[0];
-  const stale=!v||+now-+v.as_of>=3*86400000;
-  metrics.push({label:'계좌 평가 시각',value:v?at(v.as_of):'미확인',note:'위임 한도 평가 기준 · 3일 이내',
-    state:!v?'pending':stale?'warning':'ok'});
+  const stale=!currentBalance(v,now);
+  const navOk=!!v?.nav&&v.nav>0&&Number.isFinite(v.nav);
+  metrics.push({label:'계좌 평가 시각',value:v?at(v.as_of):'미확인',note:'위임 한도 평가 기준 · 당일 KST 수신분'+
+    (navOk&&!stale?'':' · 당일 순자산 미확인 · 비중·손실 한도 설정 시 자율 매수 보류'),
+    state:!v?'pending':stale?'warning':!navOk?'pending':'ok'});
   const stocks=await concentration(c,v,stale,metrics);
   const held=v?.holdings.filter(x=>x.quantity!==0)??[];
   const tape=await marketTape(c,held,now);
@@ -178,12 +165,18 @@ export async function riskReview(c:Reader,now:Date):Promise<Review>{
   const unknown=Object.values(sessions).some(s=>s.phase==='unknown');
   metrics.push({label:'장중 시세 지연·미확인',value:open.length+uncovered.length?
     (delayed.length+uncovered.length)+' / '+(open.length+uncovered.length)+'개':unknown?'일정 미확인':'장외',
-    note:'보유 종목·주요 지수 · 수신과 원본 5분 기준'+(delayed.length?' · '+delayed.slice(0,3).map(i=>i.symbol+' '+i.statusLabel).join(', '):''),
+    note:'보유 종목·주요 지수 · 수신과 원본 5분 기준'+(delayed.length?' · '+delayed.slice(0,3).map(i=>
+      i.symbol+' '+i.statusLabel+(i.receivedAt&&Date.parse(i.receivedAt)<=+now?' (수신 '+at(new Date(i.receivedAt))+')':'')).join(', '):'')+
+      (delayed.length+uncovered.length?' · 주문 직전 종목별 시세 별도 확인':''),
     state:delayed.length+uncovered.length?'warning':unknown||!open.length||!v?'pending':'ok'});
   const previous=unresolved.filter(o=>afterClose(o.market,o.day,now)).length;
   const waiting=unresolved.filter(o=>['open','partial'].includes(o.status)).length;
+  const globalBlock=unresolved.some(o=>o.status==='sending'||o.status==='uncertain');
+  const affected=unresolved.filter(o=>o.status==='unknown').map(o=>o.market+' '+o.symbol);
   metrics.push({label:'주문 대사',value:unresolved.length+'건',note:'체결 대기 '+waiting+'건 · 상태 미확정 '+
-    (unresolved.length-waiting)+'건 · 마감 후 미해결 '+previous+'건',
+    (unresolved.length-waiting)+'건 · 마감 후 미해결 '+previous+'건'+
+    (globalBlock?' · 전송 결과 확인 전 전체 신규 주문 보류':
+      affected.length?' · 상태 확인 필요 ('+affected.slice(0,3).join(', ')+') · 동일 종목 재주문 전 대사':''),
     state:previous||unresolved.length>waiting?'warning':waiting?'pending':'ok'});
   const mandate=await readMandate(c);
   if(Date.parse(mandate.updatedAt)>+now){
@@ -209,15 +202,11 @@ export async function riskReview(c:Reader,now:Date):Promise<Review>{
     metrics.push({label:'종목별 평가 비중',value:valid?number(weight!)+'%':'미확인',
       note:'순자산 대비 보유액 · '+(max===null?'한도 미설정':'한도 '+max+'%'),
       state:!valid||max===null?'pending':weight!>max?'warning':'ok'});
-    metrics.push(projectedWeight(v,orders,valid&&!(
-      Number(v?.account_details?.overseasSecuritiesKrw)>0&&!held.some(h=>h.market==='US')),max));
-    const base=(await c.query(`SELECT nav::float8 FROM valuations WHERE nav>0 AND
-      as_of<date_trunc('day',$1::timestamptz AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul'
-      ORDER BY as_of DESC LIMIT 1`,[now])).rows[0];
-    const change=!stale&&base&&v?.nav!==null&&marketClock('KR',v.as_of).date===sessions.KR.date?(v.nav/base.nav-1)*100:null;
+    metrics.push(await projectedWeight(c,v,now,max));
+    const {change,reason}=await dailyChange(c,v,now);
     const loss=mandate.dailyLossPct;
     metrics.push({label:'하루 손실 한도',value:change===null?'미확인':number(change)+'%',
-      note:'전일 최종 순자산 대비 단순 변화 · 입출금 미조정 · '+(loss===null?'한도 미설정':'한도 -'+loss+'%'),
+      note:reason+' · '+(loss===null?'한도 미설정':'한도 -'+loss+'%'),
       state:change===null||loss===null?'pending':change<=-loss?'warning':'ok'});
   }
   metrics.push(await sharedPower(c,now));

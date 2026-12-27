@@ -42,6 +42,8 @@ export function OrderControls({ data, session, onDone, onFailure }: Props) {
   const live = data.mode === "live";
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<"" | "pause" | "resume" | "halt" | "unhalt">("");
+  const [confirmedVersion,setConfirmedVersion] = useState<string>();
+  const checkSecret = live && (confirm === "resume" || confirm === "unhalt");
   const [editing, setEditing] = useState<Record<string, string> | null>(null);
   // The mandate version the edit started from: a save against a newer version must conflict, not overwrite it.
   const [editVersion, setEditVersion] = useState<number | null>(null);
@@ -49,6 +51,7 @@ export function OrderControls({ data, session, onDone, onFailure }: Props) {
   const [secret, setSecret] = useState("");
   const [autoLive, setAutoLive] = useState(false);
   const [reviewing, setReviewing] = useState("");
+  const [reviewVersion,setReviewVersion] = useState<string>();
   const proposals = data.candidates.filter((c) => c.proposal?.status === "pending");
 
   async function send(path: string, body: unknown, message: string) {
@@ -101,8 +104,8 @@ export function OrderControls({ data, session, onDone, onFailure }: Props) {
   const controlText = {
     pause: "AI가 정한 자율 주문을 멈춥니다. 대화로 지시한 주문과 채택한 시그널은 계속 나갑니다.",
     resume: "장전 판단과 자율 주문을 다시 허용합니다.",
-    halt: "자율·지시를 가리지 않고 모든 신규 주문을 멈춥니다. 접수된 주문의 체결 대사는 계속합니다.",
-    unhalt: "지시 주문을 다시 받습니다. 자율 주문은 자율 주문 허용 설정을 따릅니다.",
+    halt: "신규 주문을 멈추고 기존 예약과 주문 카드를 만료시킵니다. 이미 전송한 주문은 계속 대사합니다.",
+    unhalt: "지시 주문을 다시 받습니다. 자율 주문은 별도로 재개하세요.",
   };
   const controlName = { pause: "자율 주문 일시중지", resume: "자율 주문 재개", halt: "비상 정지", unhalt: "비상 정지 해제" };
   const field = (key: string, label: string) => (
@@ -125,17 +128,18 @@ export function OrderControls({ data, session, onDone, onFailure }: Props) {
           <>
             <Text style={s.left}>{controlName[confirm]}</Text>
             <Text style={s.note}>{controlText[confirm]}</Text>
+            {checkSecret && <Secret value={secret} onChange={setSecret} />}
             <View style={s.row}>
-              <Button disabled={busy} onPress={() => void send("/api/control", { action: confirm }, controlName[confirm] + "을(를) 적용했습니다.")}>변경 확인</Button>
-              <Button secondary disabled={busy} onPress={() => setConfirm("")}>취소</Button>
+              <Button disabled={busy || (checkSecret && !secret)} onPress={() => void send("/api/control", { action: confirm, expectedVersion:confirmedVersion, ...(checkSecret ? {password: secret} : {}) }, controlName[confirm] + "을(를) 적용했습니다.")}>변경 확인</Button>
+              <Button secondary disabled={busy} onPress={() => {setConfirm(""); setSecret("");}}>취소</Button>
             </View>
           </>
         ) : (
           <View style={s.row}>
-            <Button secondary onPress={() => setConfirm(data.running ? "pause" : "resume")}>
+            <Button secondary disabled={data.halted} onPress={() => {setSecret(""); setConfirmedVersion(data.settingsVersion); setConfirm(data.running ? "pause" : "resume");}}>
               {data.running ? "자율 주문 일시중지" : "자율 주문 재개"}
             </Button>
-            <Button secondary onPress={() => setConfirm(data.halted ? "unhalt" : "halt")}>
+            <Button secondary onPress={() => {setSecret(""); setConfirmedVersion(data.settingsVersion); setConfirm(data.halted ? "unhalt" : "halt");}}>
               {data.halted ? "비상 정지 해제" : "비상 정지"}
             </Button>
           </View>
@@ -144,6 +148,9 @@ export function OrderControls({ data, session, onDone, onFailure }: Props) {
       {m && (
         <Box title="운용 위임 한도">
           <Text style={s.note}>자율 주문은 건별 승인 없이 이 한도 안에서만 나갑니다. 넘는 주문은 제안으로 남습니다.</Text>
+          {!(Number(data.navKrw) > 0) && (
+            <Text style={s.note}>증권사 순자산 미확인 · 종목 비중이나 하루 손실 한도를 설정하면 순자산 확인 전까지 자율 매수를 보류합니다.</Text>
+          )}
           {editing ? (
             <>
               <View style={s.row}>
@@ -219,7 +226,7 @@ export function OrderControls({ data, session, onDone, onFailure }: Props) {
                   {live && <Secret value={secret} onChange={setSecret} label="실전 주문 · 오너 비밀번호" />}
                   <View style={s.row}>
                     <Button disabled={busy || (live && !secret)} onPress={() => void send("/api/proposals",
-                      { candidateId: c.id, decision: "accept", ...(live ? { password: secret } : {}) }, c.name + " 제안을 확인했습니다.")}>
+                      { candidateId: c.id, expectedVersion: reviewVersion, decision: "accept", ...(live ? { password: secret } : {}) }, c.name + " 제안을 확인했습니다.")}>
                       제안 확인 · 주문
                     </Button>
                     <Button secondary disabled={busy} onPress={() => void send("/api/proposals", { candidateId: c.id, decision: "dismiss" }, c.name + " 제안을 거절했습니다.")}>
@@ -229,7 +236,7 @@ export function OrderControls({ data, session, onDone, onFailure }: Props) {
                   </View>
                 </>
               ) : (
-                <Button secondary onPress={() => { setSecret(""); setReviewing(c.id); }}>검토</Button>
+                <Button secondary onPress={() => { setSecret(""); setReviewVersion(data.settingsVersion); setReviewing(c.id); }}>검토</Button>
               ))}
             </View>
           ))}

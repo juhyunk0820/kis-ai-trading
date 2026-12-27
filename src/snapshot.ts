@@ -106,6 +106,7 @@ export async function snapshot() {
       running: settings.running,
       liveEnabled: settings.live_enabled,
       halted: settings.halted,
+      settingsVersion: String(settings.settings_version),
       autonomousLive: settings.autonomous_live,
       mandate,
       reportTimes: settings.report_times,

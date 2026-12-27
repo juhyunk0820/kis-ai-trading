@@ -20,9 +20,13 @@ const phases = { pre: '장전', open: '정규장', post: '장 마감', closed: '
 export function automationSession(market: Market, now: Date) {
   const current = marketClock(market, now);
   let nextOpen: Session | null = null;
+  let unknownDay: string | null = null;
   for (let days = 0; days <= 31; days++) {
     const session = marketClock(market, new Date(+now + days * 86_400_000));
-    if (session.phase === 'unknown') break;
+    if (session.phase === 'unknown') {
+      unknownDay = session.date;
+      break;
+    }
     if (session.open && Date.parse(session.open) > +now) {
       nextOpen = session;
       break;
@@ -36,7 +40,7 @@ export function automationSession(market: Market, now: Date) {
   const session = useNext ? nextOpen! : current;
   const beforeOpen = session.open !== null && +now < Date.parse(session.open);
   const phase = beforeOpen ? '개장 전' : phases[session.phase];
-  return { day:session.date, phase, beforeOpen, nextOpen:nextOpen?.open ?? null, open:session.open };
+  return { day:session.date, phase, beforeOpen, nextOpen:nextOpen?.open ?? null, open:session.open, unknownDay };
 }
 
 const holdsDescription: Record<string,string> = {
@@ -97,12 +101,17 @@ export function presentMarketAutomation(
     details.push('이전 점검 기록 (' + timestamp(legacy.updatedAt) + ') ' + legacy.value.message);
   if (facts.external || facts.unclassified)
     details.push('증권사 별도 관측 · 외부 주문 ' + facts.external + '건 · 출처 확인 중 ' + facts.unclassified + '건');
-  const schedule = session.nextOpen && '장전 판단 ' + timestamp(new Date(Date.parse(session.nextOpen) - 30 * 60_000)) +
-    '부터 · 개장 ' + timestamp(session.nextOpen);
+  const schedule = session.nextOpen
+    ? '장전 판단 ' + timestamp(new Date(Date.parse(session.nextOpen) - 30 * 60_000)) + '부터 · 개장 ' + timestamp(session.nextOpen)
+    : session.unknownDay === session.day
+      ? session.day + ' 거래 일정 미확정 · 장전 판단과 신규 주문 중지 · 기존 주문 대사 유지 · 거래소 공지와 달력을 확인하세요.'
+      : session.unknownDay
+        ? '다음 거래 일정 확인 필요 · ' + session.unknownDay + ' 미확정 · 해당일의 판단과 신규 주문은 확인 전까지 보류합니다.'
+        : '다음 거래 일정 확인 대기';
   return {
     market, day:session.day, phase:session.phase, decision,
     candidates:facts.candidates, accepted:facts.accepted, buyShares:facts.buyShares, sellShares:facts.sellShares,
-    schedule:schedule ?? '다음 거래 일정 확인 대기', details,
+    schedule, details,
   };
 }
 

@@ -12,6 +12,7 @@ import { questionList, setVersion } from './quality-cases.ts';
 import { runPairs } from './quality-pairs.ts';
 import { compareMetrics } from './quality-metrics.ts';
 import { reviewStudy } from './quality-study.ts';
+import {shadowApi} from './shadow.ts';
 
 export const fail=(status:number,error:string)=>({status,body:{error}});
 export const ok=(body:unknown)=>({status:200,body});
@@ -48,6 +49,7 @@ export async function storeStudy(value:unknown,preview:boolean){
 }
 export async function qualityApi(path:string,method:string,data:Record<string,unknown>){
   try {
+    if(path==='shadow')return ok(await shadowApi(method,data));
     if(/^checks\/\d{1,19}$/.test(path)&&method==='GET')return ok(await citationDetail(path.slice(7)));
     if(path==='jobs'&&method==='GET')return ok(await jobState());
     if(path==='jobs'&&method==='POST')return ok(await updateJob(data));

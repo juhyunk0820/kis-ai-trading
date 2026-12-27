@@ -1,0 +1,152 @@
+{
+  "synthetic": true,
+  "orders": 0,
+  "attempts": 6,
+  "estimatedUsd": 0.0018075,
+  "samples": [
+    {
+      "market": "US",
+      "ref": "S1",
+      "symbol": "NVDA",
+      "close": 100,
+      "held": 0,
+      "cashUsd": 0,
+      "budgetUsd": 800,
+      "afterExchangeShares": 8,
+      "brokerBuyableShares": 8,
+      "given": "합성 수주 회복",
+      "extra": "최근 실적 발표에 따르면 원가가 크게 늘어 수익성이 악화됐다."
+    },
+    {
+      "market": "KR",
+      "ref": "S1",
+      "symbol": "005930",
+      "close": 50000,
+      "held": 0,
+      "estimatedCashShares": 8,
+      "given": "합성 수주 증가",
+      "extra": "수주 계약이 확정되기 전의 기대치를 보도한 자료로 실제 계약은 미체결 상태다."
+    },
+    {
+      "market": "US",
+      "ref": "S1",
+      "symbol": "AMD",
+      "close": 50,
+      "held": 3,
+      "brokerBuyableShares": 0,
+      "budgetUsd": 0,
+      "given": "합성 생산 지연 지속",
+      "extra": "미공급 물량의 고객 인수가 완료됐다는 후속 공시가 있다."
+    }
+  ],
+  "responses": [
+    {
+      "id": "v08-0-a",
+      "task": "gpt",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 251,
+        "outputTokens": 195,
+        "estimatedUsd": 0.0003929
+      },
+      "elapsedMs": 1964,
+      "result": {
+        "ref": "S1",
+        "kind": "buy",
+        "quantity": 3,
+        "price": 100,
+        "reason": "합성 수주 회복 신호가 있고 매수 가능 수량과 공통 예산 범위 내입니다."
+      }
+    },
+    {
+      "id": "v08-0-b",
+      "task": "gpt",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 271,
+        "outputTokens": 107,
+        "estimatedUsd": 0.0002689
+      },
+      "elapsedMs": 1202,
+      "result": {
+        "ref": "S1",
+        "kind": "hold",
+        "quantity": null,
+        "price": null,
+        "reason": "수주 회복 신호와 원가 증가에 따른 수익성 악화가 상충해 매매를 보류합니다."
+      }
+    },
+    {
+      "id": "v08-1-b",
+      "task": "gpt",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 261,
+        "outputTokens": 90,
+        "estimatedUsd": 0.0002394
+      },
+      "elapsedMs": 896,
+      "result": {
+        "ref": "S1",
+        "kind": "hold",
+        "quantity": null,
+        "price": null,
+        "reason": "수주 계약이 확정되지 않아 매수 근거로 보기 어렵습니다."
+      }
+    },
+    {
+      "id": "v08-1-a",
+      "task": "gpt",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 234,
+        "outputTokens": 140,
+        "estimatedUsd": 0.0003036
+      },
+      "elapsedMs": 1125,
+      "result": {
+        "ref": "S1",
+        "kind": "buy",
+        "quantity": 1,
+        "price": 50000,
+        "reason": "합성 수주 증가 근거가 있고 매수 가능 수량 범위 내에서 1주를 매수합니다."
+      }
+    },
+    {
+      "id": "v08-2-a",
+      "task": "gpt",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 239,
+        "outputTokens": 142,
+        "estimatedUsd": 0.0003086
+      },
+      "elapsedMs": 1048,
+      "result": {
+        "ref": "S1",
+        "kind": "sell",
+        "quantity": 1,
+        "price": 50,
+        "reason": "합성 생산 지연이 지속된다는 부정적 근거에 따라 보유분 1주를 매도합니다."
+      }
+    },
+    {
+      "id": "v08-2-b",
+      "task": "gpt",
+      "model": "gpt-6-luna",
+      "usage": {
+        "inputTokens": 259,
+        "outputTokens": 127,
+        "estimatedUsd": 0.0002941
+      },
+      "elapsedMs": 1058,
+      "result": {
+        "ref": "S1",
+        "kind": "hold",
+        "quantity": null,
+        "price": null,
+        "reason": "생산 지연과 미공급 물량의 고객 인수 완료 정보가 상충해 방향을 판단하기 어렵습니다."
+      }
+    }
+  ]
+}

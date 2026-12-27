@@ -5,6 +5,7 @@ import {HttpError,request,type Session} from "./connection";
 import {theme} from "./theme";
 import {label,dollars,seconds,parseStudy,trial,budgetInput,scopes,type Scope,type QualityTab} from "./quality-text";
 import {GraphComparison} from "./GraphRead";
+import {Shadow} from "./Shadow";
 
 type Metric={pass:number;total:number;firstPass:number;leaks:number;required:number;supported:number;p95:number|null;costUsd:number|null;calls:number;errors:number;missing:number};
 type Attempt={id:string;arm:string;model?:string;resolvedModel?:string;question?:string;asOf?:string;pass:boolean;error?:string;errors:string[];
@@ -251,7 +252,8 @@ export function Quality({session,tab,onExpired}:{session:Session;tab:QualityTab;
           <Text style={s.muted}>{r.reason}</Text></View>
           {record?.marker===r.marker?record.changes?.map(x=><Text key={x.symbol} style={s.text}>{x.symbol} · {label(x.original)} {x.quantityBefore}주 → {label(x.simulated)} {x.quantityAfter}주 · {x.originalRisk||"—"} → {x.risk||"—"}</Text>):null}
         </View>)}
-      </Box></>:null}
+      </Box>
+      {runs.mode!=="live"&&<Shadow session={session} onExpired={onExpired}/>}</>:null}
     </>:null}
     {jobs?<JobPanel c={c} state={jobs} update={setJobs}/>:null}
     {budgets?<Box title={"일별 AI 비용 · "+budgets.day}>

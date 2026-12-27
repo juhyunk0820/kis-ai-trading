@@ -159,9 +159,11 @@ const qualityView = (() => {
         body=report?panel(report.title,table(["평가 항목","기존 AX","GraphRAG","비고"],
           report.rows.map(r=>[r.name,r.a,r.b,r.note]))+note(report.note)):note("아직 비교 결과가 없습니다.");
       }
-      if (tab==="compare") body=compare(data,scope,recap,run);
+      const shadow=tab==="compare"&&data.mode!=="live"&&typeof shadowView!=="undefined";
+      if (tab==="compare") body=compare(data,scope,recap,run)+(shadow?'<div data-shadow-root></div>':"");
       const inspection=run?result(run,selected,data.questions,data.assignments?.assignments):"";
       content.innerHTML=headline(tabs.find(([id])=>id===tab)[1])+(tab==="compare"?inspection+body:body+inspection);
+      if(shadow)shadowView.mount(content.querySelector("[data-shadow-root]"));
     };
     async function load() {
       if(tab==="graph") data=await api("graph");

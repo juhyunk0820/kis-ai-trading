@@ -21,8 +21,8 @@ function verify(ok:unknown,reason:string):asserts ok{if(!ok)throw new GrantError
 
 // One SQL snapshot, never search today's data for replacements. Only retrieve
 // inputs from the original receipt, not post-decision outcomes or current quotes.
-async function recordings(marker:string|null) {
-  return (await db.query<Recording>(String.raw`WITH plans AS (
+export async function recordings(marker:string|null,c:import('./ontology.ts').Reader=db) {
+  return (await c.query<Recording>(String.raw`WITH plans AS (
     SELECT key AS marker,substring(key,6,2) AS market,right(key,10) AS day FROM worker_state
       WHERE key ~ '^plan-(KR|US)-[0-9]{4}-[0-9]{2}-[0-9]{2}$'
     UNION SELECT marker,market,trading_date::text FROM evaluation_runs
@@ -103,7 +103,8 @@ export function inspectReplay(r:Recording,now=new Date()){
       return {ref:i.ref,symbol:i.symbol,original:old.kind,simulated:risk?'hold':sell?'sell':'buy',
         quantityBefore:old.quantity??0,quantityAfter:risk?0:1,risk,originalRisk:old.blocked??old.gate??null};
     });
-    return {...base,available:true,reason:'보유 시 매도·미보유 시 매수 1주를 가정한 조건 비교',changes};
+    return {...base,available:true,reason:'보유 시 매도·미보유 시 매수 1주를 가정한 조건 비교',changes,
+      priority:out.picks.map(p=>p.ref)};
   }catch(e){
     return {...base,available:false,reason:'재생 불가 · '+(e instanceof GrantError?e.message:'원본 형식 불일치'),changes:[] as Change[]};
   }

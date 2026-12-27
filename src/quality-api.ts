@@ -2,6 +2,7 @@ import { getBudgets,setBudget,BudgetError } from './quality-budget.ts';
 import { approveGrant,cancelGrant,grantState,GrantError } from './quality-grants.ts';
 import { citationDetail } from './quality-citations.ts';
 import { jobState,updateJob } from './quality-jobs.ts';
+import {oversight} from './oversight.ts';
 import { assignmentState,changeAssignment } from './quality-assignment.ts';
 import { executeGrant,simulateReports } from './quality-experiment.ts';
 import { replayList,replayDecision } from './quality-replay.ts';
@@ -50,6 +51,7 @@ export async function storeStudy(value:unknown,preview:boolean){
 export async function qualityApi(path:string,method:string,data:Record<string,unknown>){
   try {
     if(path==='shadow')return ok(await shadowApi(method,data));
+    if(path==='oversight')return method==='GET'?ok(await oversight()):fail(405,'조회 전용입니다.');
     if(/^checks\/\d{1,19}$/.test(path)&&method==='GET')return ok(await citationDetail(path.slice(7)));
     if(path==='jobs'&&method==='GET')return ok(await jobState());
     if(path==='jobs'&&method==='POST')return ok(await updateJob(data));

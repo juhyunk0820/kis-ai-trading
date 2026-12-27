@@ -6,6 +6,7 @@ import {theme} from "./theme";
 import {label,dollars,seconds,parseStudy,trial,budgetInput,scopes,type Scope,type QualityTab} from "./quality-text";
 import {GraphComparison} from "./GraphRead";
 import {Shadow} from "./Shadow";
+import {Oversight} from "./Oversight";
 
 type Metric={pass:number;total:number;firstPass:number;leaks:number;required:number;supported:number;p95:number|null;costUsd:number|null;calls:number;errors:number;missing:number};
 type Attempt={id:string;arm:string;model?:string;resolvedModel?:string;question?:string;asOf?:string;pass:boolean;error?:string;errors:string[];
@@ -255,6 +256,7 @@ export function Quality({session,tab,onExpired}:{session:Session;tab:QualityTab;
       </Box>
       {runs.mode!=="live"&&<Shadow session={session} onExpired={onExpired}/>}</>:null}
     </>:null}
+    {tab==="jobs"&&<Oversight session={session} onExpired={onExpired}/>}
     {jobs?<JobPanel c={c} state={jobs} update={setJobs}/>:null}
     {budgets?<Box title={"일별 AI 비용 · "+budgets.day}>
       <View style={s.row}><Button selected={!experiment} secondary={experiment} onPress={()=>choose(false)}>운영</Button>

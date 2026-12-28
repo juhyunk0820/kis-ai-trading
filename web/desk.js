@@ -35,7 +35,7 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
  function reset(){
    serial++; cache=null; lastAt=null; disconnected=false; listY=0; trend=null;
    step=filter=selected=''; rows=[]; checks=[]; expanded=false; limit=12;
-   for(const id of ['deskMain','deskScope','deskTabs','deskStatus'])put(id,'');
+   for(const id of ['deskMain','deskScope','deskTabs','deskStatus','deskFlow','deskRecent','deskHoldings'])put(id,'');
  }
  function menu(){
    const owner=snapshot?.canManageStrategy;
@@ -43,8 +43,9 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
    byId('menu').innerHTML=menuGroups.map(([name,keys],idx)=>{
      const allowed=keys.filter(k=>!ownerPages.has(k)||owner);
      if(!allowed.length)return '';
-     const here=allowed.includes(page);
-     if(here&&allowed.length>1)tabs=allowed.map(k=>'<button data-page="'+k+'"'+(k===page?' aria-current="page"':'')+'>'+esc(titles[k])+'</button>').join('');
+     const here=allowed.includes(destination);
+     // AX uses its own tabs so pinned conversations, graph drafts and reports share the same room.
+     if(here&&allowed.length>1&&page!=='ax')tabs=allowed.map(k=>'<button data-page="'+k+'"'+(k===destination?' aria-current="page"':'')+'>'+esc(titles[k])+'</button>').join('');
      return '<button data-page="'+allowed[0]+'" aria-label="'+name+'" title="'+name+'"'+(here?' aria-current="page"':'')+'>'+icon(icons[idx])+'<span>'+name+'</span></button>';
    }).join('');
    put('deskTabs',tabs);
@@ -99,7 +100,7 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
    if(r?.decisionRef&&!f.decisionRef)setDeskFocus({...r,asOf:f.asOf});
    const h=r?.balance??(positions.length===1?positions[0]:null);
    const links=(s.canManageStrategy&&s.mode!=='live'?b('proof',deskFocus.decisionRef?'판단 근거와 성과':'해당일 판단 목록'):'')+
-     (r?.orderId?b('order','주문·체결 보기'):'')+b('assets','보유 자산')+inquiryButtons();
+     (r?.orderId?b('order','주문·체결 보기'):'')+b('performance','종목 성과')+b('assets','보유 자산')+inquiryButtons();
    return '<section class="panel ds-analysis"><div><h2>종목 분석 · '+esc(f.name||h?.name||f.symbol)+'</h2>'+
      (r?'<p>'+esc(r.origin+' · '+r.status+(r.orderId?' · 체결 '+amount(r.filled)+' / '+amount(r.quantity):''))+'</p>':
        note(candidates.length?'같은 종목의 기록 '+candidates.length+'건 · 개별 판단을 선택하세요.':'선택한 거래일에 연결된 주문 기록이 없습니다.'))+
@@ -118,14 +119,16 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
    const hdr='<div class="panel-head"><h2>'+esc(f.name||f.symbol)+' · '+esc(f.symbol)+'</h2><small>'+esc(marketName(f.market)+' · '+f.day)+'</small></div>';
    const holding=kv('잔고 조회 시점',at(r?.balance?r.balance.asOf:s.asOf))+kv('최근 보유 수량',holdings?amount(holdings.quantity):'미확인')+
      kv('원화 평가액',holdings?.valueKrw==null?'미확인':krw(holdings.valueKrw));
-   const links='<div class="ds-links">'+b('market','종목 분석')+(page==='journal'?b('assets','보유 자산'):r?.orderId?b('order','주문·체결 보기'):'')+
+   const links='<div class="ds-links">'+b('market','종목 분석')+b('performance','종목 성과')+(page==='journal'?b('assets','보유 자산'):r?.orderId?b('order','주문·체결 보기'):'')+
      (r?.orderId?detailButton('order',r.orderId,'주문 원본·경위'):'')+
      (r?.decisionRef?b('proof','판단 근거'):'')+inquiryButtons()+'</div>';
    const title=page==='journal'?'전체 주문 기록':'계좌 전체';
    const missing=f.orderId?'선택한 주문이 최근 조회 범위를 벗어났습니다.':'연결된 주문을 확인할 수 없습니다.';
    const journal=r?.orderId?(s.journal||[]).filter(j=>j.orderId===r.orderId):[];
    const trace=r?.orderId?'<strong class="ds-'+r.tone+'">'+esc(r.origin+' · '+marketName(r.side)+' · '+r.status)+'</strong>'+
-     note('주문 '+r.orderId+' · 최종 변경 '+at(r.updatedAt))+'<div class="ds-amounts">'+quantities(r)+'</div>':note(missing);
+     note('주문 '+r.orderId+' · 최종 변경 '+at(r.updatedAt))+'<div class="ds-amounts">'+quantities(r)+'</div>'+
+     kv("지정가",Number.isFinite(r.price)?fmt(r.price)+(r.market==="US"?" USD":"원"):"미확인")+
+     '<ol class="ds-timeline">'+[r.origin,r.receipt?"증권사 접수":r.receipt===false?"접수 전":"접수 미확인",r.status].map(t=>'<li>'+esc(t)+'</li>').join("")+'</ol>':note(missing);
    return '<section class="panel ds-ledger">'+hdr+'<div class="ds-pair"><div>'+trace+'</div>'+
      '<div>'+holding+note(r?.balance?r.balance.status+' · '+r.balance.detail:'최근 잔고만으로 개별 주문의 반영 여부를 확정할 수 없습니다.')+'</div></div>'+
      (page==='journal'&&journal.length?'<details><summary>해당 주문의 기록 '+journal.length+'건</summary>'+
@@ -151,6 +154,10 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
    window.scrollTo(0,0);
  }
  function scope(s){
+   if(['portfolio','compare','profitCalendar'].includes(page) && deskHistory.length){
+     const label=esc(titles[deskHistory.at(-1).page]+' 돌아가기');
+     return '<button type="button" class="ds-return" data-desk="back" aria-label="'+label+'" title="'+label+'">'+icon('back')+'</button>';
+   }
    if(!deskFocus?.day||page==='home'||page==='checks'||page==='notices')return '';
    const prior=deskHistory.at(-1);
    const dest=prior?esc(titles[prior.page]+' 돌아가기'):'';
@@ -177,11 +184,18 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
    });
    return cache.entries;
  }
- function monitor(m) {
+ function monitor(m,tabs,order) {
    const p=m.progress;
-   if(!p)return legacyAutomationSummary(m);
+   const top='<div class="panel-head"><h2>장전 AI 자동매매</h2><div class="ds-tabs">'+tabs+'</div></div>'+
+     '<div class="ds-date"><strong>'+esc(m.phase)+'</strong><span>'+esc(m.day)+' '+(m.market==='US'?'ET':'KST')+' · AX 지시 제외</span></div>';
+   if(!p)return '<section class="panel ds-flow">'+top+legacyAutomationSummary(m)+'</section>';
    const steps=p.steps, current=steps.find(x=>x.key===step)||steps.find(x=>['attention','running','held'].includes(x.tone))||steps.at(-1);
-   return '<section class="panel ds-flow"><div class="panel-head"><h2>장전 AI 자동매매</h2><small>'+esc(m.phase)+' · AX 지시 제외</small></div>'+
+   const fill=order?.filled;
+   const progress=order?'<button type="button" class="ds-fill" data-desk="record:'+esc(order.orderId)+'"><span><strong>'+esc(order.name||order.symbol)+'</strong><small>'+esc(order.status)+'</small></span>'+
+     '<b>'+esc(amount(order.quantity)+' 중 '+amount(fill)+' 체결')+'</b>'+
+     (Number.isFinite(fill)&&order.quantity>0?'<progress aria-label="체결 비율" max="'+esc(order.quantity)+'" value="'+esc(fill)+'"></progress>':'')+
+     '<span><small>'+esc(order.orderId)+'</small>주문 상세 ›</span></button>':'';
+   return '<section class="panel ds-flow">'+top+
      '<div class="ds-steps">'+steps.map((x,i)=>b('step:'+x.key,'<i>'+(x.tone==='done'?icon('check'):i+1)+'</i><span>'+esc(x.label)+'</span><b>'+esc(x.status)+'</b>',x.tone+(current===x?' chosen':''))).join('')+'</div>'+
      (current?'<div class="ds-desc"><b>'+esc(current.label)+'</b> '+esc(current.detail||current.status)+' <small>'+esc(current.at?clock(current.at):'')+'</small>'+
        (snapshot.canManageStrategy&&snapshot.mode!=='live'&&['selection','model'].includes(current.key)?b('day','거래일 판단 목록'):'')+
@@ -189,7 +203,7 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
        (current.key==='power'&&m.market==='US'&&snapshot.automation.usBuyingPower?b('power','구매력 내역'):'')+
        (['order','fill'].includes(current.key)?b('timeline','주문·체결 보기'):'')+
        '</div>':'')+
-     '<details id="dsSchedule"'+(byId('dsSchedule')?.open?' open':'')+'><summary>'+esc(p.headline)+' · 일정 및 전체 단계</summary>'+note(m.schedule)+automationTimeline(p)+'</details></section>';
+     progress+'<details id="dsSchedule"'+(byId('dsSchedule')?.open?' open':'')+'><summary>'+esc(p.headline)+' · 일정 및 전체 단계</summary>'+note(m.schedule)+automationTimeline(p)+'</details></section>';
  }
  function quote(s,r){
    const currency=r.market==='KR'?'KRW':'USD';
@@ -252,7 +266,7 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
  function home(s) {
    const sessions=s.automation?.markets||[];
    const m=sessions.find(x=>x.market===deskFocus?.market)||sessions.find(x=>/정규장|거래 중|장전/.test(x.phase))||sessions[0];
-   if(!m)return note('시장별 운용 기록을 기다리고 있습니다.');
+   if(!m){put('deskFlow',note('시장별 운용 기록을 기다리고 있습니다.'));return '';}
    if(!deskFocus||deskFocus.market!==m.market||deskFocus.day!==m.day){
      setDeskFocus({market:m.market,day:m.day});selected=filter=step='';limit=12;expanded=false;
    }
@@ -264,17 +278,18 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
    if(r)limit=Math.max(limit,visible.indexOf(r)+1);
    selected=r?.key||'';
    setDeskFocus(r||{market:m.market,day:m.day});
-   const tabs=sessions.map(x=>b('session:'+x.market,marketName(x.market)+' · '+esc(x.phase),m===x?'selected':'')).join('');
+   const tabs=sessions.map(x=>b('session:'+x.market,marketName(x.market),m===x?'selected':'')).join('');
    const warning=cache?.failed?'당시 판단 조회 실패 · 주문과 후보 기록만 표시합니다.':cache?.missing?'장전 판단 원본 미확인 · 주문과 후보 기록을 구분해 표시합니다.':'';
    const filters=['',...new Set(rows.map(x=>x.origin))].map(x=>b('filter:'+x,esc(x||'전체'),filter===x?'selected':'')).join('');
-   const main='<div class="ds-main">'+(s.canManageStrategy?checkList(false):'')+monitor(m)+
+   const automated=rows.find(x=>x.orderId && x.origin==='장전 AI');
+   put('deskFlow',monitor(m,tabs,automated));
+   const main='<div class="ds-main">'+(s.canManageStrategy?checkList(false):'')+
      '<section class="panel ds-table"><div class="panel-head"><h2>종목별 운용 현황 · '+visible.length+'</h2><div class="ds-tabs">'+filters+'</div></div>'+
      (warning?note(warning):'')+
      (visible.length?'<div class="ds-line ds-caption"><span>종목</span><span>최근 시세</span><span>판단 · 출처</span><span>상태</span></div>'+
        visible.slice(0,limit).map(x=>rowView(s,x)).join('')+(visible.length>limit?b('more','더 보기'):''):note(cache?.pending?'판단 자료 조회 중':'이 범위에 확인된 기록이 없습니다.'))+
      note('최근 주문 200건과 후보 100건 범위 · '+m.day+' 현지 거래일')+'</section></div>';
-   return '<div class="ds-date"><div class="ds-tabs">'+tabs+'</div><span>'+esc(m.day)+' '+(m.market==='US'?'ET':'KST')+'</span></div>'+
-     '<div class="ds-layout'+(expanded?' expanded':'')+'">'+main+detail(s,r)+'</div>';
+   return '<div class="ds-layout'+(expanded?' expanded':'')+'">'+main+detail(s,r)+'</div>';
  }
  function matches(r){
    const f=deskFocus;
@@ -284,10 +299,9 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
  function draw(s){
    status(s);
    checks=s.canManageStrategy?deskCore.checkItems(s):[];
-   if(page==='markets')byId('marketIndices').hidden=!!deskFocus?.symbol;
    put('deskScope',scope(s));
    put('deskMain',page==='home'?home(s):page==='checks'?operations(s):
-     page==='markets'?analysis(s):['journal','assets','portfolio'].includes(page)?orderPage(s):'');
+     page==='markets'?analysis(s):['journal','assets'].includes(page)?orderPage(s):'');
  }
  function click(action){
    if(!snapshot)return;
@@ -326,6 +340,7 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
      draw(snapshot);
      return;
    }else if(key==='market'&&r?.symbol)return jump('markets');
+   else if(key==='performance'&&r?.symbol)return jump('portfolio');
    else if(key==='timeline'||key==='order'&&r?.orderId)return jump('journal');
    else if(key==='record')return chooseOrder(arg);
    else if(key==='assets')return jump('assets');
@@ -343,6 +358,6 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
    const el=e.target.closest('[data-desk]'); if(el)click(el.dataset.desk);
  });
  let listY=0;
- return {draw,menu,orderSelect,instrument,reset,pageChanged(){expanded=false;},received(){lastAt=new Date().toISOString();disconnected=false;},
+ return {draw,menu,orderSelect,instrument,put,reset,pageChanged(){expanded=false;},received(){lastAt=new Date().toISOString();disconnected=false;},
    disconnected(){disconnected=true;if(snapshot)status(snapshot)}};
 })();

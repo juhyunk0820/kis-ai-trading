@@ -7,7 +7,7 @@ import { checkText, groupByKind, hitText, periods, pointText, recordText, type S
 
 // 시장 신호 · 신호 성적표, matching web/signals.js. Signals here never place orders.
 const tone = (v: number | null | undefined) => (v == null || v === 0 ? theme.text : v > 0 ? theme.up : theme.down);
-export function MarketSignals({ tab, call, onChart }: { tab: "market" | "score"; call: <T>(path: string) => Promise<T>; onChart: () => void }) {
+export function MarketSignals({ tab, call, onChart }: { tab: "market" | "score"; call: <T>(path: string) => Promise<T>; onChart: (market:"KR"|"US",symbol:string,name:string) => void }) {
   const [market, setMarket] = useState<"KR" | "US">("KR");
   const [kind, setKind] = useState("");
   const [period, setPeriod] = useState("1y");
@@ -82,7 +82,7 @@ export function MarketSignals({ tab, call, onChart }: { tab: "market" | "score";
                   <Text style={[s.text, s.name]}>{x.name} <Text style={s.muted}>{x.symbol}</Text>{x.held ? <Text style={s.held}> 보유</Text> : null}</Text>
                   <Text style={[s.text, s.close]}>{money(x.close, day.market)}</Text>
                   <View style={s.checks}>{x.checks.map((c, i) => <Text key={i} style={s.check}>{checkText(c)}</Text>)}</View>
-                  <Button secondary onPress={onChart}>차트</Button>
+                  <Button secondary onPress={()=>onChart(day.market,x.symbol,x.name)}>차트</Button>
                 </View>))}
               {!kind && list.length > shown.length ? <View style={s.row}><Button secondary onPress={() => setKind(key)}>{(k?.label ?? key) + " " + num(day.counts[key], 0) + "종목 모두 보기"}</Button></View> : null}
             </View>

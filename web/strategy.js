@@ -45,7 +45,8 @@ const strategyEditor = (() => {
       '<label><span>' + labels[key] + '<small>' + descriptions[key] + '</small></span>' +
       '<input type="number" min="0" max="100" required step="1" name="weight_' + key +
       '" aria-label="' + labels[key] + ' 가중치" value="' + esc(value.weights[key]) + '">' +
-      '<progress max="100" aria-hidden="true"></progress><output aria-label="' + labels[key] + ' 반영 비율"></output></label>',
+      '<input type="range" min="0" max="100" step="1" data-slider="'+key+'" aria-label="'+labels[key]+' 가중치 조절">'+
+      '<output aria-label="' + labels[key] + ' 반영 비율"></output></label>',
     ).join("");
     for (const key of ["lookback", "newsDays"]) form.elements.namedItem(key).value = value[key];
     showWeights();
@@ -59,7 +60,7 @@ const strategyEditor = (() => {
   }
   function showWeights() {
     scoring.hidden = scoring.disabled = form.elements.namedItem("ranking").value !== "weighted";
-    const inputs = [...weightsBox.querySelectorAll("input")];
+    const inputs = [...weightsBox.querySelectorAll('input[type=number]')];
     inputs[0].setCustomValidity("");
     if (scoring.hidden) return;
     const sum = inputs.reduce((total, el) => total + el.valueAsNumber, 0);
@@ -69,7 +70,7 @@ const strategyEditor = (() => {
     if (valid) inputs[0].setCustomValidity(error);
     inputs.forEach(el => {
       const ratio = error ? 0 : el.valueAsNumber / sum * 100;
-      el.parentElement.querySelector("progress").value = ratio;
+      el.parentElement.querySelector("input[type=range]").value = el.value;
       el.parentElement.querySelector("output").textContent = error ? "—" : ratio ? fmt(+ratio.toFixed(1)) + "%" : "제외";
     });
     scoreStatus.dataset.error = String(!!error);
@@ -327,6 +328,7 @@ const strategyEditor = (() => {
     edited();
   });
   form.addEventListener("input", (event) => {
+    if(event.target.dataset.slider)form.elements.namedItem("weight_"+event.target.dataset.slider).value=event.target.value;
     event.target.setCustomValidity("");
     edited();
   });

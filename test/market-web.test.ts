@@ -6,6 +6,29 @@ import { runInNewContext } from 'node:vm';
 const web=(name:string)=>readFileSync(new URL('../web/'+name,import.meta.url),'utf8');
 const tick=()=>new Promise<void>(resolve=>setImmediate(resolve));
 
+test('주요 지수는 같은 거래일의 서로 다른 관측만 연결하고 재로그인 때 그래프와 캐시를 지운다',()=>{
+  const tape={_tapeKeys:'KR:KOSPI',_run:'old'};
+  const detail={_markup:'old',open:true};
+  const view=runInNewContext(web('tape.js')+'\ntapeView',{
+    byId:(key:string)=>key==='tape'?tape:detail,
+    document:{addEventListener(){}},matchMedia:()=>({matches:false}),
+    esc:String,fmt:String,percent:String,clock:String,note:String,
+  });
+  const draw=(day:string,time:string,price=3000)=>view.indices({items:[
+    {kind:'stock',market:'KR',symbol:'005930',name:'종목'},
+    {kind:'index',market:'KR',symbol:'KOSPI',name:'코스피',sourceDay:day,sourceTime:day+'T'+time+':00Z',price},
+  ]});
+  assert.doesNotMatch(draw('2026-12-28','00:10'),/polyline|종목/);
+  assert.doesNotMatch(draw('2026-12-28','00:10'),/polyline/);
+  assert.doesNotMatch(draw('2026-12-28','00:09'),/polyline/);
+  assert.match(draw('2026-12-28','00:11',3001),/최근 2건/);
+  assert.doesNotMatch(draw('2026-12-29','00:00'),/polyline/);
+  view.reset();
+  assert.deepEqual(tape,{_tapeKeys:'',_run:''});
+  assert.deepEqual(detail,{_markup:'',open:false});
+  assert.doesNotMatch(draw('2026-12-29','00:01'),/polyline/);
+});
+
 test('종목 변경, 검색 수정, 로그아웃 뒤에 이전 응답이 선택과 설명을 바꾸지 않는다',async()=>{
   const nodes=new Map<string,ReturnType<typeof node>>();
   const listeners:Record<string,(e:unknown)=>Promise<void>>={};

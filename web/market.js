@@ -33,11 +33,13 @@ const marketView = (() => {
   function listPanel(s) {
     const rows = stocks(s), start = Math.min(resultPage, Math.max(0,Math.ceil(rows.length/12)-1))*12;
     const visible = rows.slice(start,start+12);
-    const content = visible.length ? dataRows(["종목","최근 시세","수신 방식","기준·수신 시각"],visible.map(x=>{
+    const content = visible.length ? visible.map(x=>{
       const q=x.quote;
-      return [ticker(x.symbol,x.name)+'<small class="market-code">'+esc(x.symbol)+'</small>',
-        esc(q?fmt(q.price)+' '+q.currency:'—'),esc(q?.quality??'—'),esc(q?quoteTimes(q):'—')];
-    })) : note(matches ? "일치하는 종목이 없습니다." : "보유·후보·시세 종목이 없습니다. 위에서 종목명 또는 코드를 검색하세요.");
+      const source=q?quoteTimes(q):"최근 시세 미수신";
+      return '<button type="button" class="ds-stock" data-market-symbol="'+esc(x.symbol)+'" aria-pressed="'+(x.symbol===selected)+'">'+
+        '<span>'+esc(x.name)+'<small>'+esc(x.symbol)+'</small></span><span>'+esc(q?fmt(q.price)+' '+q.currency:'—')+
+        '<small>'+esc(q?.quality??'—')+'</small></span><small>'+esc(source)+'</small></button>';
+    }).join("") : note(matches ? "일치하는 종목이 없습니다." : "보유·후보·시세 종목이 없습니다. 위에서 종목명 또는 코드를 검색하세요.");
     return panel(matches ? marketName(market)+" 종목 검색 결과" : marketName(market)+" 보유·후보·시세 종목",content+
       (rows.length>12 ? '<div class="controls market-pagination"><button type="button" data-market-step="-1"'+(start?'':' disabled')+
       '>이전</button><small>'+esc((start+1)+'–'+(start+visible.length)+' / '+rows.length)+'</small><button type="button" data-market-step="1"'+
@@ -105,15 +107,16 @@ const marketView = (() => {
       dataRows(["사업연도","매출","영업이익","순이익","자산","부채","자본"],st.years.map(y=>[String(y.year),bigMoney(y.revenue,st.unit),bigMoney(y.operatingIncome,st.unit),bigMoney(y.netIncome,st.unit),bigMoney(y.assets,st.unit),bigMoney(y.liabilities,st.unit),bigMoney(y.equity,st.unit)]))+
       note(st.source+" · "+st.basis+" · 수집 "+clock(health.fetchedAt));
   }
-  function sourcesMarkup() {
+  function sourcesMarkup(financial=false) {
     if (!sources) return note("공식 공시·재무자료 조회 중");
     const metrics=sources.metrics?.length ? dataRows(["항목","금액"],sources.metrics.map(x=>[esc(x.label),esc(x.value)]))+
       note((sources.period||"")+" 기준 · "+(sources.unit||"")):"";
     const news=(sources.news||[]).map(x=>({...x,date:x.date?.slice(0,10)}));
-    return (news.length ? '<h4>관련 기사</h4>'+sourceLinks(news)+'<small>SBHNews · 기사 제목 원문 · '+
+    if(!financial)return (news.length ? '<h4>관련 기사</h4>'+sourceLinks(news)+'<small>SBHNews · 기사 제목 원문 · '+
       external({title:"CC BY 4.0",url:"https://creativecommons.org/licenses/by/4.0/"})+'</small>' : "")+
       '<h4>최근 공시</h4>'+(sourceLinks(sources.filings)||note("확인된 회사별 공시 목록이 없습니다."))+
-      '<h4>재무제표</h4>'+metrics+sourceLinks(sources.statements)+(sources.source?note(sources.source):"")+
+      (sources.notice?note(sources.notice):"")+sourceLinks(sources.links);
+    return '<h4>재무제표</h4>'+metrics+sourceLinks(sources.statements)+(sources.source?note(sources.source):"")+
       (sources.notice?note(sources.notice):"")+sourceLinks(sources.links);
   }
   function drawDetail(s) {
@@ -122,9 +125,12 @@ const marketView = (() => {
     if(root.dataset.symbol!==selected){
       root.dataset.symbol=selected;
       root.innerHTML='<section class="panel"><div class="panel-head"><h2 id="marketStockTitle"></h2><div class="controls"><span id="marketWatch"></span><button type="button" data-market-close>상세 닫기</button></div></div>'+
-        '<div id="marketStockSummary"></div><div class="market-prices"><div class="market-chart">'+chartShell()+'</div>'+
-        '<div class="market-orderbook"><div class="panel-head"><h4>호가</h4><button type="button" data-book-refresh>호가 새로고침</button></div>'+
-        '<div id="marketBook"></div></div></div><div id="marketSources"></div><div id="marketHealth"></div></section>';
+        '<div id="marketStockSummary"></div><div class="market-chart">'+chartShell()+'</div></section>'+
+        '<section class="panel"><div class="panel-head"><h2>종목 정보</h2><div class="controls" role="group" aria-label="종목 정보">'+
+        '<button data-stock-tab="marketDepth" aria-pressed="true">호가</button><button data-stock-tab="marketSources" aria-pressed="false">뉴스·공시</button>'+
+        '<button data-stock-tab="marketFinancial" aria-pressed="false">재무제표</button></div></div>'+
+        '<div id="marketDepth" class="market-orderbook"><div class="panel-head"><h4>호가</h4><button type="button" data-book-refresh>호가 새로고침</button></div>'+
+        '<div id="marketBook"></div></div><div id="marketSources" hidden></div><div id="marketFinancial" hidden><div id="marketStatements"></div><div id="marketHealth"></div></div></section>';
       mountChart();
     }
     const current=s.quotes.find(q=>q.market===market && q.symbol===selected && q.currency!=="POINT");
@@ -134,6 +140,7 @@ const marketView = (() => {
       (q?note(q.quality+" · "+quoteTimes(q)):"")+(detailMessage?note(detailMessage):""));
     patch("marketWatch",watchButton()+(typeof ontologyView==="undefined"?"":ontologyView.stock(s,market,selected)));
     showChart();patch("marketBook",bookMarkup());patch("marketHealth",healthMarkup());patch("marketSources",sourcesMarkup());
+    patch("marketStatements",sourcesMarkup(true));
     const phase=marketIsOpen();
     if(phase!==chartPhase){chartPhase=phase;if(phase && !document.hidden)void bookWatch?.refresh();}
   }
@@ -248,7 +255,12 @@ const marketView = (() => {
   });
   document.addEventListener("click",e=>{
     const el=e.target.closest("button"); if(page!=="markets" || !el)return;
-    if(el.dataset.stockMarket) {
+    if(el.dataset.stockTab) {
+      for (const button of byId("marketSelected").querySelectorAll("[data-stock-tab]")) {
+        button.setAttribute("aria-pressed", String(button===el));
+        byId(button.dataset.stockTab).hidden=button!==el;
+      }
+    } else if(el.dataset.stockMarket) {
       if(market===el.dataset.stockMarket)return;
       leave();market=el.dataset.stockMarket;search="";matches=null;resultPage=0;candidateCount=6;byId("marketTerm").value="";
       unified.instrument(market,null);refreshView();

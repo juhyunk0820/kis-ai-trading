@@ -11,6 +11,28 @@ export const groups = [
 ];
 export const ownerIds = ["evaluations","signals","watchlist","strategy","recommended","lab","library","aiops","checks"];
 
+// The original 20 screens own their data and actions. The clients use these
+// destinations for exact subviews without duplicating a report or an approval.
+export const integratedGroups = [
+  groups[0], groups[1],
+  [groups[2][0], ["judgments","evaluations","signals","statements"]],
+  groups[3],
+  [groups[4][0], ["portfolio","compare","profitCalendar","assets","aiPerformance"]],
+  [groups[5][0], ["ax","reports","evidence","preview"]],
+  groups[6], groups[7]
+];
+export const integratedOwnerIds = [...ownerIds,"judgments","statements","aiPerformance","evidence","preview"];
+export function integratedTabs(owner,mode) {
+  // Keep group indices for icons. Clients omit groups with no visible keys.
+  const research = mode === "paper" || mode === "fixture";
+  return integratedGroups.map(([name,keys])=>[name,keys.filter(key=>{
+    if (integratedOwnerIds.includes(key) && owner !== true) return false;
+    if (key === "statements") return mode === "paper";
+    if (["aiPerformance","evidence","preview"].includes(key)) return research;
+    return true;
+  })]);
+}
+
 // A different order for the same symbol must not inherit evidence or approval state.
 export function selectFocus(previous, next) {
   const clean = {market:next.market, day:next.day};

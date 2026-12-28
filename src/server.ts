@@ -31,6 +31,7 @@ import {startOntology} from './ontology-worker.ts';
 import {ontologyApi,ontologyRoutes} from './ontology-api.ts';
 import { credentials, demoEnabled, mode, port, secAgentOf } from './config.ts';
 import { audit } from './snapshot.ts';
+import { periodPerformance } from './period-performance.ts';
 import { dropSharedSnapshot, resetFingerprint, sharedSnapshot, snapshotChanged } from './snapshot-feed.ts';
 import { tickQualityJobs } from './quality-jobs.ts';
 import { qualityApi } from './quality-api.ts';
@@ -147,6 +148,9 @@ webAssets.add('/desk-core.js');
 webAssets.add('/desk-model.js');
 webAssets.add('/desk.js');
 webAssets.add('/desk.css');
+for (const file of ['integrated.css','performance.css','performance.js','performance-model.js','performance-frame.html','performance-frame.js']) {
+  webAssets.add('/'+file);
+}
 webAssets.add('/ontology.js');
 webAssets.add('/ontology.css');
 webAssets.add('/graph.js');
@@ -296,6 +300,15 @@ const server = http.createServer(async (req, res) => {
         const result=evaluationPage(await currentEvaluation(),path,new URL(req.url!,'http://localhost').searchParams);
         return reply(res,result.status,result.body);
       } catch { return reply(res,503,{error:'검증된 평가본을 준비하고 있습니다. 잠시 후 다시 조회해 주세요.'}); }
+    }
+    if (path === '/api/performance' && method === 'GET') {
+      if (mode !== 'fixture' && !authorized(token, 'owner')) return reply(res, 403, {error:'오너 로그인이 필요합니다.'});
+      const report = await transaction(async c => {
+        await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        await c.query("SET LOCAL statement_timeout = '10s'");
+        return periodPerformance(c, new Date());
+      });
+      return reply(res, 200, report);
     }
     if (path === '/api/snapshot' && method === 'GET')
       return reply(res, 200, { ...(await sharedSnapshot()), canManageStrategy: authorized(token, 'owner') });

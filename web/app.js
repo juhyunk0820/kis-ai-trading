@@ -2,7 +2,10 @@
 const byId = (id) => document.getElementById(id);
 const titles = {
   home: "운용 데스크",
-  portfolio: "포트폴리오",
+  portfolio: "성과 분석",
+  compare: "종목 비교",
+  profitCalendar: "손익 캘린더",
+  aiPerformance: "AI 성과",
   assets: "보유 자산",
   markets: "시장·후보",
   gurus: "구루 포트폴리오",
@@ -15,7 +18,12 @@ const titles = {
   library: "전략 보관함",
   strategy: "전략 설정",
   journal: "거래 일지",
-  evaluations: "AI 판단 평가",
+  evaluations: "성과 집계",
+  judgments: "판단 추적",
+  statements: "일별 명세",
+  reports: "보고서 보관함",
+  evidence: "근거 추적",
+  preview: "보고서 미리보기",
   ax: "AX·보고서",
   account: "운영·계좌",
   aiops: "AI 운영",
@@ -303,6 +311,13 @@ function signOut() {
   session = "";
   snapshot = null;
   clearDeskState();
+  if(typeof tapeView!=="undefined")tapeView.reset();
+  performanceScreen?.reset();
+  activePerformance = null;
+  performanceFocus = null;
+  destination = "home";
+  journalFilter="";
+  for (const id of ["performance","deskEquity","deskIndices","deskFlow"]) byId(id)?.replaceChildren();
   strategyEditor.reset();
   labView.reset();
   signalsView.reset();
@@ -520,6 +535,12 @@ async function refresh() {
   }
 }
 let deskCore, menuGroups = [], ownerPages = new Set(), ownSection = new Set();
+let journalFilter="";
+const orderOrigin=o=>o.origin==="owner_chat"?"AX 대화":o.origin==="signal"?"직접 시그널":o.source==="adopted"?"채택 전략":o.source==="preopen"?"장전 AI":"기타";
+let performanceScreen, activePerformance=null, performanceFocus=null, destination="home";
+const performancePages=["portfolio","compare","profitCalendar"];
+const evaluationTabs={judgments:"trace",evaluations:"stats",statements:"nav",aiPerformance:"cohorts"};
+const chatTabs={ax:"chat",reports:"reports",evidence:"graph",preview:"preview"};
 let deskFocus = null, deskHistory = [];
 function clearDeskState(){
   unified.reset();
@@ -530,26 +551,72 @@ function setDeskFocus(next) {
   deskFocus = deskCore.selectFocus(deskFocus, next);
 }
 function drawMenu() {
+  menuGroups = deskCore.integratedTabs(snapshot?.canManageStrategy, snapshot?.mode);
   unified.menu();
+}
+function openRelated(to,focus) {
+  const target = ({statement:"statements",strategyPerformance:"aiPerformance"})[to] || to;
+  if (!menuGroups.some(([,keys])=>keys.includes(target))) return;
+  const current=snapshot.automation?.markets.find(m=>m.market===focus?.market);
+  if(focus?.symbol && current) setDeskFocus({...focus,day:focus.day || current.day});
+  else deskFocus=null;
+  navigate(target,false,focus);
+  if(target==="markets" && focus?.symbol) marketView.show(focus.market,focus.symbol);
+  window.scrollTo(0,0);
+}
+function renderPerformance(s) {
+  if(page!=="home" && !performancePages.includes(page)) return;
+  if(activePerformance===page) return performanceScreen.sync(s);
+  activePerformance=page;
+  const options={owner:s.canManageStrategy===true, navigate:openRelated,request};
+  if(page==="home") return performanceScreen.home(byId("deskEquity"),s,{...options,focus:{symbol:""}});
+  performanceScreen.open({tab:page,focus:performanceFocus,snapshot:s,...options,range:({market,symbol})=>{
+    performanceFocus=symbol?{market,symbol}:null;
+  }});
 }
 /** What the owner is looking at, sent with questions from the floating AX panel. */
 function screenContext() {
-  const symbol = page === "markets" ? marketView.focus() : null;
-  return { page, title: titles[page], ...(symbol || {}) };
+  const symbol = page === "markets" ? marketView.focus() :
+    performancePages.includes(page) && performanceFocus?.symbol ? performanceFocus : null;
+  return { page: performancePages.includes(page)?"portfolio":page, title: titles[destination], ...(symbol || {}) };
 }
-function navigate(to, review = false) {
+function navigate(to, review = false, focus = null) {
   if(to==="notices") return details("notices");
+  if(review && to==="evaluations") to="statements";
   if (!Object.hasOwn(titles, to) || (ownerPages.has(to) && snapshot?.canManageStrategy !== true)) return;
+  if (snapshot && !menuGroups.some(([,keys])=>keys.includes(to))) return;
+  destination=to;
+  const group=menuGroups.find(([,keys])=>keys.includes(to));
+  if(Object.hasOwn(chatTabs,to)) to="ax";
+  if(Object.hasOwn(evaluationTabs,to)) to="evaluations";
+  if(performancePages.includes(to)){
+    const selection=focus?.symbol?focus:deskFocus;
+    performanceFocus=selection?.symbol?{market:selection.market,symbol:selection.symbol}:
+      performancePages.includes(page)?null:{symbol:""};
+    deskFocus=null;
+  }
+  if(activePerformance) {
+    performanceScreen.leave();
+    activePerformance=null;
+  }
   if (page === "markets" && to !== page) marketView.leave();
+  if (page === "home" && to !== page) {
+    for (const id of ["deskFlow","deskHoldings","deskRecent"]) byId(id).replaceChildren();
+  }
   if (page === "ax" && to !== page) graphView.leave();
   if (page === "evaluations" && to !== page) evaluationView.reset();
+  if (page !== "journal" && to === "journal")journalFilter="";
   page = to;
+  byId("desk").dataset.page=destination;
+  byId("deskOverview").hidden=page!=="home";
+  byId("deskIndices").hidden=page!=="home" && page!=="markets";
+  byId("performance").hidden=!performancePages.includes(page);
   unified.pageChanged();
-  byId("marketIndices").hidden = page !== "markets";
+  byId("marketStrip").hidden = page !== "markets";
   byId("archive").hidden = page !== "ax";
   byId("chatPage").hidden = page !== "ax";
   axDock.page(page);
-  byId("heading").textContent = page==="journal"?"주문·체결":page==="evaluations"?"AI 판단":titles[page];
+  byId("heading").textContent = group?.[0] || titles[page];
   drawMenu();
   byId("strategy").hidden = page !== "strategy";
   byId("lab").hidden = page !== "lab" && page !== "library";
@@ -572,7 +639,8 @@ function navigate(to, review = false) {
   if (page === "disclosures") disclosuresView.open();
   if (page === "calendar") calendarView.open();
   if (page === "aiops") aiOpsView.open();
-  if (page === "evaluations") review ? evaluationView.openReview() : evaluationView.open();
+  if (page === "evaluations") evaluationView.openTab(evaluationTabs[destination]);
+  if (page === "ax") chatView.selectTab(chatTabs[destination]);
   drawData();
   drawActions();
 }
@@ -625,12 +693,18 @@ function allocationContent(s,compact) {
   const selector=switchCurrency?'<div class="allocation-currencies" role="group" aria-label="자산 표시 통화">'+groups.map(g=>
     '<button type="button" data-asset-currency="'+esc(g.currency)+'" aria-pressed="'+(g===active)+'">'+esc(g.currency)+'</button>').join("")+'</div>':"";
   const renderGroup=g=>{
+    const stocksById=new Map(g.items.filter(i=>i.kind==="stock").map(i=>[i.id,i]));
+    const name=r=>{
+      const item=stocksById.get(r.id);
+      if(!item?.market || !item.symbol)return esc(r.label);
+      return '<button type="button" class="ds-symbol" title="종목 성과 분석" data-asset-market="'+esc(item.market)+'" data-asset-symbol="'+esc(item.symbol)+'">'+esc(r.label)+' ›</button>';
+    };
     const v=assetDisplay.groupView(g,compact),stocks=g.items.filter(i=>i.kind==="stock").length;
     const ring=v.svg?'<div class="allocation-ring" role="img" aria-label="'+esc(g.label+'에서 예수금 비중 '+v.cashWeight)+'">'+
       v.svg+'<div class="allocation-ring-label" aria-hidden="true"><small>예수금</small><strong>'+esc(v.cashWeight)+'</strong></div></div>':"";
     const table=v.rows.length?'<table class="allocation-table"><thead><tr><th scope="col">자산 · 수량</th><th scope="col">평가액</th><th scope="col">비중</th></tr></thead><tbody>'+
       v.rows.map(r=>'<tr><th scope="row"><div class="allocation-key"><svg width="9" height="9" aria-hidden="true" viewBox="0 0 9 9"><circle cx="4.5" cy="4.5" r="4" fill="'+r.color+'"/></svg><span>'+
-        esc(r.label)+(r.detail?'<small>'+esc(r.detail)+'</small>':'')+'</span></div></th><td>'+esc(r.value)+'</td><td>'+esc(r.weight)+'</td></tr>').join("")+'</tbody></table>':"";
+        name(r)+(r.detail?'<small>'+esc(r.detail)+'</small>':'')+'</span></div></th><td>'+esc(r.value)+'</td><td>'+esc(r.weight)+'</td></tr>').join("")+'</tbody></table>':"";
     return '<section class="allocation-group"><div class="allocation-summary"><div><h3>'+esc(g.label)+'</h3><p>'+
       esc(compact && stocks>5 ? '평가액 상위 5종목 · 전체 '+stocks+'종목' : '보유 '+stocks+'종목')+'</p></div><div class="allocation-total"><small>합계</small><strong>'+
       esc(v.total)+'</strong></div></div>'+(v.status?'<p class="allocation-status">'+esc(v.status)+'</p>':'')+
@@ -639,50 +713,26 @@ function allocationContent(s,compact) {
   return '<div class="allocation">'+selector+(switchCurrency?[active]:groups).map(renderGroup).join("")+
     (allocation.notice?'<p class="allocation-note">'+esc(allocation.notice)+'</p>':'')+'</div>';
 }
-// 홈 카드: 웹과 Windows 앱이 같은 다섯 장을 같은 이름으로 보여 준다 (평가액, 최근 주문, 운용 상태, 보유 자산, 최근 매매 일지).
-// 배치는 style.css의 .home-grid가 화면 폭에 따라 1·2·3열로 바꾼다.
 const orderName = (o) => (o.name ? o.name + " · " + o.symbol : o.symbol);
-function homeValueCard(s) {
-  const hv = s.homeValue || { krw: s.navKrw, basis: s.navKrw == null ? null : "nav" };
-  const hasReturn = s.returnPct != null;
-  return panel(
-    "원화 환산 평가액",
-    '<div class="metric">' + esc(hv.krw == null ? "자료 대기" : krw(hv.krw)) + "</div>" +
-      (hv.basis === "assets" ? '<p class="metric-note">계좌 순자산 자료가 없어 보유 자산 합계로 표시합니다.</p>' : "") +
-      (hasReturn
-        ? '<p class="' + (s.returnPct < 0 ? "loss" : "gain") + '">' + esc(percent(s.returnPct)) + " 기간 수익률</p>" + chart(s.history, "valueKrw", krw)
-        : '<p class="metric-note">기간 수익률 계산에는 연속된 증권사 순자산 기록과 기간별 순입출금 확인이 필요합니다.</p>'),
-    go("portfolio", "포트폴리오"),
-  );
-}
 function recentOrders(s, n) {
   const list = (s.orders || []).slice(0, n);
-  return list.length
-    ? list.map((o) => row(orderName(o) + " · " + (labels[o.side] || o.side),
-        (o.orderClass === "autonomous" ? "자율 · " : "지시 · ") + sourcePrefix(o) + fmt(o.quantity) + "주 · 체결 " + fmt(o.filled) + "주",
-        states[o.status] || o.status)).join("")
-    : note("접수된 주문이 없습니다.");
+  if(!list.length) return note("접수된 주문이 없습니다.");
+  return list.map(o=>{
+    const state=deskCore.execution(o);
+    const filled=Number.isFinite(o.filled) && state.status!=="결과 미확인" ? fmt(o.filled) : "미확인";
+    const price=Number.isFinite(o.price) ? fmt(o.price) + (o.market==="US"?" USD":"원") : "가격 미확인";
+    return '<button type="button" class="ds-recent" aria-pressed="'+(page==="journal" && deskFocus?.orderId===o.id)+'" data-desk="record:'+esc(o.id)+'"><span>'+
+      '<strong>'+esc(o.name||o.symbol)+' <small class="'+(o.side==="buy"?"up":"down")+'">'+esc(labels[o.side]||o.side)+'</small></strong>'+
+      '<small>'+esc((o.orderClass==="autonomous"?"자율 · ":"지시 · ")+sourcePrefix(o)+(o.tradingDate||""))+'</small></span>'+
+      '<span><strong>'+esc(filled+" / "+fmt(o.quantity)+"주")+'</strong><small>'+esc(price)+'</small></span>'+
+      '<b class="ds-'+state.tone+'">'+esc(state.status)+'</b><span aria-hidden="true">›</span></button>';
+  }).join("");
 }
 function home(s) {
-  const latest = s.orders[0];
+  unified.put("deskIndices",tapeView.indices(s.tape));
+  unified.put("deskHoldings",panel("보유 자산",allocationContent(s,true),go("assets","전체 보기 ›")));
+  unified.put("deskRecent",panel("최근 주문",recentOrders(s,4),go("journal","거래 일지 ›")));
   return (
-    (s.mode === "paper" && s.canManageStrategy && s.automation?.usBuyingPower
-      ? panel("미국 구매력 상세",buyingPowerPanel(s.automation.usBuyingPower)) : "") +
-    (typeof ontologyView === "undefined" ? "" : ontologyView.home(s)) +
-    '<div class="home-grid">' +
-    '<div class="home-value">' + homeValueCard(s) + "</div>" +
-    '<div class="home-order">' +
-    panel(
-      "최근 주문",
-      latest
-        ? '<div class="metric metric-name">' + esc(latest.name || latest.symbol) + "</div>" +
-            (latest.name ? '<p class="metric-note">' + esc(latest.symbol) + "</p>" : "") +
-            row(labels[latest.side] || latest.side, states[latest.status] || latest.status,
-              fmt(latest.filled) + " / " + fmt(latest.quantity) + "주") +
-            detailButton("order", latest.id, "주문 추적")
-        : note("접수된 주문이 없습니다."),
-    ) + "</div>" +
-    '<div class="home-status">' +
     panel(
       "운용 상태",
       (s.halted ? row("비상 정지", "모든 신규 주문", "정지 중") : "") +
@@ -691,10 +741,10 @@ function home(s) {
         (pendingProposals(s).length ? row("자율 주문 제안", "위임 한도 초과 · 확인 대기", pendingProposals(s).length + "건") : "") +
         row("최근 평가서", "", s.reports[0]?.title || "발행 대기"),
       go("account", "계좌 관리"),
-    ) + "</div>" +
-    '<div class="home-assets">' + panel("보유 자산", allocationContent(s, true), go("assets", "전체 보기")) + "</div>" +
-    '<div class="home-journal">' + panel("최근 매매 일지", recentOrders(s, 4), go("journal", "거래 일지")) + "</div>" +
-    "</div>"
+    ) +
+    (s.mode === "paper" && s.canManageStrategy && s.automation?.usBuyingPower
+      ? panel("미국 구매력 상세",buyingPowerPanel(s.automation.usBuyingPower)) : "") +
+    (typeof ontologyView === "undefined" ? "" : ontologyView.home(s))
   );
 }
 function portfolio(s) {
@@ -764,7 +814,15 @@ function portfolio(s) {
   );
 }
 function journal(s) {
+  if(journalFilter && !s.orders.some(o=>orderOrigin(o)===journalFilter))journalFilter="";
+  const orders=s.orders.filter(o=>!journalFilter || orderOrigin(o)===journalFilter);
+  const filter='<div class="ds-tabs" role="group" aria-label="주문 출처">'+
+    ["",...new Set(s.orders.map(orderOrigin))].map(value=>'<button type="button" data-journal-filter="'+esc(value)+
+      '" aria-pressed="'+(journalFilter===value)+'" class="'+(journalFilter===value?"selected":"")+'">'+esc(value||"전체")+'</button>').join("")+"</div>";
   return (
+    panel("거래 일지",filter+'<div class="ds-orders">'+recentOrders({orders},orders.length)+'</div>',
+      s.canManageStrategy ? go("judgments","판단 추적") : "")+
+    '<details id="deskOrderTable"'+(byId("deskOrderTable")?.open?" open":"")+'><summary>전체 주문 기록 및 체결·대사 일지</summary>'+
     panel(
       "주문 기록",
       s.orders.length
@@ -786,7 +844,7 @@ function journal(s) {
       s.journal?.length
         ? s.journal.map((j) => row(j.event, j.detail, clock(j.asOf))).join("")
         : note("기록된 체결 이벤트가 없습니다."),
-    )
+    )+"</details>"
   );
 }
 function reports(s) {
@@ -859,23 +917,29 @@ function drawData() {
   byId("stamp").textContent = "평가 기준 " + clock(s.asOf);
   tapeView.draw(byId("tape"), s.tape);
   unified.draw(s);
+  renderPerformance(s);
   if (ownSection.has(page)) {
     byId("data").replaceChildren();
     return;
   }
   if (page === "markets") {
+    unified.put("deskIndices",tapeView.indices(s.tape));
     tapeView.renderSection(byId("marketIndices"), s.tape);
     marketView.draw(byId("data"), s);
     return;
   }
-  const views = { home, portfolio, assets:s=>panel("자산 구성",allocationContent(s,false),go("portfolio","포트폴리오")), journal, ax: reports, account };
+  const views = { home, assets:s=>panel("자산 구성",allocationContent(s,false),go("portfolio","전체 성과 분석"))+
+    '<details id="accountHistory"'+(byId("accountHistory")?.open?" open":"")+'><summary>증권사 원본 이력 · 잔액 및 보유 종목</summary>'+portfolio(s)+'</details>', journal, ax: reports, account };
   const powerTable = byId("usPowerDetails")?.querySelector(".tablewrap");
   const powerScroll = powerTable && [powerTable.scrollLeft, powerTable.scrollTop];
-  byId("data").innerHTML =
+  const listScroll=byId("data").querySelector(".ds-orders")?.scrollTop;
+  const body=
     (s.ready
       ? ""
       : '<p class="status-note">계좌 연결 대기 · 홈 서버의 자격 등록을 확인하세요.</p>') +
     views[page](s);
+  if(byId("data").innerHTML!==body)byId("data").innerHTML=body;
+  if(listScroll)byId("data").querySelector(".ds-orders")?.scrollTo(0,listScroll);
   if (powerScroll) byId("usPowerDetails")?.querySelector(".tablewrap")?.scrollTo(...powerScroll);
   if (page === "ax") chatView.sync(s);
 }
@@ -1474,6 +1538,14 @@ document.addEventListener("click", (event) => {
   const el = event.target.closest("button");
   if (!el) return;
   if (el.id === "checkUsPower") void checkUsPower(el);
+  else if (el.dataset.journalFilter!=null) {
+    journalFilter=el.dataset.journalFilter;
+    if(journalFilter && !snapshot.orders.some(o=>o.id===deskFocus?.orderId && orderOrigin(o)===journalFilter))deskFocus=null;
+    drawData();
+    byId("data").querySelector(".ds-orders")?.scrollTo(0,0);
+    byId("data").querySelector('[data-journal-filter][aria-pressed="true"]')?.focus({preventScroll:true});
+  }
+  else if (el.dataset.assetSymbol) openRelated("portfolio",{market:el.dataset.assetMarket,symbol:el.dataset.assetSymbol});
   else if (el.dataset.assetCurrency) {
     assetCurrency=el.dataset.assetCurrency;
     drawData();
@@ -1492,6 +1564,16 @@ byId("auth").onsubmit = (e) => {
   e.preventDefault();
   if(deskCore) void login("/api/session", { password: byId("password").value, browser: true, remember: byId("remember").checked });
 };
+function setTheme(light) {
+  document.documentElement.dataset.theme=light?"light":"dark";
+  byId("themeSwitch").setAttribute("aria-pressed", String(light));
+}
+byId("themeSwitch").onclick=()=>{
+  const light=document.documentElement.dataset.theme!=="light";
+  setTheme(light);
+  try {localStorage.setItem("desk-theme",light?"light":"dark");} catch {}
+};
+try {setTheme(localStorage.getItem("desk-theme")==="light");} catch {}
 byId("demo").onclick = () => login("/api/demo-session", {});
 byId("logout").onclick = () => {
   const old = session;
@@ -1520,13 +1602,15 @@ window.addEventListener("offline",()=>{
 });
 window.addEventListener("online",()=>{if(session)void refresh();});
 async function startDesk(){
+  document.querySelector(".rail-end").prepend(byId("axFab"));
   const submit = byId("auth").querySelector("button");
   submit.disabled = true;
-  const [core, model] = await Promise.all([import("/desk-core.js"),import("/desk-model.js")]);
+  const [core, model, perf] = await Promise.all([import("/desk-core.js"),import("/desk-model.js"),import("/performance.js")]);
+  performanceScreen=perf.performanceView;
   deskCore = {...core,...model};
-  menuGroups = deskCore.groups.map(([name, keys])=>[name,keys.filter(key=>Object.hasOwn(titles,key))]);
-  ownerPages = new Set(deskCore.ownerIds);
-  ownSection = new Set([...ownerPages,"gurus","disclosures","calendar"]);
+  menuGroups = deskCore.integratedTabs(false);
+  ownerPages = new Set(deskCore.integratedOwnerIds);
+  ownSection = new Set([...ownerPages,...performancePages,"gurus","disclosures","calendar"]);
   submit.disabled = false;
   const previousDevice = savedDevice();
   if (previousDevice) void login("/api/browser-session", { device: previousDevice });

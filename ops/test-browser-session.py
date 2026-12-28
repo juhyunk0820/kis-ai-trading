@@ -80,10 +80,24 @@ def check_desk(page):
         expect(button.locator('svg')).to_be_visible()
     try:
         expect(target('#menu button')).to_have_count(8)
-        for key in ('markets', 'journal', 'assets', 'home'):
+        for key in ('markets', 'journal', 'portfolio', 'home'):
             target('#menu [data-page=' + key + ']').click()
             expect(target('#menu [aria-current="page"]')).to_have_attribute('data-page', key)
             check_direct_navigation(page)
+        expect(target('#deskOverview')).to_be_visible()
+        expect(target('#deskRecent')).to_contain_text('최근 주문')
+        expect(target('#deskHoldings')).to_contain_text('보유 자산')
+        target('#menu [data-page=portfolio]').click()
+        for tab in ('portfolio','compare','profitCalendar','assets','aiPerformance'):
+            expect(target('#deskTabs [data-page=' + tab + ']')).to_be_visible()
+        target('#deskTabs [data-page=assets]').click()
+        expect(target('#data')).to_contain_text('자산 구성')
+        target('#menu [data-page=judgments]').click()
+        expect(target('#deskTabs [data-page=statements]')).to_have_count(0)
+        expect(target('#deskTabs [data-page=evaluations]')).to_be_visible()
+        target('#menu [data-page=ax]').click()
+        for button in ('axChatTab','axReportsTab','ax-graph','ax-preview'):
+            expect(target('#' + button)).to_be_visible()
         target('#menu [data-page=checks]').click()
         expect(target('#deskMain')).to_contain_text('지금 확인할 일')
         check_direct_navigation(page)
@@ -97,6 +111,10 @@ def check_desk(page):
         expect(target('.ds-detail')).to_contain_text('부분 체결')
         select('market')
         expect(target('#marketStockTitle')).to_have_text('삼성전자')
+        for section in ('marketSources','marketFinancial','marketDepth'):
+            target('[data-stock-tab='+section+']').click()
+            expect(target('#'+section)).to_be_visible()
+        expect(target('[data-desk="performance"]')).to_be_visible()
         check_return_icon('운용 데스크')
         select('order')
         expect(target('.ds-ledger')).to_contain_text('6주')
@@ -211,6 +229,18 @@ def check(browser, remember):
         assert logout.value.ok
         expect(page.locator('#auth')).to_be_visible()
         assert not context.cookies() and all(DEVICE_KEY not in s for s in storage(page))
+        if not remember:
+            # The same tab can reconnect to a snapshot with identical symbols.
+            # Removing the tape on logout must also invalidate its markup cache.
+            expect(page.locator('#tape')).to_be_empty()
+            page.locator('#password').fill(PASSWORD)
+            page.locator('#auth button').click()
+            expect(page.locator('#tape .tape-track')).to_be_visible()
+            page.locator('#menu [data-page=markets]').click()
+            page.locator('#marketStrip > summary').click()
+            expect(page.locator('#marketIndices .market-quotes')).to_be_visible()
+            page.locator('#logout').click()
+            expect(page.locator('#auth')).to_be_visible()
         page.reload()
         expect(page.locator('#demo')).to_be_visible()
         expect(page.locator('#auth')).to_be_visible()

@@ -1,5 +1,5 @@
 import React, {useMemo, useState} from "react";
-import {Image, StyleSheet, Text, View} from "react-native";
+import {Image, Pressable, StyleSheet, Text, View} from "react-native";
 import {fromByteArray} from "base64-js";
 import {groupView} from "../../web/allocation";
 import type {AssetGroup, Snapshot} from "./connection";
@@ -18,10 +18,12 @@ function Donut({svg,cashWeight,size}:{svg:string;cashWeight:string;size:number})
   </View>;
 }
 
-function CurrencyGroup({group,compact}:{group:AssetGroup;compact:boolean}) {
+type SelectStock=(market:"KR"|"US",symbol:string,name:string)=>void;
+function CurrencyGroup({group,compact,onStock}:{group:AssetGroup;compact:boolean;onStock:SelectStock}) {
   const [wide,setWide]=useState(false);
   const view=groupView(group,compact,theme.panel);
-  const stocks=group.items.filter(item=>item.kind==="stock").length;
+  const byId=new Map(group.items.filter(item=>item.kind==="stock").map(item=>[item.id,item]));
+  const stocks=byId.size;
   return <View style={styles.group} onLayout={e=>setWide(e.nativeEvent.layout.width>=475)}>
     <View style={styles.summary}>
       <View style={styles.name}><Text accessibilityRole="header" style={styles.title}>{group.label}</Text>
@@ -34,17 +36,25 @@ function CurrencyGroup({group,compact}:{group:AssetGroup;compact:boolean}) {
       {view.rows.length>0 && <View style={[styles.table,wide && styles.expanded]}>
         <View style={styles.row}><Text style={[styles.name,styles.meta]}>자산 · 수량</Text><Text style={[styles.value,styles.meta]}>평가액</Text>
           <Text style={[styles.weight,styles.meta]}>비중</Text></View>
-        {view.rows.map(row=><View key={row.id} accessible accessibilityLabel={[row.label,row.detail,row.value,"비중 "+row.weight].filter(Boolean).join(", ")} style={styles.row}>
+        {view.rows.map(row=>{
+          const stock=byId.get(row.id);
+          const market=stock?.market,symbol=stock?.symbol;
+          const open=market&&symbol?()=>onStock(market,symbol,row.label):undefined;
+          const label=[row.label,row.detail,row.value,"비중 "+row.weight].filter(Boolean).join(", ");
+          const cells=<>
           <View style={[styles.name,styles.key]}><View style={[styles.swatch,{backgroundColor:row.color}]}/>
-            <View style={styles.name}><Text style={styles.stock}>{row.label}</Text>{!!row.detail && <Text style={styles.meta}>{row.detail}</Text>}</View></View>
+            <View style={styles.name}><Text style={[styles.stock,!!open&&styles.link]}>{row.label}{open?" ›":""}</Text>{!!row.detail && <Text style={styles.meta}>{row.detail}</Text>}</View></View>
           <Text style={[styles.value,styles.text]}>{row.value}</Text><Text style={[styles.weight,styles.meta]}>{row.weight}</Text>
-        </View>)}
+          </>;
+          return open?<Pressable key={row.id} accessibilityRole="button" accessibilityLabel={label+" · 종목 성과"} onPress={open} style={styles.row}>{cells}</Pressable>:
+            <View key={row.id} accessible accessibilityLabel={label} style={styles.row}>{cells}</View>;
+        })}
       </View>}
     </View>
   </View>;
 }
 
-export function AssetAllocation({data,compact=false}:{data:Snapshot;compact?:boolean}) {
+export function AssetAllocation({data,compact=false,onStock}:{data:Snapshot;compact?:boolean;onStock:SelectStock}) {
   const [currency,setCurrency]=useState("KRW");
   const allocation=data.assetAllocation;
   if(!allocation)return <View style={styles.section}><Text style={styles.meta}>자산 비중 자료를 기다리고 있습니다.</Text>
@@ -56,12 +66,13 @@ export function AssetAllocation({data,compact=false}:{data:Snapshot;compact?:boo
   return <View style={styles.section}>
     {switchCurrency && <View style={styles.choices}>{groups.map(g=>
       <Button key={g.currency} secondary={g!==active} selected={g===active} onPress={()=>setCurrency(g.currency)}>{g.currency}</Button>)}</View>}
-    {(switchCurrency?[active]:groups).map(g=><CurrencyGroup key={g.currency} group={g} compact={compact}/>)}
+    {(switchCurrency?[active]:groups).map(g=><CurrencyGroup key={g.currency} group={g} compact={compact} onStock={onStock}/>)}
     {!!allocation.notice && <Text style={styles.meta}>{allocation.notice}</Text>}
   </View>;
 }
 
 const styles=StyleSheet.create({
+  link:{color:theme.mint},
   section:{gap:12,minWidth:0},choices:{flexDirection:"row",gap:5},group:{gap:8,minWidth:0},
   summary:{flexDirection:"row",alignItems:"flex-start",gap:12,justifyContent:"space-between"},
   title:{fontSize:15,fontWeight:"600",color:theme.text},meta:{fontSize:12,lineHeight:17,color:theme.muted},

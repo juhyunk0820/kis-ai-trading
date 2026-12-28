@@ -19,6 +19,8 @@
     <link rel="stylesheet" href="/graph.css" />
     <link rel="stylesheet" href="/evaluation.css" />
     <link rel="stylesheet" href="/desk.css" />
+    <link rel="stylesheet" href="/integrated.css" />
+    <link rel="stylesheet" href="/performance.css" />
   </head>
   <body>
     <header>
@@ -30,6 +32,9 @@
       </div>
       <div id="tape" class="tape" role="region" aria-label="시장 시세 띠" hidden></div>
       <div class="header-end">
+        <button type="button" id="themeSwitch" aria-label="밝은 화면" aria-pressed="false" title="화면 색상 전환">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>
+        </button>
         <a
           id="appDownload"
           class="app-download"
@@ -74,17 +79,32 @@
         </div>
       </aside>
       <main class="workspace">
-        <div id="deskStatus" hidden></div>
-        <div class="title-row">
-          <h1 id="heading"></h1>
-          <span id="stamp"></span>
+        <div id="deskHeader">
+          <div class="title-row">
+            <h1 id="heading"></h1>
+            <span id="stamp"></span>
+          </div>
+          <div id="deskStatus" hidden></div>
         </div>
         <div id="deskTabs" hidden></div>
         <div id="deskScope" hidden></div>
-        <div id="deskMain" hidden></div>
-        <div id="marketIndices" hidden></div>
-        <section id="chatPage" aria-label="AX 대화 및 보고서" hidden></section>
-        <section id="data"></section>
+        <section id="deskIndices" aria-label="주요 지수" hidden></section>
+        <div id="deskOverview" hidden>
+          <div id="deskEquity"></div>
+          <div id="deskFlow"></div>
+          <div id="deskHoldings"></div>
+          <div id="deskRecent"></div>
+        </div>
+        <section id="performance" aria-label="기간별 자산과 성과" hidden></section>
+        <div id="deskBoard">
+          <div id="deskMain" hidden></div>
+          <details id="marketStrip" hidden>
+            <summary>전체 시세 및 확정 종가</summary>
+            <div id="marketIndices"></div>
+          </details>
+          <section id="chatPage" aria-label="AX 대화 및 보고서" hidden></section>
+          <section id="data"></section>
+        </div>
         <section id="archive" hidden aria-label="보관함"></section>
         <section id="actions"></section>
         <section id="signals" hidden aria-label="시그널"></section>

@@ -204,7 +204,7 @@ const chatView = (() => {
           turns.some(t=>t.status==="pending" || watches(t.action)))void read(false,true);
     },3500);
     const root=byId("chatPage");
-    root.innerHTML='<div class="controls thread-nav"><button type="button" id="axChatTab">대화</button><button type="button" id="axReportsTab">보고서</button>'+
+    root.innerHTML='<div class="controls thread-nav"><button type="button" id="axChatTab">대화</button><button type="button" id="axReportsTab">보고서 보관함</button>'+
       (owner?'<button type="button" id="ax-graph">근거 추적</button><button type="button" id="ax-preview">보고서 미리보기</button>':'')+'</div>'+
       '<section id="graphPanel" hidden></section>'+
       '<div id="turnWorkspace" class="thread-layout"><section class="thread-sidebar"><button type="button" id="threadNew">새 대화</button>'+
@@ -298,5 +298,5 @@ const chatView = (() => {
     field.value="[조회] "+[marketName(anchor.market),anchor.day,anchor.symbol,anchor.decision].filter(Boolean).join(" ")+" 판단 근거와 체결 결과를 확인해 줘.";
     updateControls();field.focus();
   }
-  return {sync,reset,dock,undock,askDecision,draft};
+  return {sync,reset,dock,undock,askDecision,draft,selectTab(next){tab=next;}};
 })();

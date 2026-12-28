@@ -681,5 +681,14 @@ const evaluationView = (() => {
     draw(evIndex != null ? '[data-ev-index="'+st.index+'"]' : evH ? '[data-ev-h="'+st.h+'"]' : '[data-ev-tab="'+st.tab+'"]');
   });
   function reset() { visit++; root.inert=false; st = blank(); root.replaceChildren(); }
-  return {open:()=>st.tab==='nav'?openReview(st.review?.day):st.tab==='cohorts'?openCohorts(st.cohortId):load(),openReview,reset};
+  function openTab(tab) {
+    if(st.saving)return;
+    if(tab==='nav' && canReview()) return openReview(st.review?.day);
+    if(tab==='cohorts' && canCompare()) return openCohorts(st.cohortId);
+    if(!['stats','trace'].includes(tab))return;
+    st.tab=tab;
+    st.review=st.comparison=null;
+    return load();
+  }
+  return {openTab,open:()=>st.tab==='nav'?openReview(st.review?.day):st.tab==='cohorts'?openCohorts(st.cohortId):load(),openReview,reset};
 })();

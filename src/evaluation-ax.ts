@@ -1,5 +1,5 @@
 import type { AxTool } from './ax-registry.ts';
-import { horizons, summarize, type EvaluatedDecision } from './evaluation.ts';
+import { formula, horizons, summarize, type EvaluatedDecision } from './evaluation.ts';
 import type { Kind, Market } from './evaluation-types.ts';
 import type { currentEvaluation } from './evaluation-service.ts';
 
@@ -20,7 +20,11 @@ function detail(d: EvaluatedDecision, index: number) {
     reason:d.reason?.slice(0,180) ?? null, evidence:d.evidence.slice(0,3).map(e => e.slice(0,80)),
     model:d.model?.slice(0,80) ?? null, promptVersion:d.prompt?.slice(0,80) ?? null, strategyVersion:d.strategy,
     proposedQty:d.proposed, allowedQty:d.allowed, blocked:d.blocked?.slice(0,100) ?? null,
-    orderStatus:d.order?.status ?? null, accepted:d.order?.receipt ?? null, filledQty:d.order?.filled ?? null,
+    decisionRef:d.decisionRef, executionState:d.executionState, executionIssue:d.executionIssue,
+    observationRef:d.order?.observationRef??null, observedAt:d.order?.observedAt??null,
+    orderStatus:d.order?.status ?? null,
+    accepted:d.executionState==='unconfirmed'?null:d.order?.receipt ?? null,
+    filledQty:d.executionState==='unconfirmed'?null:d.order?.filled ?? null,
     currency:d.market==='US'?'USD':'KRW', averageFill:d.avg, realizedBeforeCosts:d.realized,
     evaluatedOn:l.day, state:l.state, stockPct:l.stockPct, benchmark:d.benchmark, indexPct:l.indexPct,
     directionalExcessPp:l.relative, directionalFillPct:l.mark,
@@ -49,7 +53,8 @@ export function evaluationTool(load: typeof currentEvaluation): AxTool<Query> {
         return {error:'처음과 마지막 판단일을 확인하세요.'};
       if (q.offset && !q.revision) return {error:'다음 쪽에는 직전 평가본의 revision이 필요합니다.'};
       const data = await load().catch(() => null);
-      if (!data || data.result.mode !== ctx.mode) return {error:'이 계좌에서 확인할 수 있는 평가본이 없습니다. 성과와 주문 유무는 미확정입니다.'};
+      if (!data || data.result.mode !== ctx.mode || data.result.formula!==formula)
+        return {error:'이 계좌에서 확인할 수 있는 평가본이 없습니다. 성과와 주문 유무는 미확정입니다.'};
       const {revision,result,stale} = data;
       if (q.revision && q.revision!==revision) return {error:'평가본이 변경됐습니다. 이전 수치와 합치지 말고 첫 쪽부터 다시 조회하세요.'};
       const h = Number(q.horizon ?? '5') as 1|5|20;

@@ -12,7 +12,7 @@ ENV AIRFLOW_HOME=/work/airflow AIRFLOW__CORE__DAGS_FOLDER=/opt/evaluation/dags \
     AIRFLOW__CORE__DAGBAG_IMPORT_TIMEOUT=60 AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK=False
 WORKDIR /opt/evaluation
 COPY package.json ./
-COPY src/evaluation.ts src/evaluation-store.ts src/evaluation-portfolio.ts src/evaluation-cli.ts src/evaluation-types.ts ./src/
+COPY src/evaluation.ts src/evaluation-store.ts src/evaluation-portfolio.ts src/nav-review.ts src/evaluation-cli.ts src/evaluation-types.ts ./src/
 COPY airflow/dags/kis_evaluation.py ./dags/
 COPY airflow/check.py ./
 USER airflow

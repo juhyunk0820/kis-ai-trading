@@ -57,3 +57,15 @@ test("holds, omitted picks, invalid responses and unavailable measurements stay 
   assert.equal(money(null, "KR"), "—");
   assert.equal(pct(0), "0.00%");
 });
+
+test("an unresolved AI link never displays a stale receipt as a successful execution", () => {
+  const sale = by("sell");
+  const order = {...sale.order,status:"filled",receipt:true,quantity:2,filled:2};
+  for (const [executionState, expected] of [["unlinked","연결 미확인"],["unconfirmed","미확정"],["unobserved","주문 기록 없음"]]) {
+    const status = execution({...sale, executionState,order});
+    assert.match(status,new RegExp(expected));
+    assert.doesNotMatch(status,/2\/2|전량/);
+  }
+  assert.match(execution({...sale, executionState:"accepted",order:{...order,status:"open",filled:0}}), /접수.*0\/2/);
+  assert.match(execution({...sale, executionState:undefined,order}), /전량 체결/);
+});

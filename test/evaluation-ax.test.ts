@@ -43,7 +43,11 @@ test('a sale can outperform after the sale while realizing a loss before costs',
   assert.match(row.caveat,/미확정/);
   assert.deepEqual(row.range,{first:'2026-11-02',last:'2026-11-02'});
   const [sale]=row.records;
-  assert.equal(sale.id,'US/2026-11-02/S1');
+  assert.equal(sale.id,'US/2026-11-02/S2');
+  assert.equal(sale.decisionRef,'decision:plan-US-2026-11-02:S2');
+  assert.equal(sale.observationRef,'observation:2');
+  assert.equal(sale.executionState,'filled');
+  assert.equal(sale.executionIssue,null);
   assert.equal(sale.averageFill,202);
   assert.equal(sale.realizedBeforeCosts,-26);
   assert.equal(sale.currency,'USD');

@@ -13,8 +13,8 @@ function docker(args, input, diagnostic=false) {
   return r.stdout;
 }
 const app='kis-ai-production-paper-app-1';
-const files=['evaluation-data.ts','evaluation-snapshot.ts','evaluation-nav.ts','evaluation-calendar.ts'];
-// On an older paper server only the four data readers are staged in a new temporary directory.
+const files=['evaluation-data.ts','evaluation-snapshot.ts','evaluation-nav.ts','nav-review.ts','evaluation-calendar.ts','ontology.ts','config.ts'];
+// On an older paper server stage the readers and their account-scope dependencies.
 // Never change the running code or initialise/migrate the trading DB during this check.
 function paper(staging){
   const exec=['exec','-i','-e','PGOPTIONS=-c default_transaction_read_only=on',app,'node','--input-type=module','-'];

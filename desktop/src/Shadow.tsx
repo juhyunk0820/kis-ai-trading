@@ -21,7 +21,7 @@ const label=(v:string|null)=>v&&names.get(v)||v||'—';
 const call=(kind:string,qty:number|null)=>label(kind)+(qty==null?'':' '+qty.toLocaleString('ko-KR')+'주');
 const verified=(kind:string,qty:number|null,block:string|null)=>kind==='hold'&&block?'차단 ('+label(block)+')':call(kind,qty);
 const pct=(n:number|null,suffix='%')=>n==null||!Number.isFinite(n)?'미확인':(n>0?'+':'')+n.toFixed(2)+suffix;
-const title=(r:Key)=>(r.market==='US'?'미국':'국내')+' · '+r.day+' · '+(r.split==='review'?'검토용':r.split==='holdout'?'독립 평가':'표본 대기');
+const title=(r:Key)=>(r.market==='US'?'미국':'국내')+' · '+r.day+' · '+(r.split==='review'?'검토용':r.split==='holdout'?'독립 평가':'표본 구분 보류');
 
 function Detail({row:r}:{row:Row}){
   const [open,set]=useState(r.changed);
@@ -97,6 +97,7 @@ export function Shadow({session,onExpired}:{session:Session;onExpired:()=>void})
   const ready=list?.items.filter(r=>r.available)??[],missing=list?.items.filter(r=>!r.available)??[];
   return <Box title="장전 판단 병행 비교">
     <Text style={s.note}>과거 장전 입력과 근거 보강 규칙 비교 · 모의 전용 · 자동매매 설정 유지</Text>
+    <Text style={s.note}>최근 40회 중 자동으로 고정한 집단의 구분만 표시합니다. 구분을 보류한 회차도 원본이 확인되면 개별 비교할 수 있습니다.</Text>
     <View style={s.row}>
       <Button secondary disabled={busy} onPress={()=>void load()}>목록 새로고침</Button>
       {!!list&&<Text style={s.note}>검증된 회차 {ready.length} / {list.items.length}건 · 독립 평가 {ready.filter(r=>r.split==='holdout').length}건</Text>}

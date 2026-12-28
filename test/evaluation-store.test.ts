@@ -123,6 +123,19 @@ test('scheduled checks retain unchanged bytes and only publish delayed changes o
   assert.equal((await readdir(join(dir,'published'))).length,2);
 });
 
+test('an owner correction can force a fresh publication before the next exchange closes',async t=>{
+  const dir=await workspace(t);
+  const input:EvaluationInput={...syntheticEvaluation(),mode:'paper'};
+  const first=await publishEvaluation(dir,input,score(input));
+  input.asOf='2026-12-05T01:00:00Z';
+  input.portfolio=[{day:'2026-12-01',navKrw:1000,fx:null,fxSource:null,usdExposure:false,
+    costsIncluded:true,riskFreeDaily:null,externalKrw:0,flowAtEnd:true}];
+  const refresh=evaluationRefresh(dir,'paper',()=>publishEvaluation(dir,input,score(input)));
+  const now=new Date(input.asOf);
+  assert.equal((await refresh(now)).revision,first);
+  assert.notEqual((await refresh(now,true)).revision,first);
+});
+
 test('a damaged newest publication falls back to a verified older release and can recover', async t => {
   const dir=await workspace(t);
   const input:EvaluationInput={...syntheticEvaluation(),mode:'paper'};

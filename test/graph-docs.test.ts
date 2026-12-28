@@ -8,6 +8,19 @@ import {syncEditions} from '../src/ontology-editions.ts';
 import {indexTick} from '../src/knowledge.ts';
 
 test('graph evidence follows exact stock and edition clocks, RRF and present withdrawal in a read-only transaction',{skip},()=>inDatabase(async db=>{
+  // Parallel test schemas share the worker's database-wide try-lock. Wait for it
+  // in the fixture transaction so a skipped sync cannot look like stale evidence.
+  async function syncFixture(expected:number){
+    const client=await db.connect();
+    try {
+      await client.query("BEGIN; SET LOCAL lock_timeout='3s'; SELECT pg_advisory_xact_lock(4172537)");
+      assert.equal(await syncIdentities(client),expected);
+      await client.query('COMMIT');
+    } catch(e){
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {client.release();}
+  }
   await db.query(`INSERT INTO instruments(market,symbol,exchange,name) VALUES
     ('US','NVDA','NASD','엔비디아'),('US','AMD','NASD','AMD');
     INSERT INTO research(id,market,title,summary,as_of,model_allowed,source_url) VALUES
@@ -18,7 +31,7 @@ test('graph evidence follows exact stock and edition clocks, RRF and present wit
     ('SBH-E','US','NVDA 반도체','유료',now(),false,'https://example.org/e'),
     ('SBH-F','US','NVDA 반도체','미래',now()+interval '1 day',true,'https://example.org/f');
     INSERT INTO reports(id,title,body,as_of) VALUES ('R','NVDA','NVDA 반도체 재인용',now())`);
-  await syncIdentities(db);
+  await syncFixture(2);
   await indexTick(null);
   const earlier=new Date();
   await db.query('SELECT pg_sleep(0.02)');
@@ -66,7 +79,7 @@ test('graph evidence follows exact stock and edition clocks, RRF and present wit
   assert.deepEqual(ids(await graphDocs(db,exact(),now())),['news:SBH-B']);
   assert.deepEqual(ids(await graphDocs(db,target([]),oldCutoff)),['news:SBH-B']);
   await db.query("UPDATE instruments SET name='new issuer' WHERE symbol='NVDA'");
-  await syncIdentities(db);
+  await syncFixture(1);
   await db.query('SELECT pg_sleep(0.02)');
   assert.deepEqual(ids(await graphDocs(db,exact(),now())),[]);
   assert.deepEqual(ids(await graphDocs(db,exact(),oldCutoff)),['news:SBH-B']);

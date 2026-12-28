@@ -22,16 +22,22 @@ BEGIN
   END IF;
 END $$;
 
+-- Receipt evidence belongs to its observation, not to the present-day order.
+-- Older observations stay unknown. No broker number is copied into reports.
+ALTER TABLE report_order_states ADD COLUMN IF NOT EXISTS has_receipt boolean;
 CREATE OR REPLACE FUNCTION report_record_app_order() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF TG_OP='UPDATE' AND (OLD.status,OLD.filled,OLD.filled_amount,OLD.cost_basis,OLD.price)
-                      IS NOT DISTINCT FROM (NEW.status,NEW.filled,NEW.filled_amount,NEW.cost_basis,NEW.price)
+  IF TG_OP='UPDATE' AND (OLD.status,OLD.filled,OLD.filled_amount,OLD.cost_basis,OLD.price,OLD.broker_id)
+                      IS NOT DISTINCT FROM (NEW.status,NEW.filled,NEW.filled_amount,NEW.cost_basis,NEW.price,NEW.broker_id)
     THEN RETURN NEW; END IF;
-  INSERT INTO report_order_states(origin,order_id,observed_at,status,filled,filled_amount,cost_basis,limit_price)
-    VALUES('app',NEW.id,NEW.updated_at,NEW.status,NEW.filled,NEW.filled_amount,NEW.cost_basis,NEW.price);
+  INSERT INTO report_order_states(origin,order_id,observed_at,status,filled,filled_amount,cost_basis,limit_price,has_receipt)
+    VALUES('app',NEW.id,
+      CASE WHEN TG_OP='UPDATE' AND OLD.broker_id IS DISTINCT FROM NEW.broker_id AND NEW.updated_at<=OLD.updated_at
+           THEN clock_timestamp() ELSE NEW.updated_at END,
+      NEW.status,NEW.filled,NEW.filled_amount,NEW.cost_basis,NEW.price,nullif(trim(NEW.broker_id),'') IS NOT NULL);
   RETURN NEW;
 END $$;
-CREATE OR REPLACE TRIGGER report_observe_app_order AFTER INSERT OR UPDATE OF status,filled,filled_amount,cost_basis,price
+CREATE OR REPLACE TRIGGER report_observe_app_order AFTER INSERT OR UPDATE OF status,filled,filled_amount,cost_basis,price,broker_id
   ON orders FOR EACH ROW EXECUTE FUNCTION report_record_app_order();
 
 CREATE OR REPLACE FUNCTION report_record_external_order() RETURNS trigger LANGUAGE plpgsql AS $$

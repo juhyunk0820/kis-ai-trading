@@ -2,6 +2,7 @@ import {transaction} from './db.ts';
 import {bindScope,ontologyEnabled,ScopeError,type Reader} from './ontology.ts';
 import {graphTarget,checkClock,type Stop} from './graph-target.ts';
 import {gatherFacts} from './graph-facts.ts';
+import {comparisonFacts} from './graph-comparison.ts';
 import {fingerprint} from './quality-cases.ts';
 import {modelRows,evidenceFrame,validateClaims} from './graph-claims.ts';
 import {reserveGraph,finishGraph,failGraph} from './graph-store.ts';
@@ -47,13 +48,17 @@ async function openEditions(c:Reader,facts:ReturnType<typeof evidenceFrame>){
     return {...f,url,excerpt:row.excerpt??undefined};
   });
 }
-const fields=new Set(['question','market','day','asOf','decision','symbol','kind','requestId','useModel','semantic','recheck']);
+const fields=new Set(['question','market','day','asOf','decision','symbol','kind','requestId','useModel','semantic','recheck',
+  'comparisonId','comparisonDigest']);
 // A duplicate request is never a second paid call. A read is rebuilt under current rights,
 // with the original clock, so a previously valid answer cannot outlive a withdrawal.
 export async function readGraph(d:Payload,preview:boolean,session:Session){
   const permitted=()=>!!session.token&&session.owner()&&(preview?graphFlags().preview:graphFlags().read);
   if(!permitted())return denied;
   const id=d.requestId;
+  const comparison='comparisonId' in d||'comparisonDigest' in d;
+  if(comparison&&(preview||typeof d.comparisonId!=='string'||typeof d.comparisonDigest!=='string'||
+      !/^[a-f0-9]{64}$/.test(d.comparisonDigest)||!d.asOf||d.useModel!==false||d.semantic!==false))return denied;
   if(typeof id!=='string'||!keyPattern.test(id)||Object.keys(d).some(k=>!fields.has(k))||
      ['useModel','semantic','recheck'].some(k=>k in d&&typeof d[k]!=='boolean')||
      ['market','symbol','day','decision','question','asOf','kind'].some(k=>k in d&&typeof d[k]!=='string')||
@@ -88,7 +93,8 @@ export async function readGraph(d:Payload,preview:boolean,session:Session){
       if(!permitted()||a!==account)return denied;
       const target=await getTarget(c);
       if('status' in target)return target;
-      const facts=evidenceFrame(await gatherFacts(c,target,vector),target.at);
+      const extra=comparison?await comparisonFacts(c,target,String(d.comparisonId),String(d.comparisonDigest)):undefined;
+      const facts=evidenceFrame(await gatherFacts(c,target,vector,extra),target.at);
       return {facts,target,proof:fingerprint(facts)};
     });
     const data=await load();

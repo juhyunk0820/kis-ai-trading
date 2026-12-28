@@ -11,14 +11,16 @@ export type Decision = {
   legacy: boolean; model: string | null; prompt: string | null; strategy: Value; decidedAt: string | null;
   reason: string | null; evidence: string[]; rank: Value; changePct: Value; closeDay: string | null;
   proposed: Value; allowed: Value; limit: Value; blocked: string | null; avg: Value; realized: Value;
-  order: { directed: boolean; status: string | null; receipt: boolean; filled: number; quantity: Value } | null;
+  decisionRef?:string | null; executionIssue?:string | null; executionState?:keyof typeof linkage;
+  order: { directed: boolean; status: string | null; receipt: boolean; filled: number; quantity: Value;
+    observationRef?:string | null; observedAt?:string | null } | null;
   benchmark: string;
   levels: { h: number; day: string | null; state: string; stockPct: Value; indexPct: Value; relative: Value; mark: Value }[];
 };
 type Stats = {
   h: number; auto: number; accepted: number; filled: number; scored: number; marked: number; days: number;
   waiting: number; unscored: number; mean: Value; median: Value; mark: Value;
-  marketHolds: number; holds: number; unselected: number; invalid: number;
+  marketHolds: number; holds: number; unselected: number; invalid: number; unlinked?:number; unconfirmed?:number;
 };
 export type EvaluationPage = {
   revision: string; stale: boolean; offset: number; total: number; asOf: string; formula: string;
@@ -26,7 +28,8 @@ export type EvaluationPage = {
   records: Decision[]; stats: Stats[];
   groups: { market: Market; side: Side; model: string; prompt: string; strategy: Value; strategyHash: string | null;
     from: string; to: string; stats: Stats[] }[];
-  portfolio: { returnPct: Value; drawdownPct: Value; riskAdjusted: Value; days: number; reason: string | null };
+  portfolio: { returnPct: Value; drawdownPct: Value; riskAdjusted: Value; days: number; reason: string | null;
+    reviewed?: import("./nav-review").NavPage["period"] };
 };
 
 export function evaluationPath(filter: EvaluationFilter, offset = 0, revision?: string) {
@@ -56,11 +59,19 @@ const blocks: Record<string,string> = {
   unknown:"구매력 미확인", quantity:"주문 가능 수량 부족", budget:"공통 예산 초과",
   risk:"위험 검사 차단", reduced:"매수 수량 축소", stopped:"매수 중지",
 };
+const linkage = {
+  unconfirmed:"주문 결과 미확정", unlinked:"주문 연결 미확인", unobserved:"주문 기록 없음",
+  no_order:"주문 대상 아님", directed:"오너 개입 · 자동 집계 제외", awaiting:"처리 대기",
+  rejected:"거절", accepted:"접수", partial:"부분 체결", filled:"전량 체결", cancelled:"취소",
+};
 export function execution(r: Decision) {
   const o = r.order;
+  if (r.executionState === "unlinked" || r.executionState === "unconfirmed" ||
+      (r.executionState === "unobserved" && !r.blocked)) return linkage[r.executionState];
   if (!o) return r.blocked ? blocks[r.blocked] ?? "실행 제한" : "연결된 주문 기록 없음";
   const state = !o.receipt && ["open","partial","filled"].includes(o.status ?? "") ? "접수 미확인" :
-    o.status === "cancelled" && o.filled > 0 ? "잔량 취소" : orderStates[o.status ?? ""] ?? "상태 미확인";
+    o.status === "cancelled" && o.filled > 0 ? "잔량 취소" :
+    orderStates[o.status ?? ""] ?? (r.executionState ? linkage[r.executionState] : "상태 미확인");
   return (o.directed ? "오너 개입 · 자동 집계 제외 · " : "") + state +
     (o.receipt ? " · 체결 " + o.filled + "/" + (o.quantity ?? "—") + "주" : "");
 }

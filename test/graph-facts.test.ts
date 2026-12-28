@@ -16,6 +16,7 @@ test('G05/06/13–16 · 체결 시점과 귀속, 미선정과 시장 보류, 원
   await c.query(`INSERT INTO orders(id,candidate_id,market,symbol,exchange,trading_date,side,quantity,price,status,created_at,updated_at,filled)
     VALUES('O','C','US','NVDA','NAS',$1,'buy',5,50,'partial',$2,$3,2),('AXO','AX','US','NVDA','NAS',$1,'buy',5,50,'filled',$2,$2,5)`,[day,at(30),at(35)]);
   await c.query("UPDATE orders SET status='filled',filled=5,updated_at=$1 WHERE id='O'",[at(45)]);
+  await c.query("UPDATE report_order_states SET has_receipt=true WHERE origin='app' AND order_id IN ('O','AXO')");
   await c.query("INSERT INTO report_order_states(origin,order_id,observed_at,status,filled) VALUES('app','O',$1,'filled',5)",[at(29)]);
   await c.query("INSERT INTO order_proposals(candidate_id,code,reason,status,created_at,decided_at) VALUES('C','order','test','dismissed',$1,$2)",[at(7),at(9)]);
   const ask=async(m:number,ref?:string)=>gatherFacts(c,{market,day,at:at(m),symbols:ref?['NVDA']:['NVDA','AMD'],question:'체결 결과',purpose:'graph_read',anchor:ref?await resolveAnchor(c,ref,at(m)):null});
@@ -37,4 +38,9 @@ test('G05/06/13–16 · 체결 시점과 귀속, 미선정과 시장 보류, 원
   const owner=await ask(35,'order:AXO');
   assert.equal(owner.find(f=>f.field==='filled')?.value,5);
   assert(!owner.some(f=>f.field==='decision'));
+  await c.query("UPDATE report_order_states SET has_receipt=false WHERE origin='app'");
+  for(const facts of [await ask(45),await ask(45,'order:AXO')]){
+    assert(!facts.some(f=>f.field==='filled'));
+    assert(facts.some(f=>f.field==='fillGap'));
+  }
 }));

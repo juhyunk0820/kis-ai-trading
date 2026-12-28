@@ -148,8 +148,10 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
    window.scrollTo(0,0);
  }
  function scope(s){
-   if(!deskFocus?.day||page==='home'||page==='checks')return deskHistory.length&&page!=='home'?b('back','‹ 이전 화면'):'';
-   return (deskHistory.length?b('back','‹ 이전 화면'):'')+
+   if(!deskFocus?.day||page==='home'||page==='checks'||page==='notices')return '';
+   const prior=deskHistory.at(-1);
+   const dest=prior?esc(titles[prior.page]+' 돌아가기'):'';
+   return (prior?'<button type="button" class="ds-return" data-desk="back" aria-label="'+dest+'" title="'+dest+'">'+icon('back')+'</button>':'')+
      '<strong>'+esc(marketName(deskFocus.market)+' · '+deskFocus.day)+'</strong>'+
      esc([deskFocus.symbol,deskFocus.origin].filter(Boolean).join(' · '))+b('clear','선택 해제');
  }
@@ -300,7 +302,7 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
      if(block)block.open=true;
      return document.querySelector('.us-power')?.scrollIntoView({block:'center'});
    }
-   else if(key==='checks')return jump('checks');
+   else if(key==='checks'){deskHistory=[];return navigate('checks');}
    else if(key==='filter'){filter=arg;selected='';limit=12;expanded=false;}
    else if(key==='more')limit+=20;
    else if(key==='row'){listY=scrollY;selected=arg;expanded=true;setDeskFocus(rows.find(x=>x.key===arg));}

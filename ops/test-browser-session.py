@@ -27,10 +27,18 @@ def storage(page):
     return page.evaluate('() => [{...sessionStorage}, {...localStorage}]')
 
 
+def check_direct_navigation(page):
+    expect(page.locator('#deskScope')).to_be_hidden()
+    expect(page.locator('[data-desk="back"]')).to_have_count(0)
+    expect(page.locator('button:visible').filter(has_text='이전 화면')).to_have_count(0)
+
+
 def check_notices(page):
+    check_direct_navigation(page)
     expect(page.locator('#deskVersion')).to_have_text('v' + RELEASE['version'])
     page.locator('#notices').click()
     expect(page.locator('#dialogTitle')).to_have_text('공지사항')
+    check_direct_navigation(page)
     entries = page.locator('.release-entry')
     expect(entries).to_have_count(len(RELEASE['notices']))
     expect(page.locator('.release-entry[open] .release-current')).to_have_text('현재 버전')
@@ -50,6 +58,7 @@ def check_notices(page):
         ])
     page.keyboard.press('Escape')
     expect(page.locator('#detail')).to_be_hidden()
+    check_direct_navigation(page)
 
 
 def check_desk(page):
@@ -62,10 +71,22 @@ def check_desk(page):
     target = page.locator
     def select(key):
         target('[data-desk="' + key + '"]').click()
+    def check_return_icon(destination):
+        button = target('[data-desk="back"]')
+        expect(button).to_be_visible()
+        expect(button).to_have_attribute('aria-label', destination + ' 돌아가기')
+        expect(button).to_have_attribute('title', destination + ' 돌아가기')
+        expect(button).to_have_text('')
+        expect(button.locator('svg')).to_be_visible()
     try:
         expect(target('#menu button')).to_have_count(8)
+        for key in ('markets', 'journal', 'assets', 'home'):
+            target('#menu [data-page=' + key + ']').click()
+            expect(target('#menu [aria-current="page"]')).to_have_attribute('data-page', key)
+            check_direct_navigation(page)
         target('#menu [data-page=checks]').click()
         expect(target('#deskMain')).to_contain_text('지금 확인할 일')
+        check_direct_navigation(page)
         select('session:US')
         expect(target('.ds-date')).to_contain_text('ET')
         select('session:KR')
@@ -76,8 +97,15 @@ def check_desk(page):
         expect(target('.ds-detail')).to_contain_text('부분 체결')
         select('market')
         expect(target('#marketStockTitle')).to_have_text('삼성전자')
+        check_return_icon('운용 데스크')
         select('order')
         expect(target('.ds-ledger')).to_contain_text('6주')
+        check_return_icon('시장·후보')
+        select('back')
+        expect(target('#marketStockTitle')).to_have_text('삼성전자')
+        expect(target('#deskScope')).to_contain_text('005930')
+        select('order')
+        expect(target('.ds-ledger')).to_contain_text('O-017')
         select('assets')
         for key in ('ax', 'preview'):
             select(key)
@@ -95,6 +123,13 @@ def check_desk(page):
         select('back')
         expect(target('.ds-detail')).to_contain_text('6주')
         select('list')
+        check_direct_navigation(page)
+        select('row:order:O-017')
+        select('market')
+        check_return_icon('운용 데스크')
+        target('#menu [data-page=journal]').click()
+        check_direct_navigation(page)
+        expect(target('.ds-ledger')).to_have_count(0)
         assert not writes, writes
     finally:
         page.remove_listener('request', inspect)

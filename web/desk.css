@@ -19,6 +19,9 @@
 #deskScope,#deskTabs,#deskMain{margin-bottom:15px}
 #deskScope{color:var(--muted);padding-block:6px;border-block:1px solid var(--line)}
 #deskScope button:last-child{margin-left:auto}
+#deskScope button.ds-return{border:0;background:transparent;color:var(--mint);display:grid;place-items:center;padding:7px;min-width:34px;min-height:34px}
+#deskScope .ds-return:is(:hover,:focus-visible){background:#173636}
+.ds-return svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #deskTabs button,.ds-tabs button,#deskScope button,.ds-links button,.ds-narrow{font-size:13px;padding:7px 11px}
 .ds-tabs{gap:4px}.ds-tabs button,#deskTabs button{background:transparent;color:var(--muted);border:0}
 .ds-date{justify-content:space-between;margin-bottom:14px;color:var(--muted)}

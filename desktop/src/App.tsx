@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import { DeskViewport } from "./DeskViewport";
+import { islandScale } from "./viewport";
 import {
   ActivityIndicator,
   AppState,
@@ -344,7 +346,11 @@ function Dashboard({
   const watcher = useRef<ReturnType<typeof watch> | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const update = useDesktopUpdate();
-  const { width } = useWindowDimensions();
+  const outer = useWindowDimensions();
+  const [client, setClient] = useState<{width:number; height:number}>();
+  const {width, height} = client ?? outer;
+  const scale = islandScale(outer.width, client?.width ?? 0, outer.scale);
+  const viewport = React.useMemo(() => ({width, height, scale}), [width, height, scale]);
   const compact = width < 1180;
   const connected = link === "변경 구독";
   const approvalReady = connected && data != null && data.automation?.workerDelayed !== true;
@@ -406,7 +412,8 @@ function Dashboard({
     if (ownerPages.has(to) && data?.canManageStrategy !== true) return;
     if (!previous) {
       const visit = {page, focus, list, legacyId, y: scrollY.current, expanded, evaluation: evaluationFilter, axTab, preview};
-      setHistory(items => remember(items, visit, to));
+      // Only a jump anchored to a particular record can be retraced.
+      setHistory(items => (target || filter?.day) && to !== "운용 데스크" ? remember(items, visit, to) : []);
     }
     const next = previous ? previous.focus : target ?? (filter?.market && filter.day ? {market:filter.market, day:filter.day} : null);
     setFocus(next ? selectFocus(focus, next) : null);
@@ -440,6 +447,7 @@ function Dashboard({
     setLegacyId(undefined);
   }
   function clearSelection() {
+    setHistory([]);
     setOwnerAction(null);
     setVerification("");
     setFocus(null);
@@ -730,7 +738,11 @@ function Dashboard({
   const tabs = routes.find(r => r.group === activeGroup)?.visible ?? [];
   return (
     <ApprovalGate ready={approvalReady}>
-    <View style={s.frame} key={scope.current}>
+    <DeskViewport.Provider value={viewport}>
+    <View style={s.frame} key={scope.current} onLayout={e => {
+      const {width, height} = e.nativeEvent.layout;
+      if (width > 0 && height > 0) setClient({width, height});
+    }}>
       <View style={[s.rail, compact && s.narrowRail]}>
         <Text style={s.brand}>KIS AI Trading</Text>
         <ScrollView style={s.navScroll} contentContainerStyle={s.navList}>
@@ -808,16 +820,18 @@ function Dashboard({
         >
           {tabs.length > 1 && <View style={s.chips}>{tabs.map(tab => (
             <Button key={tab} selected={tab === page} secondary={tab !== page}
-              onPress={() => open(tab, ["포트폴리오","보유 자산"].includes(tab) ? focus ?? undefined : undefined)}>{tab}</Button>
+              onPress={() => change(tab)}>{tab}</Button>
           ))}</View>}
-          <View style={s.chips}>
-            <Text accessibilityRole="header" style={s.heading}>{page}</Text>
-            {history.length > 0 && <Button secondary onPress={back}>이전 화면</Button>}
-            {(focus || legacyId) && page !== "운용 데스크" && page !== "운영 점검" && <>
+          <Text accessibilityRole="header" style={s.heading}>{page}</Text>
+          {(focus || legacyId) && page !== "운용 데스크" && page !== "운영 점검" && <View style={s.chips}>
+              {history.length > 0 && <Pressable accessibilityRole="button"
+                accessibilityLabel={history[history.length-1].page+" 돌아가기"} onPress={back}
+                style={({pressed}) => [s.returnLink, pressed && s.activeNav]}>
+                <Text style={s.returnIcon}>←</Text>
+              </Pressable>}
               <Text style={s.mode}>{focus ? [market(focus.market),focus.day,focus.symbol,focus.origin].filter(Boolean).join(" · ") : legacyId}</Text>
               <Button secondary onPress={clearSelection}>선택 해제</Button>
-            </>}
-          </View>
+          </View>}
           {page === "시장·후보" && data && !focus?.symbol && <MarketQuotes tape={data.tape} />}
           {notice ? (
             <Text accessibilityLiveRegion="polite" style={s.notice}>
@@ -1176,6 +1190,7 @@ function Dashboard({
         onNavigate={(to) => { if ((menus as readonly string[]).includes(to)) change(to as Page); }}
         onOpenReport={(id) => { setOpenedChatReport(id); setAxTab("reports"); change("AX·보고서"); }} />}
     </View>
+    </DeskViewport.Provider>
     </ApprovalGate>
   );
 }
@@ -1272,7 +1287,9 @@ const s = StyleSheet.create({
   mode: { fontSize: 13, color: theme.mint, fontWeight: "700", flexShrink: 1, alignSelf:"center" },
   stamp: { fontSize: 12, color: theme.muted, flexShrink: 0 },
   main: { paddingHorizontal: 22, paddingVertical: 16, gap: 14 },
-  heading: { color: theme.text, fontSize: 31, fontWeight: "700", marginBottom: 3 },
+  heading: { color: theme.text, fontSize: 26, fontWeight: "700", marginBottom: 3 },
+  returnLink: { width: 34, height: 34, justifyContent: "center", alignItems: "center", borderRadius: 6 },
+  returnIcon: { fontSize: 22, color: theme.mint },
   duo: { flexDirection: "row", gap: 14 },
   compactMain: { paddingHorizontal: 14 },
   stacked: { flexDirection: "column" },

@@ -1,7 +1,8 @@
 import { theme } from "./theme";
 import {useApprovalReady,approvalWait} from "./ApprovalGate";
 import React,{useCallback,useEffect,useRef,useState} from "react";
-import {Image,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
+import {Image,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from "react-native";
+import {useDeskViewport} from "./DeskViewport";
 import {planeDisabled,planeEnabled} from "./icons";
 import {request,type Answer,type Session,HttpError} from "./connection";
 import {Button} from "./controls";
@@ -66,7 +67,7 @@ export function ChatView({session,owner,onOpenReport,compact=false,context}:{ses
   const currentRef=useRef(current), init=useRef(false), mounted=useRef(true), lock=useRef(false);
   const navigation=useRef(0),listVersion=useRef(0),drafts=useRef(new Map<string,string>()),tickets=useRef(new Map<string,{q:string;id:string}>());
   const transcript=useRef<ScrollView>(null),atBottom=useRef(true),forceBottom=useRef(true);
-  const {width}=useWindowDimensions();
+  const {width}=useDeskViewport();
   // 답변 속 ref(order:O-017 등)를 누르면 그 답변 아래에 경위·기록을 펼친다(웹은 같은 버튼이 상세 창을 연다).
   const [opened,setOpened]=useState<{turn:string;ref:string}|null>(null);
   // 추천 질문(플레이북): 누르면 입력칸에 넣고, 보내기는 오너가 누른다.

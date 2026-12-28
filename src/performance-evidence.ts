@@ -5,7 +5,7 @@ import type {Order} from './period-performance-data.ts';
 
 export type PrivateOrder=Order & {broker_id:string|null;branch:string|null};
 type Evidence={day:string;market:Market;source:string;item_key:string;facts:KisFacts;observed_at:Date;valuation_at:string|null};
-type Check={count:number;matched:number;filled:number;complete:boolean;asOf:string};
+type Check={count:number;matched:number;filled:number;duplicates:number;complete:boolean;asOf:string};
 export type DayEvidence={
   KR?:Check;US?:Check;
   local?:{at:string;nav:number|null;costs:number|null};
@@ -30,8 +30,12 @@ export async function periodEvidence(c:PoolClient,scope:string,from:string,asOf:
 export function reconcileEvidence(scope:string,orders:PrivateOrder[],rows:Evidence[]){
   const summary=new Map<string,DayEvidence>();
   const executions=Map.groupBy(rows.filter(r=>r.source==='execution'),r=>r.market+r.day);
-  const locals=Map.groupBy(orders.filter(o=>!o.external&&o.broker_id),o=>o.market+o.day);
-  const projection:Order[]=[...orders];
+  const candidates=orders.map(o=>({...o}));
+  const locals=Map.groupBy(candidates.filter(o=>!o.external&&o.broker_id),o=>o.market+o.day);
+  const outside=Map.groupBy(candidates.filter(o=>o.external&&o.broker_id),
+    o=>kisOrderKey(scope,o.market,o.day,o.broker_id!));
+  const duplicates=new Set<Order>();
+  const projection:Order[]=[...candidates];
   for(const r of rows){
     const {market,day,facts:f,valuation_at:at}=r;
     const item=summary.get(day)??{};
@@ -46,7 +50,7 @@ export function reconcileEvidence(scope:string,orders:PrivateOrder[],rows:Eviden
     const actual=new Map(entries.map(e=>[e.item_key,e.facts]));
     const local=locals.get(market+day)??[];
     const byId=Map.groupBy(local,o=>kisOrderKey(scope,market,day,o.broker_id!));
-    let matched=0;
+    let matched=0,overlap=0;
     for(const [key,group] of byId){
       const x=actual.get(key),o=group[0];
       if(!complete||group.length!==1||!x||x.original_key!==null||
@@ -61,6 +65,19 @@ export function reconcileEvidence(scope:string,orders:PrivateOrder[],rows:Eviden
       }
       o.history='matched';
       matched++;
+      // Older imports can contain the same fill both as an app receipt
+      // and as an outside observation. Keep the source rows immutable.
+      // Collapse only a unique three-way match in the performance view.
+      const other=outside.get(key);
+      if(other?.length===1){
+        const e=other[0];
+        if(e.symbol===o.symbol&&e.side===o.side&&e.qty===o.qty&&e.status==='filled'&&
+           e.filled===o.filled&&e.amount===o.amount&&kisBranchKey(scope,e.branch)===x.branch_key&&
+           e.observed&&e.created<=e.observed&&e.observed<=r.observed_at){
+          duplicates.add(e);
+          overlap++;
+        }
+      }
     }
     for(const x of entries){
       const a=x.facts;
@@ -72,8 +89,8 @@ export function reconcileEvidence(scope:string,orders:PrivateOrder[],rows:Eviden
         filled:Number(a.filled),amount:amount(a.amount),external:true,receipt:false,status:null,
         observed:x.observed_at,created:x.observed_at});
     }
-    item[market]={count:entries.length,matched,complete,
+    item[market]={count:entries.length,matched,complete,duplicates:overlap,
       filled:entries.filter(e=>Number(e.facts.filled)>0).length,asOf:r.observed_at.toISOString()};
   }
-  return {summary,orders:projection};
+  return {summary,orders:projection.filter(o=>!duplicates.has(o))};
 }

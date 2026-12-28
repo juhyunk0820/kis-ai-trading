@@ -66,7 +66,7 @@ function Flow({market:m,ctx,list}:{market:DeskSession;ctx:HomeProps;list:DeskLis
       <Pressable key={v.key} accessibilityRole="button" accessibilityState={{selected:step===v}} onPress={()=>ctx.onList({...list,step:v.key})}
         style={({pressed})=>[s.step,step===v&&s.selected,pressed&&s.pressed]}>
         <Text style={s.note}>{i+1} · {v.label}</Text>
-        <Text style={[s.bold,{color:v.tone==="attention"?theme.danger:v.tone==="held"?theme.focus:
+        <Text style={[s.bold,ctx.compact&&s.compactStatus,{color:v.tone==="attention"?theme.danger:v.tone==="held"?theme.focus:
           v.tone==="waiting"?theme.muted:theme.mint}]}>{v.status}</Text>
       </Pressable>)}</View>
     <Text style={s.bold}>{m.progress?.headline||m.decision}</Text>
@@ -234,6 +234,7 @@ const s=StyleSheet.create({
     borderRadius:10,backgroundColor:theme.caution},
   line:{flexDirection:"row",alignItems:"center",gap:10,borderRadius:7,borderWidth:1,borderColor:theme.border,padding:11},
   step:{minWidth:106,flex:1,padding:10,gap:6,borderWidth:1,borderRadius:7,borderColor:theme.border,backgroundColor:theme.field},
+  compactStatus:{fontSize:13,lineHeight:20},
   selected:{backgroundColor:theme.selected,borderColor:theme.mint},pressed:{opacity:0.74},
   metric:{minWidth:110,flex:1,gap:3},price:{fontSize:24,color:theme.text,fontWeight:"700"},
   note:{fontSize:13,color:theme.muted},body:{fontSize:14,color:theme.text},bold:{fontSize:15,fontWeight:"700",color:theme.text}

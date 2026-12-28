@@ -1,16 +1,63 @@
-import { evaluatePortfolio } from './evaluation-portfolio.ts';
+import { evaluatePortfolio, reviewedPeriod } from './evaluation-portfolio.ts';
 import type { Bar, EvaluationInput, EvaluationRun, Execution, Kind, Market, Side } from './evaluation-types.ts';
 
-export const formula = 'v1';
+export const formula = 'v2';
 export const horizons = [1,5,20] as const;
 type Horizon = typeof horizons[number];
 type Candidate = EvaluationRun['inputs'][number];
 const action = (kind:Kind) => kind === 'buy' || kind === 'sell';
-const certain = (o:Execution|null) => !!o && !o.directed && o.receipt && o.filled>0 &&
-  ['partial','filled','cancelled','open'].includes(o.status ?? '');
+// The evaluation, decision trace and closing check must agree on a cumulative
+// observation. A partial cancellation retains the shares already executed.
+export function verifiedOrderStatus(status:string|null,receipt:boolean|null,quantity:number|null,filled:number|null){
+  if(!quantity||!Number.isSafeInteger(quantity)||quantity<0||filled==null||
+      !Number.isSafeInteger(filled)||filled<0||filled>quantity)return null;
+  if(!receipt)return (status==='rejected'||status==='not_sent')&&filled===0?status:null;
+  switch(status){
+    case 'open':return filled===0?status:null;
+    case 'partial':return filled>0&&filled<quantity?status:null;
+    case 'filled':return filled===quantity?status:null;
+    case 'cancelled':return filled<quantity?status:null;
+    default:return null;
+  }
+}
+const certain = (o:Execution|null) => !!o && !o.directed && !!o.observedAt && o.filled>0 &&
+  !!verifiedOrderStatus(o.status,o.receipt,o.quantity,o.filled);
 const known = (x:number|null|undefined):x is number => x != null && Number.isFinite(x) && x>0;
 const requireValid = (v:unknown) => { if (!v) throw Error('Invalid evaluation input or result'); };
 const dayKey = (m:Market,day:string) => m+'/'+day;
+
+// Keep the original recommendation even when its execution cannot be attributed.
+// A reservation, an owner approval and a broker receipt are independent facts.
+function execution(item:Candidate|null,o:Execution|null,decidedAt:string|null){
+  const result=<T extends string>(executionState:T,executionIssue:string|null=null,order=o)=>
+    ({executionState,executionIssue,order});
+  if(!item||!action(item.kind))return result('no_order');
+  if(item.executionIssue)return result('unlinked',item.executionIssue,null);
+  if(!o){
+    if(item.blocked||item.gate==='stopped')return result('no_order');
+    return item.candidateId?result('unobserved','평가 시점까지 주문 기록을 확인할 수 없습니다.'):
+      result('unlinked','판단에 연결된 장전 후보가 없습니다.');
+  }
+  if((o.observedAt && decidedAt && Date.parse(o.observedAt)<Date.parse(decidedAt)) ||
+    (o.quantity!==null && o.quantity!==item.effectiveQuantity))
+    return result('unlinked','주문 시각 또는 수량이 판단과 일치하지 않습니다.',null);
+  if(o.directed)return result('directed');
+  if(o.status==='pending')return result('awaiting');
+  if(o.status==='dismissed')return result('no_order');
+  const status=verifiedOrderStatus(o.status,o.receipt,o.quantity,o.filled);
+  if(status==='not_sent')return result('no_order');
+  if(status==='rejected')return result('rejected');
+  if(!o.observedAt||!o.receipt)
+    return result('unconfirmed','평가 시점의 증권사 접수 근거가 없습니다.');
+  if(!status)return result('unconfirmed','최종 주문 상태와 누적 체결수량을 대사해야 합니다.');
+  const state=status==='open'?'accepted':status;
+  if(o.filled>0){
+    const issue=!known(o.amount)?'누적 체결금액 확인이 필요합니다.':
+      item.side==='sell'&&!known(o.basis)?'매도 실현손익 계산에 필요한 평균 매입단가가 없습니다.':null;
+    return result(state,issue);
+  }
+  return result(state);
+}
 
 function decision(r:EvaluationRun, item:Candidate|null, side:Side|null, order:Execution|null) {
   const kind:Kind = item?.kind ?? 'market_hold';
@@ -26,24 +73,33 @@ function decision(r:EvaluationRun, item:Candidate|null, side:Side|null, order:Ex
     evidence:item?.evidence??[], rank:item?.rank??null,closeDay:item?.closeDay??null,
     changePct:item?.changePct??null,held:item?.held??null,buyable:item?.buyable??null,
     proposed:item?.quantity??null,allowed:item?.effectiveQuantity??null,limit:item?.price??null,
-    blocked:item?.blocked??item?.gate??null,order,
+    blocked:item?.blocked??item?.gate??null,
+    decisionRef:r.legacy||!r.marker.startsWith('plan-')?null:'decision:'+r.marker+':'+ref,eventHash:r.eventHash??null,
+    ...execution(item,order,r.decidedAt),
   };
 }
 
 // A plan, not a ticker, is the unit of attribution. No matches on symbol/date alone.
 export function linkOutcomes(input:EvaluationInput) {
   requireValid(input.schema===1 && ['fixture','paper','live'].includes(input.mode) && Number.isFinite(Date.parse(input.asOf)));
-  const orders=new Map<string,Execution>();
+  const orders=new Map<string,Execution>(),observations=new Set<string>(),candidates=new Set<string>();
   for (const o of input.orders) {
     requireValid(o.candidateId && !orders.has(o.candidateId) && Number.isInteger(o.filled) && o.filled>=0 &&
       o.filled<=(o.quantity??0) && (!o.observedAt || Date.parse(o.observedAt)<=Date.parse(input.asOf)));
+    if(o.observationRef){
+      requireValid(/^observation:[1-9]\d{0,18}$/.test(o.observationRef)&&!observations.has(o.observationRef));
+      observations.add(o.observationRef);
+    }
     orders.set(o.candidateId,o);
   }
   const seen = new Set<string>();
   const links:ReturnType<typeof decision>[]=[];
   for(const r of input.runs){
     const run=dayKey(r.market,r.day);
-    requireValid(!seen.has(run) && (r.market==='KR'||r.market==='US') &&
+    // Isolated comparison arms reuse price scoring but have no executable identity.
+    const shadow=input.mode==='fixture'&&r.marker==='shadow-'+r.market+'-'+r.day&&!r.call&&
+      !input.orders.length&&r.inputs.every(i=>!i.candidateId&&i.effectiveQuantity===null);
+    requireValid(!seen.has(run) && (r.market==='KR'||r.market==='US') && (r.marker==='plan-'+r.market+'-'+r.day||shadow) &&
       (!r.decidedAt||Date.parse(r.decidedAt)<=Date.parse(input.asOf)));
     seen.add(run);
     const refs=new Set<string>(), symbols=new Set<string>();
@@ -53,6 +109,10 @@ export function linkOutcomes(input:EvaluationInput) {
       refs.add(item.ref); symbols.add(item.symbol);
       if (item.kind==='hold') requireValid(item.reason?.trim() && (item.side==='buy'||item.side==='sell'));
       if (action(item.kind)) requireValid(item.side===item.kind);
+      if(item.candidateId){
+        requireValid(action(item.kind)&&!candidates.has(item.candidateId));
+        candidates.add(item.candidateId);
+      }
       const o=item.candidateId?orders.get(item.candidateId)??null:null;
       if (o) {
         requireValid(action(item.kind) && o.market===r.market && o.day===r.day && o.symbol===item.symbol && o.side===item.side);
@@ -146,7 +206,9 @@ export function summarize(rows:EvaluatedDecision[],h:Horizon){
     proposals:complete?rows.filter(r=>action(r.kind)).length:null, auto:proposals.length,
     directed:rows.filter(r=>r.order?.directed).length,
     passed:proposals.filter(d=>d.allowed!==null&&d.allowed>0).length,
-    sent:proposals.filter(d=>d.order?.quantity && d.order.status!=='not_sent').length,
+    unlinked:proposals.filter(d=>d.executionState==='unlinked').length,
+    unconfirmed:proposals.filter(d=>d.executionState==='unconfirmed').length,
+    sent:proposals.filter(d=>d.order?.quantity && (d.order.receipt||d.order.status==='rejected')).length,
     accepted:proposals.filter(d=>d.order?.receipt).length,
     filled:proposals.filter(d=>certain(d.order)).length,
     full:proposals.filter(d=>certain(d.order)&&d.order?.quantity===d.order?.filled).length,
@@ -175,7 +237,8 @@ export function scoreOutcomes(input:EvaluationInput, linked:Decision[]){
   const legacyRuns=input.runs.filter(r=>r.legacy).length;
   return {formula,mode:input.mode,asOf:input.asOf,other:input.other,runCount:input.runs.length,legacyRuns,
     invalidHolds:input.runs.reduce((n,r)=>n+r.invalidHolds,0),
-    portfolio:evaluatePortfolio(input.portfolio),records,groups,
+    portfolio:{...evaluatePortfolio(input.portfolio),
+      reviewed:input.portfolio.some(d=>d.review)?reviewedPeriod(input.portfolio):null},records,groups,
     stats:aggregate(records.filter(d=>!d.legacy)),legacyStats:aggregate(records.filter(d=>d.legacy))};
 }
 export type EvaluationResult=ReturnType<typeof scoreOutcomes>;

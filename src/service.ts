@@ -134,6 +134,8 @@ export async function runAction(
     if(!result.rowCount)return error(409,'운용 설정이 바뀌었습니다. 현재 상태와 후보를 다시 확인하세요.');
     await audit('order.approved', String(input.candidateId));
   } else if (path === '/api/cashflow') {
+    if (!owner) return error(403,'오너 로그인이 필요합니다.');
+    if (mode === 'paper') return error(409,'AI 판단 평가의 일별 명세에서 수수료와 입출금 시점을 함께 확인하세요.');
     if (mode === 'fixture') return error(409, '합성 데이터에는 입출금을 기록할 수 없습니다.');
     if (
       typeof input.day !== 'string' ||

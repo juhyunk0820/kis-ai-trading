@@ -15,6 +15,8 @@ const ontologyView = (() => {
   const label = x => Object.hasOwn(labels,x) ? labels[x] : x ?? '미확인';
   const val = (x,u='') => x==null ? '미확인' : (typeof x==='number' ? x.toLocaleString('ko-KR',{maximumFractionDigits:4}) : x)+u;
   const shares = x => val(x,'주');
+  const observation = x => [time(x.at),label(x.status),'누적 '+shares(x.filled),
+    x.receipt===true?'접수 근거 확인':x.receipt===false?'접수 근거 미확인':null,x.ref].filter(Boolean).join(' · ');
   const time = x => x ? new Date(x).toLocaleString('sv-SE',{timeZone:'Asia/Seoul'})+' KST' : '미확인';
   const text = x => '<p>'+esc(x)+'</p>';
   const button = (op,content,attrs='') => '<button type="button" data-onto="'+op+'" '+attrs+'>'+content+'</button>';
@@ -72,10 +74,12 @@ const ontologyView = (() => {
        (b?fields({'공동 예산':val(b.budgetUsd,' USD'),'적용 환율':val(b.exchangeRate,' 원'),'원화':val(b.cashKrw,' 원'),'달러':val(b.cashUsd,' USD'),'조회 시각':time(b.checkedAt)}):'')):'')+
       section('모델에 전달된 자료',text('전달 여부와 실제 인용은 별개입니다. 문서별 인용 여부는 확인되지 않습니다.')+docs(d.documents,true))+
       bar('<label>결과 기준 시각 · KST<input id="ontoAsOf" type="datetime-local" step="1" value="'+esc(when)+'"></label>'+button('asof','시점 조회')+button('now','현재까지'))+
-      section('주문 검사와 체결',text('결과 기준 '+time(d.outcomeAsOf))+fields({'주문 상태':label(e.status),'주문 수량':shares(e.quantity),'누적 체결':shares(e.filled),'마지막 관측':time(e.observedAt),'오너 지시':e.directed?'확인':'기록 없음'})+
+      section('주문 검사와 체결',text('결과 기준 '+time(d.outcomeAsOf))+fields({'주문 상태':label(e.status),'주문 수량':shares(e.quantity),
+        [e.receipt===false?'관측 수량 · 접수 미확인':'누적 체결']:shares(e.filled),
+        '마지막 관측':time(e.observedAt),'오너 지시':e.directed?'확인':'기록 없음'})+
         e.checks.map(c=>text([time(c.at),label(c.status),val(c.attempts,'회'),c.sent===true?'전송':c.sent===false?'미전송':'전송 미확인',
           '가능 '+shares(c.available),'요청 '+shares(c.quantity),'지정가 '+val(c.limitPrice,u),c.detail].filter(Boolean).join(' · '))).join('')+
-        (e.observations.length?'<details><summary>체결 관측 이력 · 최신순</summary>'+e.observations.map(x=>text(time(x.at)+' · '+label(x.status)+' · 누적 '+shares(x.filled))).join('')+'</details>':''))+
+        (e.observations.length?'<details><summary>체결 관측 이력 · 최신순</summary>'+e.observations.map(x=>text(observation(x))).join('')+'</details>':''))+
       (d.otherSources.length?section('별도 경로 주문 · 이 판단의 성과에서 제외',d.otherSources.map(x=>text([label(x.source),label(x.side),label(x.status),'누적 '+shares(x.filled),...x.reports].join(' · '))).join('')):'')+
       section('거래일별 성과',o?text('발행본 '+o.revision+' · '+time(o.asOf)+(o.stale?' · 갱신 필요':''))+o.rows.map(x=>fields({['D+'+x.horizon]:x.day||label(x.state),'종목':val(x.stockPct,'%'),[x.benchmark||'지수']:val(x.indexPct,'%'),'초과 수익률':val(x.relative,'%p')})).join(''):text('이 시점에 확인할 수 있는 성과 발행본이 없습니다.'));
   }
@@ -119,6 +123,7 @@ const ontologyView = (() => {
     if(!a||!enabled(snapshot))return;
     const {onto,om:market,os:symbol,od:day,oref:ref}=a.dataset;
     if(onto==='open')return open({market,symbol,day});
+    if(onto==='evaluated'&&ref&&a.dataset.at)return show('decision',{ref,outcomeAsOf:a.dataset.at});
     if(onto==='listing')return show('listing',{market,symbol});
     if(onto==='health')return show('ontology-health');
     const c=dialogContext;
@@ -147,7 +152,9 @@ const ontologyView = (() => {
     open,
     home:s=>enabled(s)?bar('<strong>판단 추적</strong><span>후보 선별부터 주문·체결과 성과까지</span>'+button('open','국내',route('KR'))+button('open','미국',route('US'))):'',
     stock:(s,m,sym)=>enabled(s)?quick(m,sym)+button('listing','종목 연결 자료',route(m,sym)):'',
-    evaluation:r=>enabled(snapshot)?quick(r.market,r.symbol||'',r.day):'',
+    evaluation:(r,asOf)=>!enabled(snapshot)?'':snapshot.mode==='paper'&&r.decisionRef&&asOf?
+      button('evaluated','평가 시점의 판단·체결 근거','data-oref="'+esc(r.decisionRef)+'" data-at="'+esc(asOf)+'"'):
+      quick(r.market,r.symbol||'',r.day),
     health:()=>enabled(snapshot)?bar('<strong>금융 온톨로지</strong>'+button('health','판단 기록 점검')):''
   };
 })();

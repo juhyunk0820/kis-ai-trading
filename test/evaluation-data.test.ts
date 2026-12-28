@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { loadEvaluationData } from '../src/evaluation-data.ts';
+import { syntheticEvaluation } from '../src/evaluation-fixture.ts';
+import { linkOutcomes } from '../src/evaluation.ts';
 
 const connection = process.env.TEST_EXTERNAL_DATABASE_URL;
 test('평가 원장: 과거 시점, 주문 대사, 오너 개입, 동명 지수와 가격 정정, 도입 전 자료를 구별한다',
@@ -96,6 +98,42 @@ test('평가 원장: 과거 시점, 주문 대사, 오너 개입, 동명 지수�
     assert.equal(captured.runs[1].legacy,false);
     assert.deepEqual(captured.runs[1].inputs.map(i => i.kind),['sell','hold','unselected']);
     assert.deepEqual(captured.orders.map(o => o.candidateId),['D1']);
+    assert.match(captured.orders[0].observationRef!,/^observation:\d+$/);
+    const queryAgain=async()=> (await read(t)).runs[1].inputs[0].executionIssue;
+    await db.query("UPDATE orders SET exchange='NYSE' WHERE candidate_id='D1'");
+    assert.match((await queryAgain())!,/주문/);
+    assert.equal((await read(t)).orders.length,0);
+    await db.query("UPDATE orders SET exchange='NASD' WHERE candidate_id='D1'");
+    await db.query("UPDATE candidates SET origin='owner_chat' WHERE id='D1'");
+    assert.match((await queryAgain())!,/후보/);
+    await db.query("UPDATE candidates SET origin='strategy' WHERE id='D1'");
+    await db.query("UPDATE candidates SET reason='기록 정정' WHERE id='D1'");
+    assert.match((await queryAgain())!,/후보/);
+    await db.query("UPDATE candidates SET reason='근거' WHERE id='D1'");
+    // A stopped buy is intentionally kept at the proposed size in candidates,
+    // while the captured effective quantity is zero. Ordinary risk blocks have no candidate.
+    const stopped={...event,holdReasons:{buy:'',sell:''},inputs:[
+      {...event.inputs[0],symbol:'TEST1',ref:'S1',side:'buy',kind:'buy',gate:'stopped',candidateId:'S',
+        quantity:7,effectiveQuantity:0},
+      {...event.inputs[0],symbol:'TEST2',ref:'S2',side:'buy',kind:'buy',gate:null,blocked:'risk',candidateId:null,
+        quantity:4,effectiveQuantity:0},
+      {...event.inputs[0],symbol:'TEST3',ref:'S3',side:'buy',kind:'buy',gate:null,candidateId:'H',
+        quantity:2,effectiveQuantity:2},
+    ]};
+    await db.query("UPDATE evaluation_runs SET event=$1",[stopped]);
+    await db.query(`INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,reason,quantity,price,ai_gate,source,created_at)
+      VALUES ('S','US','TEST1','시험','NASD','2026-11-02','buy','근거',7,100,'stopped','preopen','2026-11-02 14:15Z'),
+        ('H','US','TEST3','시험','NASD','2026-11-02','buy','근거',2,100,NULL,'preopen','2026-11-02 14:15Z');
+      INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,trading_date,created_at,updated_at,status)
+        VALUES('halt','H','US','TEST3','NASD','buy',2,100,'2026-11-02','2026-11-02 14:31Z','2026-11-02 14:31Z','sending');
+      UPDATE orders SET status='not_sent',updated_at='2026-11-02 14:32Z' WHERE id='halt';`);
+    const linked=async()=>linkOutcomes({...syntheticEvaluation(),...await read(t),asOf:t});
+    const decisions=await linked();
+    assert.deepEqual(decisions.map(d=>[d.symbol,d.blocked,d.allowed,d.executionState,d.order?.status]),[
+      ['TEST1','stopped',0,'no_order',undefined],['TEST2','risk',0,'no_order',undefined],
+      ['TEST3',null,2,'no_order','not_sent'],
+    ]);
+    await db.query("DELETE FROM orders WHERE id='halt'; DELETE FROM report_order_states WHERE order_id='halt'; DELETE FROM candidates WHERE id IN ('S','H')");
     await db.query(`ALTER TABLE evaluation_runs RENAME TO saved_runs;
       ALTER TABLE price_revisions RENAME TO saved_prices;`);
     const older = await read(t);

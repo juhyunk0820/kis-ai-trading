@@ -69,8 +69,8 @@ test('quality job · catch up once, fenced resume, revision deduplication and ma
     // Synthetic cumulative observations only. No order writer or provider is called.
     await db.query(`INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,reason,source)
       VALUES('test-c','US','FAKE','Fixture','NAS','2026-12-08','buy','test','preopen');
-      INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,filled,status,trading_date,created_at,updated_at)
-      VALUES('test-o','test-c','US','FAKE','NAS','buy',5,10,2,'partial','2026-12-08','2026-12-08T15:00Z','2026-12-08T16:00Z');
+      INSERT INTO orders(id,candidate_id,market,symbol,exchange,side,quantity,price,filled,status,trading_date,created_at,updated_at,broker_id)
+      VALUES('test-o','test-c','US','FAKE','NAS','buy',5,10,2,'partial','2026-12-08','2026-12-08T15:00Z','2026-12-08T16:00Z','fixture');
       UPDATE ax_job_schedule SET checked_through='2026-12-08T21:29Z'`);
     await tickQualityJobs(new Date('2026-12-08T21:30Z'));
     assert.match((await jobState()).jobs[0].result.lines.join(' '),/2\/5주 체결 · 3주 최종 상태 미확인/);

@@ -2,7 +2,9 @@ import React, { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Box, Button } from "./controls";
 import { DecisionTrace } from "./DecisionTrace";
-import { evaluationRef } from "./ontology-text";
+import { evaluationRef, when } from "./ontology-text";
+import { NavReview } from "./NavReview";
+import { ComparisonCohorts } from "./ComparisonCohorts";
 import { HttpError, request, type Session } from "./connection";
 import { theme } from "./theme";
 import {
@@ -10,18 +12,24 @@ import {
   type Decision, type EvaluationFilter, type EvaluationPage,
 } from "./evaluation-text";
 
-const kst = (date: string) => new Date(date).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", hour12: false }) + " KST";
+const traceRef = (r: Decision) => {
+  const ref = evaluationRef(r.id);
+  return !r.legacy && r.decisionRef === ref ? ref : "";
+};
 
 function Detail({ row: r }: { row: Decision }) {
   const action = r.kind === "buy" || r.kind === "sell";
   return <View style={s.detail}>
     <Text style={s.body}>{decisionReason(r)}</Text>
-    <Text style={s.note}>{r.decidedAt ? kst(r.decidedAt) : "판단 시각 미확인"} · {r.model ?? "모델 미확인"} · 전략 {r.strategy ?? "—"} · 프롬프트 {r.prompt ?? "—"}</Text>
+    <Text style={s.note}>{r.decidedAt ? when(r.decidedAt) : "판단 시각 미확인"} · {r.model ?? "모델 미확인"} · 전략 {r.strategy ?? "—"} · 프롬프트 {r.prompt ?? "—"}</Text>
+    {!!traceRef(r) && <Text selectable style={s.note}>판단 근거 · {traceRef(r)}</Text>}
     {r.rank !== null && <Text style={s.note}>입력 순위 {r.rank} · {r.closeDay ?? "일자 미확인"} 등락 {pct(r.changePct)} · 전달 자료 {r.evidence.length}건</Text>}
     {r.legacy && <Text style={s.warn}>과거 부분 복원본입니다. 모델의 원제안과 당시 입력 전체를 확인할 수 없습니다.</Text>}
     {action && <>
       <Text style={s.body}>{r.legacy ? "원제안 미확인" : "제안 " + (r.proposed ?? "—") + "주"} · 검사 후 {r.allowed ?? "—"}주 · 지정가 {money(r.limit, r.market)}</Text>
       <Text style={s.em}>{execution(r)} · 평균 체결가 {money(r.avg, r.market)}</Text>
+      {!!r.executionIssue && <Text style={s.warn}>{r.executionIssue}</Text>}
+      {!!r.order?.observationRef && <Text selectable style={s.note}>주문 관측 · {r.order.observationRef} · {when(r.order.observedAt)}</Text>}
       {r.kind === "sell" && <Text style={s.body}>비용 전 실현손익 {money(r.realized, r.market)}</Text>}
     </>}
     {(action || r.kind === "hold" || r.kind === "market_hold") && <>
@@ -53,6 +61,7 @@ function Summary({ data }: { data: EvaluationPage }) {
       <Text style={s.note}>조회 조건과 무관한 전체 평가본입니다. 과거 부분 복원 {data.legacyRuns}회와 오너 개입 주문은 자동매매 집계에서 제외합니다.</Text>
       {stats && <>
         <Text style={s.body}>제안 {stats.auto}건 → 접수 {stats.accepted}건 → 체결 {stats.filled}건</Text>
+        {stats.unlinked != null && stats.unconfirmed != null && <Text style={s.note}>연결 미확인 {stats.unlinked}건 · 주문 결과 미확정 {stats.unconfirmed}건</Text>}
         <Text style={s.em}>{sample(stats)}</Text>
         <Text style={s.body}>체결가 기준 평균 {pct(stats.mark)} · 산출 {stats.marked}건</Text>
         <Text style={s.note}>초과 성과 미산출 {stats.unscored}건 중 기간 미도래 {stats.waiting}건 · 시장 보류 {stats.marketHolds}건 · 종목 보류 {stats.holds}건 · 미선정 {stats.unselected}건</Text>
@@ -73,7 +82,8 @@ function Summary({ data }: { data: EvaluationPage }) {
     <Box title="계좌 전체 · 원화 순자산">
       <Text style={s.body}>누적 수익률 {pct(p.returnPct)} · 최대 낙폭 {pct(p.drawdownPct)} · 위험 대비 성과 {p.riskAdjusted?.toFixed(3) ?? "—"} · {p.days}일</Text>
       {p.reason && <Text style={s.warn}>{p.reason}</Text>}
-      <Text style={s.note}>계좌 전체의 성과입니다. 위험 대비 성과는 일별 초과수익 평균을 표본 표준편차로 나눈 값이며 연율로 환산하지 않습니다.</Text>
+      {p.reviewed?.returnPct != null && <Text style={s.body}>명세 확인 구간 {p.reviewed.from} ~ {p.reviewed.to} · 누적 수익률 {pct(p.reviewed.returnPct)} · 순손익 {p.reviewed.netPnlKrw?.toLocaleString("ko-KR")}원</Text>}
+      <Text style={s.note}>수동 거래를 포함한 계좌 전체의 평가본 기준 성과입니다. 위험 대비 성과는 일별 초과수익 평균을 표본 표준편차로 나눈 값이며 연율로 환산하지 않습니다.</Text>
     </Box>
   </>;
 }
@@ -81,7 +91,8 @@ function Summary({ data }: { data: EvaluationPage }) {
 export function EvaluationView({ session, mode, initial, onExpired }: {
   session: Session; mode: EvaluationPage["mode"]; initial: EvaluationFilter; onExpired: (message: string) => void;
 }) {
-  const [summary, setSummary] = useState(false);
+  const [tab, setTab] = useState<"trace" | "summary" | "nav" | "cohorts">("trace");
+  const canCompare = mode === "paper" || mode === "fixture";
   const [filter, setFilter] = useState(initial);
   const [query, setQuery] = useState({ path: evaluationPath(initial) });
   const [data, setData] = useState<EvaluationPage | null>(null);
@@ -116,14 +127,19 @@ export function EvaluationView({ session, mode, initial, onExpired }: {
 
   return <>
     <View style={s.row}>
-      <Button secondary={summary} selected={!summary} onPress={() => setSummary(false)}>판단 추적</Button>
-      <Button secondary={!summary} selected={summary} onPress={() => setSummary(true)}>성과 집계</Button>
-      <Button secondary disabled={!data && !error} onPress={() => load(filter)}>평가 새로고침</Button>
+      <Button secondary={tab !== "trace"} selected={tab === "trace"} onPress={() => setTab("trace")}>판단 추적</Button>
+      <Button secondary={tab !== "summary"} selected={tab === "summary"} onPress={() => setTab("summary")}>성과 집계</Button>
+      {mode === "paper" && <Button secondary={tab !== "nav"} selected={tab === "nav"} onPress={() => setTab("nav")}>일별 명세</Button>}
+      {canCompare && <Button secondary={tab !== "cohorts"} selected={tab === "cohorts"} onPress={() => setTab("cohorts")}>장기 비교</Button>}
+      {(tab === "trace" || tab === "summary") && <Button secondary disabled={!data && !error} onPress={() => load(filter)}>평가 새로고침</Button>}
     </View>
-    {error ? <Text accessibilityRole="alert" style={s.warn}>{error}</Text> : !data ? <Text style={s.note}>평가본을 확인하고 있습니다.</Text> : <>
-      <Text style={s.note}>기준 {kst(data.asOf)} · 평가본 {data.revision.slice(0, 10)} · 산식 {data.formula} · {data.runCount}회차</Text>
+    {mode === "paper" && tab === "nav" ? <NavReview session={session} onExpired={onExpired} /> :
+      canCompare && tab === "cohorts" ? <ComparisonCohorts session={session} mode={mode} initialMarket={filter.market} onExpired={onExpired} /> :
+      error ? <Text accessibilityRole="alert" style={s.warn}>{error}</Text> : !data ? <Text style={s.note}>평가본을 확인하고 있습니다.</Text> : <>
+      <Text style={s.note}>기준 {when(data.asOf)} · 평가본 {data.revision.slice(0, 10)} · 산식 {data.formula} · {data.runCount}회차</Text>
       {data.stale && <Text accessibilityRole="alert" style={s.warn}>갱신하지 못해 마지막으로 검증한 평가본을 표시합니다.</Text>}
-      {summary ? <Summary data={data} /> : <Box title="판단 기록">
+      {data.formula === "v1" && <Text style={s.warn}>이전 산식으로 발행된 자료입니다. 판단과 주문의 연결 및 계좌 비용은 재검증이 필요합니다.</Text>}
+      {tab === "summary" ? <Summary data={data} /> : <Box title="판단 기록">
         <View style={s.row}>
           <Button selected={!filter.market} secondary={!!filter.market} onPress={() => load({...filter, market:undefined})}>전체 시장</Button>
           {(Object.keys(markets) as (keyof typeof markets)[]).map(m => <Button key={m}
@@ -152,8 +168,8 @@ export function EvaluationView({ session, mode, initial, onExpired }: {
             </Button>
           </View>
           {expanded === r.id && <Detail row={r} />}
-          {expanded === r.id && mode !== "live" && !r.legacy && !!evaluationRef(r.id) &&
-            <DecisionTrace session={session} onExpired={() => onExpired("오너 인증이 만료됐습니다.")} decision={evaluationRef(r.id)} asOf={data.asOf} />}
+          {expanded === r.id && mode !== "live" && !!traceRef(r) &&
+            <DecisionTrace session={session} onExpired={() => onExpired("오너 인증이 만료됐습니다.")} decision={traceRef(r)} asOf={data.asOf} />}
         </View>)}
       </Box>}
     </>}

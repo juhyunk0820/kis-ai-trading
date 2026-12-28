@@ -6,7 +6,7 @@ import {marketClock} from './market-calendar.ts';
 import {publicationReader} from './evaluation-store.ts';
 import {oversightLines} from './oversight.ts';
 import {goodCapture} from './ontology-plan.ts';
-import {formula} from './evaluation.ts';
+import {formula,verifiedOrderStatus} from './evaluation.ts';
 import {fingerprint} from './quality-cases.ts';
 import {GrantError} from './quality-grants.ts';
 import type {EvaluationCapture} from './strategy.ts';
@@ -101,12 +101,22 @@ async function weekly(period:string){
 }
 
 async function close(j:Job,now:Date){
-  const {rows:[snapshot]}=await db.query(`SELECT
-    (SELECT event FROM evaluation_runs WHERE market=$1 AND trading_date=$2 AND recorded_at<=$3) AS event,
-    (SELECT jsonb_agg(jsonb_build_object('symbol',o.symbol,'id',o.id,'key',c.id,'q',o.quantity,'f',s.filled,'status',s.status) ORDER BY o.id)
+  const {rows:[snapshot]}=await db.query(`WITH captured AS (
+      SELECT event,encode(sha256(convert_to(event::text,'UTF8')),'hex') AS hash
+      FROM evaluation_runs e JOIN worker_state w ON w.key=e.marker AND w.updated_at<=$3
+      WHERE e.market=$1 AND e.trading_date=$2 AND e.recorded_at<=$3
+    ) SELECT (SELECT event FROM captured) AS event,(SELECT hash FROM captured) AS hash,
+    (SELECT jsonb_agg(jsonb_build_object('symbol',o.symbol,'id',o.id,'key',c.id,'q',o.quantity,'f',s.filled,'status',s.status,
+        'side',o.side,'exchange',o.exchange,'price',o.price,'amount',s.filled_amount,'basis',s.cost_basis,
+        'ref','observation:'||s.sequence,'receipt',s.has_receipt,
+        'consistent',o.created_at>=c.created_at AND
+          (o.market,o.trading_date,o.symbol,o.exchange,o.side,o.quantity,o.price)
+          IS NOT DISTINCT FROM (c.market,c.trading_date,c.symbol,c.exchange,c.side,c.quantity,c.price)
+        ) ORDER BY o.id)
       FROM orders o JOIN candidates c ON c.id=o.candidate_id
-      LEFT JOIN LATERAL (SELECT filled,status FROM report_order_states
-        WHERE order_id=o.id AND origin='app' AND observed_at<=$3 ORDER BY observed_at DESC,sequence DESC LIMIT 1) s ON true
+      LEFT JOIN LATERAL (SELECT filled,status,sequence,filled_amount,cost_basis,has_receipt FROM report_order_states
+        WHERE order_id=o.id AND origin='app' AND observed_at BETWEEN o.created_at AND $3
+        ORDER BY observed_at DESC,sequence DESC LIMIT 1) s ON true
       WHERE o.market=$1 AND o.trading_date=$2 AND o.created_at<=$3 AND c.origin='strategy' AND c.source='preopen') AS orders,
     (SELECT count(*) FROM order_proposals p JOIN candidates c ON p.candidate_id=c.id
       WHERE c.market=$1 AND c.trading_date=$2 AND c.source='preopen' AND p.status='pending' AND p.created_at<=$3) AS pending`,
@@ -114,7 +124,12 @@ async function close(j:Job,now:Date){
   const raw=snapshot.event as EvaluationCapture|null;
   const event=goodCapture(raw,'plan-'+j.market+'-'+j.period)&&Date.parse(raw.decidedAt)<=+now?raw:null;
   const lines:string[]=[];
-  const candidates=new Set(event?.inputs.map(i=>i.candidateId).filter(Boolean));
+  const candidates=new Map(event?.inputs.filter(i=>i.candidateId).map(i=>[i.candidateId,i]));
+  type CloseOrder={key:string;symbol:string;side:string;exchange:string;price:number;id:string;
+    q:number;f:number|null;amount:number|null;basis:number|null;status:string|null;
+    ref:string|null;consistent:boolean;receipt:boolean|null};
+  const orders:CloseOrder[]=snapshot.orders??[];
+  const attributed=new Map<string,CloseOrder>();
   if(event){
     const n=(kind:string)=>event.inputs.filter(i=>i.kind===kind).length;
     lines.push('매수 '+n('buy')+' · 매도 '+n('sell')+' · 종목 보류 '+n('hold')+' · 미선정 '+n('unselected'),
@@ -126,13 +141,16 @@ async function close(j:Job,now:Date){
       lines.push((side==='buy'?'매수':'매도')+' 보류 · '+event.holdReasons[side]);
     lines.push('장전 판단 · '+event.marker+(event.call?.traceId?' · trace:'+event.call.traceId:''));
   }else lines.push('장전 확정 기록 미확인 · 운용 데스크에서 후보 수집과 판단 상태 확인 필요');
-  for(const o of snapshot.orders??[]){
-    const pending=o.q-o.f;
-    const detail=o.f==null||['uncertain','unknown','sending'].includes(o.status)?
-      (o.f>0?o.f+'/'+o.q+'주 체결 · ':'')+'접수·최종 상태 미확인':
-      ['not_sent','rejected'].includes(o.status)?'미전송 또는 거절':
+  for(const o of orders){
+    const i=candidates.get(o.key);
+    if(o.consistent&&i&&i.symbol===o.symbol&&i.exchange===o.exchange&&i.side===o.side&&
+      i.price===o.price&&i.effectiveQuantity===o.q)attributed.set(o.key,o);
+    const pending=o.q-(o.f??0);
+    const state=verifiedOrderStatus(o.status,o.receipt,o.q,o.f);
+    const detail=!state?'접수·최종 상태 미확인':
+      state==='not_sent'||state==='rejected'?'미전송 또는 거절':
       o.f+'/'+o.q+'주 체결'+(!pending?'':' · '+pending+'주 '+(o.status==='cancelled'?'취소 확인':'최종 상태 미확인'));
-    lines.push(o.symbol+' · '+detail+' · order:'+o.id+(candidates.has(o.key)?'':' · 판단 연결 미확인'));
+    lines.push(o.symbol+' · '+detail+' · order:'+o.id+(o.ref?' · '+o.ref:'')+(attributed.has(o.key)?'':' · 판단 연결 미확인'));
   }
   if(!snapshot.orders?.length)lines.push('장전 후보 연결 주문 없음');
   const published=await readEvaluation().catch(()=>null);
@@ -140,8 +158,18 @@ async function close(j:Job,now:Date){
       Date.parse(published.result.asOf)<=+now&&Date.parse(published.result.asOf)>=Date.parse(event.decidedAt)
     ?published.result.records.filter(r=>r.market===j.market&&r.day===j.period&&!r.legacy&&
       r.callId===event.call.callId&&r.traceId===event.call.traceId&&r.prompt===event.call.promptVersion&&
-      r.strategyHash===event.strategyHash):[];
-  const linked=event&&event.inputs.every(i=>records.some(r=>r.id===j.market+'/'+j.period+'/'+i.ref&&r.symbol===i.symbol));
+      r.strategyHash===event.strategyHash&&r.eventHash===snapshot.hash):[];
+  // A new correction can have the same timestamp and filled quantity. A different
+  // sequence or amount must wait for the evaluation covering that exact observation.
+  const linked=event&&attributed.size===orders.length&&event.inputs.every(i=>{
+    const r=records.find(d=>d.decisionRef==='decision:'+event.marker+':'+i.ref);
+    if(!r||r.symbol!==i.symbol||r.kind!==i.kind||r.side!==i.side||r.executionState==='unlinked')return false;
+    const o=i.candidateId?attributed.get(i.candidateId):undefined;
+    if(!o)return !r.order?.quantity;
+    const a=r.order;
+    return a&&a.candidateId===o.key&&a.status===o.status&&a.quantity===o.q&&a.filled===o.f&&
+      a.amount===o.amount&&a.basis===o.basis&&a.observationRef===o.ref&&a.receipt===(o.receipt===true);
+  });
   if(!published||!linked)lines.push('해당 거래일 평가본 확인 대기');
   else{
     const levels=records.flatMap(r=>r.levels);

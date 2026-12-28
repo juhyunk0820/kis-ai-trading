@@ -35,7 +35,9 @@ import { dropSharedSnapshot, resetFingerprint, sharedSnapshot, snapshotChanged }
 import { tickQualityJobs } from './quality-jobs.ts';
 import { qualityApi } from './quality-api.ts';
 import { graphApi } from './graph-api.ts';
-import { currentEvaluation, evaluationPage, startEvaluations } from './evaluation-service.ts';
+import { currentEvaluation, evaluationPage, startEvaluations, requestReviewRefresh } from './evaluation-service.ts';
+import { navApi } from './nav-api.ts';
+import {cohortApi} from './comparison-cohorts.ts';
 import { runAction, startWorker } from './service.ts';
 import { requestUsPower } from './worker.ts';
 import { publishedLabReports } from './report-store.ts';
@@ -257,9 +259,30 @@ const server = http.createServer(async (req, res) => {
       const data=['PUT','POST'].includes(method??'')?await body(req,131072):{};
       if(!data||typeof data!=='object'||Array.isArray(data))return reply(res,422,{error:'입력을 확인하세요.'});
       const part=path.slice('/api/ai/quality/'.length);
+      const marker=new URL(req.url!,'http://localhost').searchParams.get('marker');
+      if(part==='shadow'&&method==='GET'&&marker!==null)Object.assign(data,{marker});
       const result=part==='graph'||part==='preview'
         ? await graphApi(part,method??'',data,{token,owner:()=>authorized(token,'owner')})
         : await qualityApi(part,method??'',data);
+      return reply(res,result.status,result.body);
+    }
+    if(path==='/api/evaluation/cohorts'){
+      if(!authorized(token,'owner')||mode==='live')return reply(res,403,{error:'모의 환경 오너 전용입니다.'});
+      const query=new URL(req.url!,'http://localhost').searchParams;
+      const id=query.get('id');
+      const input=method==='POST'?await body(req):null;
+      const result=await transaction(async c=>{
+        if(method==='GET')await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        return cohortApi(c,method??'',id,input,new Date(),query.get('revision'));
+      });
+      return reply(res,result.status,result.body);
+    }
+    if (path === '/api/evaluation/nav') {
+      const owner=authorized(token,'owner');
+      if (!owner||mode!=='paper') return reply(res,403,{error:'모의계좌 오너만 명세를 확인할 수 있습니다.'});
+      const data=method==='POST'?await body(req):null;
+      const result=await navApi(db,owner,method??'',new URL(req.url!,'http://localhost').searchParams.get('day'),data);
+      if(method==='POST'&&result.status===200)requestReviewRefresh();
       return reply(res,result.status,result.body);
     }
     if (path === '/api/evaluations' || path === '/api/evaluation-summary' || path?.startsWith('/api/evaluations/')) {

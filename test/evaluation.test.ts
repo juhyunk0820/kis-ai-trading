@@ -8,6 +8,66 @@ function score(x=syntheticEvaluation()){
   validateResults(x,v);
   return v;
 }
+
+test('evaluation discloses exact decision and cumulative observation, and quarantines unverified fills',()=>{
+  const x=syntheticEvaluation();
+  x.orders[1].observationRef='observation:450';
+  const sale=()=>score(x).records.find(r=>r.kind==='sell')!;
+  assert.equal(sale().decisionRef,'decision:plan-US-2026-11-02:S2');
+  assert.equal(sale().order?.observationRef,'observation:450');
+  assert.equal(sale().executionState,'filled');
+  x.orders[1].receipt=false;
+  assert.equal(sale().executionState,'unconfirmed');
+  assert.ok(sale().executionIssue);
+  assert.equal(sale().realized,null);
+  assert.equal(score(x).stats[0].unconfirmed,1);
+  x.orders[1].receipt=true;
+  x.orders[1].filled=1;
+  assert.equal(sale().realized,null,'a completed order must match its expected quantity');
+  x.orders[1].status='partial';
+  x.orders[1].amount=202;
+  assert.equal(sale().executionState,'partial');
+  assert.equal(sale().realized,-13);
+  x.orders[1].status='cancelled';
+  assert.equal(sale().executionState,'cancelled');
+  assert.equal(sale().realized,-13);
+  x.orders[1].directed=true;
+  assert.equal(sale().executionState,'directed');
+  assert.equal(sale().realized,null);
+});
+
+test('no attribution for pre-decision, mismatched size, unobserved or duplicate candidate paths',()=>{
+  const x=syntheticEvaluation();
+  const buy=()=>score(x).records.find(r=>r.kind==='buy')!;
+  x.orders[0].observedAt='2026-11-02T12:00:00Z';
+  assert.equal(buy().executionState,'unlinked');
+  assert.equal(buy().avg,null);
+  assert.equal(score(x).stats[0].unlinked,1);
+  x.orders[0].observedAt='2026-11-02T20:00:00Z';
+  x.orders[0].quantity=7;
+  assert.equal(buy().executionState,'unlinked');
+  assert.equal(buy().avg,null);
+  x.orders.shift();
+  assert.equal(buy().executionState,'unobserved');
+  x.runs[0].inputs[0].candidateId='AAPL';
+  assert.throws(()=>score(x));
+  const y=syntheticEvaluation();
+  y.orders[0].observationRef=y.orders[1].observationRef;
+  assert.throws(()=>score(y));
+});
+
+test('blocked decisions and missing cash amounts distinguish no order, execution, and price evidence',()=>{
+  const x=syntheticEvaluation();
+  x.orders[0].amount=null;
+  const buy=()=>score(x).records.find(r=>r.kind==='buy')!;
+  assert.equal(buy().executionState,'cancelled');
+  assert.equal(buy().avg,null);
+  assert.match(buy().executionIssue!,/체결금액/);
+  x.orders.shift();
+  Object.assign(x.runs[0].inputs[0],{candidateId:null,blocked:'budget',effectiveQuantity:0});
+  assert.equal(buy().executionState,'no_order');
+  assert.equal(score(x).stats[0].sent,1);
+});
 const near=(v:number|null,n:number)=>assert.ok(v!==null&&Math.abs(v-n)<1e-8);
 
 test('direction is independent of realized P&L and execution size',()=>{
@@ -63,6 +123,7 @@ test('unknown calendar and unreconciled amounts stay unavailable, earlier period
 });
 test('quarantine duplicate or mismatched decisions, unsupported price versions and edited results',()=>{
   for(const mutate of [
+    (x:ReturnType<typeof syntheticEvaluation>)=>x.runs[0].marker='shadow-US-'+x.runs[0].day,
     (x:ReturnType<typeof syntheticEvaluation>)=>x.runs.push(x.runs[0]),
     (x:ReturnType<typeof syntheticEvaluation>)=>x.orders[0].symbol='OTHER',
     (x:ReturnType<typeof syntheticEvaluation>)=>x.prices[0].adjustment='unknown',

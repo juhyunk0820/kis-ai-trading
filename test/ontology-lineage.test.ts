@@ -19,7 +19,14 @@ test('order timeline uses exact app candidate, day and last cumulative correctio
   for(const [t,qty] of [[30,0],[31,2],[32,4]]){
     const r=await executionFor(db,target,at(t));
     assert.equal(r.filled,qty);
+    assert.equal(r.status,'uncertain');
+    assert.equal(r.receipt,false);
   }
   assert.equal((await executionFor(db,{...target,symbol:'NVDA'},at(33))).status,'unlinked');
   assert.equal((await executionFor(db,{...target,day:'2026-11-03'},at(33))).status,'unlinked');
+  assert.equal((await executionFor(db,{...target,allowed:3},at(33))).status,'unlinked');
+  assert.equal((await executionFor(db,{...target,price:3},at(33))).status,'unlinked');
+  assert.equal((await executionFor(db,{...target,decidedAt:at(31).toISOString()},at(33))).status,'unlinked');
+  await db.query("UPDATE orders SET quantity=6 WHERE id='O'");
+  assert.equal((await executionFor(db,target,at(33))).status,'unlinked');
 }));

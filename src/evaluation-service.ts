@@ -12,6 +12,8 @@ type Current = {revision:string; result:EvaluationResult; stale:boolean};
 let pending:Promise<Current>|null=null;
 let cached:Current|null=null;
 let checkedAt=0;
+// A restart may have interrupted publication immediately after a committed correction.
+let reviewGeneration=0, evaluatedGeneration=mode==='paper'?-1:0;
 const minute=60000;
 export function dueAfter(now:Date){
   // First reconciliation and a second pass for delayed bars six hours after
@@ -28,9 +30,9 @@ export function evaluationRefresh(path:string, accountMode:typeof mode, run:()=>
   // If a successful poll finds no changed values, the last release's asOf
   // remains unchanged. Remember the poll only for that same release.
   let confirmed: {revision:string; at:number} | undefined;
-  return async (now=new Date()):Promise<Current>=>{
+  return async (now=new Date(),force=false):Promise<Current>=>{
     const previous=await read();
-    if(previous && previous.result.formula===formula){
+    if(!force && previous && previous.result.formula===formula){
       const last=Math.max(Date.parse(previous.result.asOf),confirmed?.revision===previous.revision?confirmed.at:0);
       if(accountMode==='fixture'||last>=dueAfter(now))return previous;
     }
@@ -41,7 +43,7 @@ export function evaluationRefresh(path:string, accountMode:typeof mode, run:()=>
       if(!current.stale)confirmed={revision:current.revision,at:+now};
       return current;
     } catch {
-      if(previous)return {...previous,stale:true};
+      if(previous?.result.formula===formula)return {...previous,stale:true};
       throw Error('No available evaluation');
     }
   };
@@ -51,9 +53,27 @@ const latest=evaluationRefresh(directory,mode,()=>promisify(execFile)(process.ex
   timeout:90000, windowsHide:true, maxBuffer:8192,
 }));
 export async function currentEvaluation():Promise<Current>{
-  if(cached&&Date.now()-checkedAt<minute)return cached;
-  pending??=latest().then(v=>{checkedAt=Date.now();cached=v;return v}).finally(()=>{pending=null});
-  return pending;
+  const generation=reviewGeneration;
+  if(cached&&generation===evaluatedGeneration&&Date.now()-checkedAt<minute)return cached;
+  pending??=latest(new Date(),generation!==evaluatedGeneration).then(v=>{
+    if(!v.stale)evaluatedGeneration=generation;
+    checkedAt=Date.now();cached=v;return v;
+  }).finally(()=>{pending=null});
+  const current=await pending;
+  if(!current.stale&&evaluatedGeneration!==reviewGeneration)return currentEvaluation();
+  return current;
+}
+// Coalesce a burst of corrections. Never run the worker or call a model here.
+let refreshTimer:ReturnType<typeof setTimeout>|undefined;
+export function requestReviewRefresh(){
+  reviewGeneration++;
+  clearTimeout(refreshTimer);
+  refreshTimer=setTimeout(async()=>{
+    await pending?.catch(()=>{});
+    if(evaluatedGeneration!==reviewGeneration)
+      await currentEvaluation().catch(()=>console.warn('명세 정정 후 평가 갱신 대기'));
+  },1500);
+  refreshTimer.unref();
 }
 export function startEvaluations(quality?:(now:Date)=>Promise<unknown>){
   let checking=false, nextRefresh=0;

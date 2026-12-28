@@ -526,7 +526,7 @@ function screenContext() {
   const symbol = page === "markets" ? marketView.focus() : null;
   return { page, title: titles[page], ...(symbol || {}) };
 }
-function navigate(to) {
+function navigate(to, review = false) {
   if (!Object.hasOwn(titles, to) || (ownerPages.has(to) && snapshot?.canManageStrategy !== true)) return;
   if (page === "markets" && to !== page) marketView.leave();
   if (page === "ax" && to !== page) graphView.leave();
@@ -560,7 +560,7 @@ function navigate(to) {
   if (page === "disclosures") disclosuresView.open();
   if (page === "calendar") calendarView.open();
   if (page === "aiops") aiOpsView.open();
-  if (page === "evaluations") evaluationView.open();
+  if (page === "evaluations") review ? evaluationView.openReview() : evaluationView.open();
   drawData();
   drawActions();
 }
@@ -933,7 +933,13 @@ function drawActions() {
         ),
       ) +
       "</div>";
-    if (s.mode !== "fixture")
+    if (s.mode === "paper" && s.canManageStrategy === true)
+      html += panel(
+        "입출금·비용 확인",
+        note("AI 판단 평가에서 일별 입출금과 수수료, 세금을 증권사 명세와 대조해 계좌 성과를 확인하세요.") +
+          '<button type="button" data-nav-review>일별 명세 확인</button>',
+      );
+    if (s.mode === "live")
       html += panel(
         "입출금 순액 확인",
         note(
@@ -1359,8 +1365,8 @@ async function submitAction(event) {
         break;
       }
       case "cashflow":
-        if (s.mode === "fixture")
-          throw Error("합성 계좌는 입출금 확인 대상이 아닙니다.");
+        if (s.mode !== "live")
+          throw Error("운영 계좌의 일별 명세 확인 화면에서 저장하세요.");
         path = "cashflow";
         body = { day: values.day, netKrw: Number(values.netKrw) };
         break;
@@ -1427,6 +1433,7 @@ document.addEventListener("click", (event) => {
     drawData();
     document.querySelector('button[data-asset-currency][aria-pressed="true"]')?.focus({preventScroll:true});
   } else if (el.dataset.navGroup) toggleGroup(el);
+  else if (el.dataset.navReview != null) navigate("evaluations", true);
   else if (el.dataset.page) navigate(el.dataset.page);
   else if (el.dataset.detail) details(el.dataset.detail, el.dataset.key);
 });

@@ -1,7 +1,7 @@
 "use strict";
 const shadowView=(()=>{
   const path="/api/ai/quality/shadow";
-  const split=key=>key==="holdout"?"독립 평가":key==="review"?"검토용":"표본 대기";
+  const split=key=>key==="holdout"?"독립 평가":key==="review"?"검토용":"표본 구분 보류";
   const market=m=>m==="US"?"미국":"국내";
   const names=new Map(Object.entries({buy:"매수",sell:"매도",hold:"명시 보류",market_hold:"시장 보류",unselected:"미선정",
     invalid:"판단 무효",risk:"위험 한도",unknown:"구매력 미확인",quantity:"수량 제한",budget:"공동 예산",stopped:"정지",reduced:"축소",
@@ -46,6 +46,7 @@ const shadowView=(()=>{
       const count=items.filter(i=>i.available).length;
       root.innerHTML='<section class="panel">'+row('<h2>장전 판단 병행 비교</h2>'+button("refresh","목록 새로고침",false,busy))+
         text("과거 장전 입력과 근거 보강 규칙 비교 · 모의 전용 · 자동매매 설정 유지")+
+        text("최근 40회 중 자동으로 고정한 집단의 구분만 표시합니다. 구분을 보류한 회차도 원본이 확인되면 개별 비교할 수 있습니다.")+
         (list?text("검증된 회차 "+count+" / "+items.length+"건 · 독립 평가 "+items.filter(i=>i.split==="holdout"&&i.available).length+"건")+
           text(list.note)+(count?"":text("비교 가능한 회차가 없습니다.")):"")+
         (message?'<p role="status" aria-live="polite">'+esc(message)+'</p>':"")+

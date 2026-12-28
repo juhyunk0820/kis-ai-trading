@@ -124,6 +124,16 @@ test('백업 → 격리 복원 → 원장·잔고 대사 후 모의 잠금 해�
       await db.query(`INSERT INTO app_events(kind,severity,title,body,data) SELECT 'test.row','info','행 '||g,E'줄\\n"따옴표"',jsonb_build_object('g',g,'n',0.1234567890123456789::numeric) FROM generate_series(1,12001) g`);
       await db.query(`INSERT INTO ai_calls(role,task,model,ms,ok,error) VALUES('other','t','m',5,false,NULL)`);
       const before = (await db.query(`SELECT count(*)::int AS n, max(id)::text AS max, md5(string_agg(row_to_json(e)::text, '|' ORDER BY id)) AS h FROM app_events e`)).rows[0];
+      // Exercise non-empty v1 tables and their parent keys, including the immutable result history.
+      const {cohortApi}=await import('../src/comparison-cohorts.ts');
+      const sample=await cohortApi(db,'POST',null,{market:'US',from:'2026-12-07',to:'2026-12-09'},new Date('2026-12-10T21:00Z'));
+      assert('cohort' in sample.body);
+      await db.query(`INSERT INTO daily_nav_reviews(scope,day,revision,valuation_at,reviewed_at,statement)
+        SELECT id,'2026-12-11',1,'2026-12-10T21:45Z','2026-12-12T00:00Z','{"source":"fixture"}' FROM ontology_scope;
+        INSERT INTO evaluation_runs(marker,market,trading_date,event)
+          VALUES ('plan-US-2026-12-10','US','2026-12-10','{"marker":"plan-US-2026-12-10","inputs":[]}');
+        INSERT INTO comparison_sources(scope,marker,digest,snapshot)
+          SELECT id,'plan-US-2026-12-10','fixture','{"source":"restore-test"}' FROM ontology_scope`);
       const now = new Date('2026-12-10T22:00:00Z'); // 07:00 KST on the 11th
       const manifest = await b.runBackup(store, now);
       assert.equal(manifest.date, '2026-12-11');
@@ -184,6 +194,15 @@ test('백업 → 격리 복원 → 원장·잔고 대사 후 모의 잠금 해�
       await configure('11111111');
       const started = performance.now();
       const restored = await b.restoreBackup(store,date,target);
+      for(const table of ['daily_nav_reviews','evaluation_runs','comparison_sources','comparison_cohorts',
+        'comparison_results','comparison_refresh','report_order_states']){
+        const select='SELECT row_to_json(t)::text AS entry FROM '+table+' t ORDER BY 1';
+        const original=(await db.query(select)).rows;
+        assert(original.length>0,table);
+        assert.deepEqual((await target.query(select)).rows,original,table);
+      }
+      await assert.rejects(target.query("UPDATE comparison_results SET seal='changed'"),/immutable/);
+      await assert.rejects(target.query('DELETE FROM daily_nav_reviews'),/corrected/);
       t.diagnostic(`격리 복원 ${Math.round(performance.now()-started)}ms · ${restored.tables.length}개 표`);
       const startup = async () => {
         const sourceUrl = process.env.DATABASE_URL!;
@@ -248,9 +267,11 @@ test('백업 → 격리 복원 → 원장·잔고 대사 후 모의 잠금 해�
       await configure('22222222');
       await assert.rejects(release(),/계좌/);
       await configure('11111111');
-      await target.query(`UPDATE valuations SET as_of='2026-12-12T00:00:00Z'`);
+      await assert.rejects(target.query(`UPDATE valuations SET as_of='2026-12-12T00:00:00Z'`),{code:'23503'});
+      await target.query(`INSERT INTO valuations(as_of,holdings,account_details)
+        SELECT '2026-12-12T00:00:00Z',holdings,account_details FROM valuations WHERE as_of='2026-12-10T21:45:00Z'`);
       await assert.rejects(release(),/잔고/);
-      await target.query(`UPDATE valuations SET as_of='2026-12-10T21:45:00Z'`);
+      await target.query(`DELETE FROM valuations WHERE as_of='2026-12-12T00:00:00Z'`);
       await target.query('UPDATE valuations SET account_details=NULL');
       await assert.rejects(release(),/잔고/);
       await target.query(`UPDATE valuations SET account_details='{"mode":"paper"}'`);

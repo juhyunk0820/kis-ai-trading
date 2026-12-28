@@ -18,17 +18,35 @@ export async function decisionOutcomesForView(evaluationId:string,asOf:Date,c:Re
   const matches=result.records.filter(d=>d.id===evaluationId&&!d.legacy);
   if(matches.length!==1)return null;
   const record=matches[0];
-  // v0.4 publications predate the account scope field. Require the exact captured run
-  // from this database too. Fixture publications are deliberately independent synthetic data.
-  if(mode!=='fixture'){
+  // The ref and model alone can be reused after a correction. Bind the whole frozen
+  // event and the latest cumulative observation to this database before joining.
+  if(mode!=='fixture'||record.eventHash){
+    if(!record.eventHash||record.executionState==='unlinked')return null;
     // evaluation-data.ts uses the later of the application decision and the DB capture time.
-    const {rowCount}=await c.query(`SELECT 1 FROM evaluation_runs
-      WHERE market=$1 AND trading_date=$2
-      AND date_trunc('milliseconds',greatest(recorded_at,(event->>'decidedAt')::timestamptz))=$3::timestamptz
-      AND event#>>'{call,traceId}'=$4 AND event#>>'{call,callId}'=$5
-      AND event->>'strategyHash'=$6`,
-      [record.market,record.day,record.decidedAt,record.traceId,record.callId,record.strategyHash]);
+    const {rowCount}=await c.query(`SELECT 1 FROM evaluation_runs e JOIN worker_state w ON w.key=e.marker
+      WHERE e.market=$1 AND e.trading_date=$2
+      AND date_trunc('milliseconds',greatest(e.recorded_at,(e.event->>'decidedAt')::timestamptz))=$3::timestamptz
+      AND encode(sha256(convert_to(e.event::text,'UTF8')),'hex')=$4
+      AND w.updated_at<=$5 AND e.recorded_at<=$5`,
+      [record.market,record.day,record.decidedAt,record.eventHash,result.asOf]);
     if(rowCount!==1)return null;
+    const o=record.order;
+    if(o?.quantity){
+      const latest=await c.query(`SELECT 'observation:'||h.sequence AS ref,h.status,h.filled::float8 AS filled,
+          coalesce(h.has_receipt AND (h.status IN ('open','partial','filled','cancelled','unknown') OR h.filled>0),false) AS receipt,
+          h.filled_amount::float8 AS amount,h.cost_basis::float8 AS basis
+        FROM orders o JOIN candidates c ON c.id=o.candidate_id
+        JOIN report_order_states h ON h.origin='app' AND h.order_id=o.id
+        WHERE c.id=$1 AND c.origin='strategy' AND c.source='preopen'
+          AND (c.market,c.trading_date,c.symbol,c.side,c.quantity) = ($2,$3,$4,$5,$6)
+          AND (o.market,o.trading_date,o.symbol,o.exchange,o.side,o.quantity,o.price)
+            = (c.market,c.trading_date,c.symbol,c.exchange,c.side,c.quantity,c.price)
+          AND h.observed_at BETWEEN o.created_at AND $7 ORDER BY h.observed_at DESC,h.sequence DESC LIMIT 1`,
+        [o.candidateId,record.market,record.day,record.symbol,record.side,o.quantity,asOf]);
+      const row=latest.rows[0];
+      if(!row||row.ref!==o.observationRef||row.status!==o.status||row.receipt!==o.receipt||row.filled!==o.filled||
+        row.amount!==o.amount||row.basis!==o.basis)return null;
+    }
   }
   return {asOf:result.asOf,revision,stale,rows:record.levels.map(l=>({
     horizon:l.h,benchmark:record.benchmark,day:l.day,state:l.state,

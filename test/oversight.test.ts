@@ -15,7 +15,9 @@ test('owner review links immutable close and weekly checks, isolated failures an
       VALUES('o-1','US','EXAMPLE','NAS','sell',5,20,2,'partial','2026-12-08','2026-12-08T16:00Z','2026-12-08T17:00Z','private-ticket');
     UPDATE ax_job_schedule SET checked_through='2026-12-08T21:29Z'`);
   const first=await oversight(now);
-  assert.deepEqual(first.coverage.map(m=>m.value),['0 / 1회','1 / 1회']);
+  assert.deepEqual(first.coverage.map(m=>m.value),['0 / 20회','1 / 20회','대상 미확인','0 / 1건']);
+  assert.match(first.coverage[1].note,/실행·원본 미확인/);
+  assert.match(first.coverage[3].note,/NVDA 1일 종목 종가 미확인/);
   assert.equal(first.unresolved?.[0]?.status,'partial');
   assert(!JSON.stringify(first).includes('private-ticket'));
   assert.deepEqual(await oversight(now),first);
@@ -53,7 +55,7 @@ test('owner review links immutable close and weekly checks, isolated failures an
   await c.query(`UPDATE evaluation_runs SET event=jsonb_set(event,'{inputs}','[null]'::jsonb)`);
   const corrupt=await oversight(later);
   assert.match(corrupt.coverage[1].note,/원본 미확인/);
-  assert.equal(corrupt.coverage[0].value,'0 / 1회');
+  assert.equal(corrupt.coverage[0].value,'0 / 20회');
   await tickQualityJobs(new Date('2026-12-09T03:00:00Z'));
   const recheck=(await jobState()).jobs.find((j:{market:string;pass:number})=>j.market==='US'&&j.pass===2);
   assert.equal(recheck?.status,'published');

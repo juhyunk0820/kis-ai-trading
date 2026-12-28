@@ -22,18 +22,22 @@ export function eligibleAt(boundary:string,times:(string|Date|null|undefined)[])
   return times.length>0&&times.every(t=>t!=null&&+new Date(t)<=limit);
 }
 export async function graphTarget(c:Reader,d:Record<string,unknown>,preview:boolean,now:Date):Promise<Target|Stop>{
-  const at=checkClock(d.asOf,now), question=typeof d.question==='string'?d.question.trim():'';
-  if(!at||question.length>600||(!preview&&!question))return clarify('질문과 결과 기준 시각을 확인하세요.');
+  const cutoff=checkClock(d.asOf,now), question=typeof d.question==='string'?d.question.trim():'';
+  if(!cutoff||question.length>600||(!preview&&!question))return clarify('질문과 결과 기준 시각을 확인하세요.');
   if(/(?:사줘|팔아|팔아줘|(?:매수|매도|주문|취소|중지|실행|발행|변경|설정|저장)\s*(?:해|하자|해줘|해봐|하라|부탁|해라|하세요|진행해))/u.test(question))
     return {status:'denied',reason:'근거 조회에서는 주문·발행·설정을 실행할 수 없습니다.'};
   const purpose=preview?d.kind:'graph_read';
   if(purpose!=='market_brief'&&purpose!=='trade_review'&&purpose!=='portfolio'&&purpose!=='graph_read'||preview&&purpose==='graph_read')return clarify('보고서 종류를 선택하세요.');
-  const refPattern=/(?:decision|order|candidate|proposal|signal):[A-Za-z0-9_.:-]+/g;
-  const refs=new Set([...(question.match(refPattern)??[]),...(d.decision!==undefined?[String(d.decision)]:[])]);
-  if(refs.size>1)return clarify('조회할 판단 또는 주문 참조 한 건을 선택하세요.');
+  const refPattern=/(?:decision|order|candidate|proposal|signal):[A-Za-z0-9_.:-]+|observation:[A-Za-z0-9_.:-]*/g;
+  const found=(question.match(refPattern)??[]).map(r=>r.startsWith('observation:')?r.replace(/\.$/,''):r);
+  const refs=new Set([...found,...(d.decision!==undefined?[String(d.decision)]:[])]);
+  if(refs.size>1)return clarify('조회할 판단·주문·체결 관측 참조 한 건을 선택하세요.');
   const ref=[...refs][0];
-  const anchor=ref?await resolveAnchor(c,ref,at):null;
-  if(refs.size&&!anchor)return clarify('이 시각에 확인할 수 있는 판단 또는 주문 참조를 선택하세요.');
+  const anchor=ref?await resolveAnchor(c,ref,cutoff):null;
+  if(refs.size&&!anchor)return clarify('이 시각에 확인할 수 있는 판단·주문·체결 관측 참조를 선택하세요.');
+  if(anchor?.observation&&(purpose==='market_brief'||purpose==='portfolio'))
+    return clarify('체결 관측은 개별 조회 또는 매매 결과 미리보기에서 확인하세요.');
+  const at=anchor?.observedAt?new Date(anchor.observedAt):cutoff;
   const market=d.market??anchor?.market;
   if((market!=='US'&&market!=='KR')||(anchor&&market!==anchor.market)||
       (market==='US'?/국내|한국장/:/미국|해외/).test(question))return clarify('대상 시장을 확인하세요.');

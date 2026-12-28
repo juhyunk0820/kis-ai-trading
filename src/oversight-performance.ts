@@ -4,7 +4,7 @@ import {bindScope,ontologyEnabled,type Reader} from './ontology.ts';
 import {formula,horizons,summarize,type EvaluatedDecision,type EvaluationResult} from './evaluation.ts';
 import {publicationReader} from './evaluation-store.ts';
 import {loadPortfolio} from './evaluation-nav.ts';
-import {evaluatePortfolio,type PortfolioInput} from './evaluation-portfolio.ts';
+import {evaluatePortfolio,reviewedPeriod,type PortfolioInput} from './evaluation-portfolio.ts';
 
 type Line={label:string;value:string;note:string;state:'ok'|'pending'|'warning'};
 const published=publicationReader(join(dataDir,'evaluations',mode),mode);
@@ -16,6 +16,7 @@ const unavailable=(note:string,state:Line['state']='pending'):Line[]=>[
 ];
 
 function execution(d:EvaluatedDecision){
+  if(d.executionState==='unconfirmed'||d.executionState==='unlinked'||d.executionState==='unobserved')return 'unknown';
   const o=d.order;
   if(!o||o.status==='not_sent'||o.status==='rejected')return 'notFilled';
   if(!o.receipt||!o.observedAt||!o.quantity||!['filled','partial','open','cancelled'].includes(o.status??''))
@@ -58,8 +59,10 @@ function marketLines(records:EvaluatedDecision[],market:'KR'|'US'):Line[]{
 function accountLines(saved:EvaluationResult['portfolio'],days:PortfolioInput):Line[]{
   // Reconcile the exact cutoff before showing amounts absent from the publication.
   const p=evaluatePortfolio(days);
+  const segment=days.some(d=>d.review)?reviewedPeriod(days):null;
   const matched=p.observations===saved.observations&&p.days===saved.days&&p.returnPct===saved.returnPct&&
-    p.drawdownPct===saved.drawdownPct&&p.reason===saved.reason;
+    p.drawdownPct===saved.drawdownPct&&p.reason===saved.reason&&p.reviewKey===saved.reviewKey&&
+    JSON.stringify(segment)===JSON.stringify(saved.reviewed);
   if(!matched)return [{label:'계좌 순손익·최대 낙폭',value:'미확인',state:'warning',
     note:'평가본과 같은 기준 시각의 순자산 기록이 일치하지 않습니다. 환율·거래비용·입출금 대사가 필요합니다.'}];
   const exposure=days.filter(d=>d.usdExposure);
@@ -77,8 +80,13 @@ function accountLines(saved:EvaluationResult['portfolio'],days:PortfolioInput):L
     {label:'최대 낙폭',value:pct(saved.drawdownPct),state:finite(saved.drawdownPct)?'ok':'pending',
       note:finite(saved.drawdownPct)?'입출금 조정 후 일별 누적 수익의 고점 대비 하락 · '+saved.days+'일':
         saved.reason??'완료된 일별 계좌 평가 확인이 필요합니다.'},
+    ...(segment?[{label:'명세 확인 구간 · 순손익',value:finite(segment.netPnlKrw)?amount(segment.netPnlKrw,'원'):'미확인',
+      state:finite(segment.netPnlKrw)?'ok' as const:'pending' as const,
+      note:segment.from+' ~ '+segment.to+' KST · '+(segment.reason??('수동 포함 '+pct(segment.returnPct)+
+        ' · 수수료 '+amount(segment.feesKrw!,'원')+' · 세금 '+amount(segment.taxKrw!,'원')+
+        ' · 외부 순입출금 '+amount(segment.externalKrw!,'원')))}]:[]),
     {label:'거래비용',value:costs?'순자산에 반영':'미확인',state:costs?'ok':'pending',
-      note:'수수료·세금의 원화 순자산 반영 여부입니다. AI 사용료는 별도입니다.'},
+      note:'누적 미반영 잔액만 평가액에서 조정합니다. AI 사용료는 별도입니다.'},
     {label:'원·달러 환율',value:!rates?'미확인':exposure.length?amount(exposure.at(-1)!.fx!,'원'):'달러 노출 없음',
       state:rates?'ok':'pending',note:(rates&&exposure.length?'달러 자산 보유일 중 마지막 환율 · '+exposure.at(-1)!.day+' · ':'')+
         '원화 순자산에 포함된 해외 자산은 다시 환산하지 않습니다.'},
@@ -96,16 +104,18 @@ async function runCheck(c:Reader,data:EvaluationResult){
     runs.set(d.market+'/'+d.day,d);
   }
   const inputs=[...runs.values()].map(d=>({market:d.market,day:d.day,at:d.decidedAt,
-    call:d.callId,trace:d.traceId,strategy:d.strategyHash,prompt:d.prompt}));
+    call:d.callId,trace:d.traceId,strategy:d.strategyHash,prompt:d.prompt,hash:d.eventHash}));
   const {rows:[row]}=await c.query<{matched:number;priced:number;usd:number|null}>(`
     WITH refs AS (SELECT * FROM jsonb_to_recordset($1::jsonb)
-      AS t(market text,day date,at timestamptz,call text,trace text,strategy text,prompt text))
+      AS t(market text,day date,at timestamptz,call text,trace text,strategy text,prompt text,hash text))
     SELECT count(e.marker)::int matched,count(DISTINCT a.id) FILTER(WHERE a.cost_usd>=0)::int priced,
       sum(a.cost_usd)::float8 usd
     FROM refs r LEFT JOIN evaluation_runs e ON e.market=r.market AND e.trading_date=r.day
       AND date_trunc('milliseconds',greatest(e.recorded_at,(e.event->>'decidedAt')::timestamptz))=r.at
       AND e.event#>>'{call,traceId}'=r.trace AND e.event#>>'{call,callId}'=r.call
       AND e.event->>'strategyHash'=r.strategy
+      AND encode(sha256(convert_to(e.event::text,'UTF8')),'hex')=r.hash
+      AND e.recorded_at<=$2
     LEFT JOIN ai_calls a ON a.id::text=r.call AND a.trace_id=r.trace AND a.prompt_version=r.prompt
       AND a.ok AND a.role='preopen' AND a.task='session_candidates' AND a.at<=$2`,
     [JSON.stringify(inputs),data.asOf]);
@@ -122,12 +132,12 @@ export async function performanceReview(c:Reader,now:Date):Promise<Line[]>{
   const pub=await published().catch(()=>null);
   if(!pub||pub.result.mode!==mode||pub.result.formula!==formula||!(Date.parse(pub.result.asOf)<=Math.min(+now,Date.now())))
     return unavailable('이 시점에 사용할 수 있는 검증본이 없습니다. 체결과 손익은 미확인입니다.');
-  await bindScope(c);
+  const scope=await bindScope(c);
   const {result,stale}=pub;
   const {verified,cost}=await runCheck(c,result);
   if(!verified&&mode!=='fixture')return unavailable('평가본과 현재 계좌의 장전 판단을 대조할 수 없습니다.','warning');
   const automatic=result.records.filter(d=>!d.legacy&&!d.order?.directed);
-  const portfolio=await loadPortfolio(c,result.asOf);
+  const portfolio=await loadPortfolio(c,result.asOf,mode==='paper'?scope:undefined);
   return [
     {label:'성과 평가본',value:mode==='fixture'?'합성 자료':stale?'이전 검증본':'모의계좌',state:stale?'warning':'ok',
       note:result.asOf+' · 오너 지시 및 불완전 과거 기록 제외 · 매도는 하락이 양수입니다.'},

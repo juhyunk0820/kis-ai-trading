@@ -263,6 +263,16 @@ test('백업 → 격리 복원 → 원장·잔고 대사 후 모의 잠금 해�
       const release = (id=generation,password='pw') => releaseRecoveredPaper(target,reader,id,password,()=>time);
       await assert.rejects(release(generation,'bad'),/오너/);
       await assert.rejects(release(randomUUID()),/세대/);
+      const worker = await target.connect();
+      try {
+        await worker.query('BEGIN');
+        assert.equal((await worker.query('SELECT pg_try_advisory_xact_lock(4172510) AS ok')).rows[0].ok,true);
+        await assert.rejects(release(), /워커/);
+        assert.equal(calls.length,0);
+      } finally {
+        await worker.query('ROLLBACK');
+        worker.release();
+      }
       await assert.rejects(releaseRecoveredPaper(target,reader,generation,'pw',()=>new Date('2026-12-11T01:00:00Z')), /장외/);
       await configure('22222222');
       await assert.rejects(release(),/계좌/);

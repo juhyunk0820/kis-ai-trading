@@ -1,6 +1,7 @@
 // 오른쪽 아래 AX 패널 (Windows). 어느 화면에서든 총괄 AI와 대화하고, 앱의 알림(이벤트 기록)을 본다. 웹 web/dock.js와 같은 동작.
 import React, { useCallback, useEffect, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import {useDeskViewport} from "./DeskViewport";
 import { request, type Session } from "./connection";
 import { Button } from "./controls";
 import { ChatView } from "./ChatView";
@@ -85,7 +86,7 @@ export function AxDock({ session, owner, hidden, context, onNavigate, onOpenRepo
   const [events, setEvents] = useState<AppEvent[]>([]), [error, setError] = useState(""), [seen, setSeen] = useState(0);
   // "왜?": 알림의 대상(주문·후보·의도·시그널·전략·종목)을 경위로 연다. 웹 dock.js와 같은 범위.
   const [why, setWhy] = useState<string | null>(null);
-  const { width, height } = useWindowDimensions();
+  const { width, height } = useDeskViewport();
   const poll = useCallback(async () => {
     if (!owner) return;
     try {

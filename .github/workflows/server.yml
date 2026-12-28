@@ -27,6 +27,7 @@ jobs:
         with:
           node-version: 26.14.0
           cache: npm
+      - run: node ops/version.mjs --check
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

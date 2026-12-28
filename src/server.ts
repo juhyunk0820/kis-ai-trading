@@ -143,6 +143,10 @@ const attempts = new Map<string, { count: number; until: number }>();
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
   '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/aiops.js', '/aiops.css', '/quality.js', '/quality.css', '/lineage.js', '/lineage.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js', '/evaluation.js', '/evaluation.css']);
+webAssets.add('/desk-core.js');
+webAssets.add('/desk-model.js');
+webAssets.add('/desk.js');
+webAssets.add('/desk.css');
 webAssets.add('/ontology.js');
 webAssets.add('/ontology.css');
 webAssets.add('/graph.js');

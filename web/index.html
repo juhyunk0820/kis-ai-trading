@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="/ontology.css" />
     <link rel="stylesheet" href="/graph.css" />
     <link rel="stylesheet" href="/evaluation.css" />
+    <link rel="stylesheet" href="/desk.css" />
   </head>
   <body>
     <header>
@@ -25,7 +26,7 @@
         <svg aria-hidden="true" viewBox="0 0 34 34">
           <rect width="34" height="34" rx="8" />
           <path d="M6 23l7-8 5 3 10-11m-6 0h6v6" /></svg
-        ><b>운용 데스크</b>
+        ><b>KIS AI Trading</b>
       </div>
       <div id="tape" class="tape" role="region" aria-label="시장 시세 띠" hidden></div>
       <div class="header-end">
@@ -73,10 +74,14 @@
         </div>
       </aside>
       <main class="workspace">
+        <div id="deskStatus" hidden></div>
         <div class="title-row">
           <h1 id="heading"></h1>
           <span id="stamp"></span>
         </div>
+        <div id="deskTabs" hidden></div>
+        <div id="deskScope" hidden></div>
+        <div id="deskMain" hidden></div>
         <div id="marketIndices" hidden></div>
         <section id="chatPage" aria-label="AX 대화 및 보고서" hidden></section>
         <section id="data"></section>
@@ -248,6 +253,7 @@
     <script src="/chat.js"></script>
     <script src="/dock.js"></script>
     <script src="/allocation.js"></script>
+    <script src="/desk.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

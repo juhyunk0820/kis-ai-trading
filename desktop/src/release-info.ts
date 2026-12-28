@@ -1,4 +1,7 @@
-export type ReleaseNotice = { version: string; date: string; title: string; changes: string[] };
+export type ReleaseNotice = {
+  version: string; date: string; title: string; changes: string[];
+  tags?: string[]; summary?: string; changeTags?: string[];
+};
 export type ReleaseInfo = { version: string; notices: ReleaseNotice[] };
 
 function versionParts(version: string) {
@@ -49,7 +52,10 @@ export function releaseHistory(installed: ReleaseInfo, server?: ReleaseInfo) {
     for (const entry of server.notices) {
       if (!entry || notices.has(entry.version) || typeof entry.date !== "string" ||
           typeof entry.title !== "string" || !Array.isArray(entry.changes) ||
-          !entry.changes.every(line => typeof line === "string")) continue;
+          !entry.changes.every(line => typeof line === "string") ||
+          (entry.summary !== undefined && typeof entry.summary !== "string") ||
+          [entry.tags,entry.changeTags].some(tags=>tags!==undefined &&
+            (!Array.isArray(tags)||tags.some(tag=>typeof tag!=="string")))) continue;
       try {
         if (compareVersions(entry.version, serverVersion) <= 0) notices.set(entry.version, entry);
       } catch { /* Ignore malformed metadata without losing the bundled notices. */ }

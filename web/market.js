@@ -27,13 +27,16 @@ const marketView = (() => {
     if (!matches) return [...items.values()].sort((a,b)=>a.symbol.localeCompare(b.symbol));
     return matches.map(x=>({ ...items.get(x.symbol),...x }));
   }
+  function quoteTimes(q) {
+    return [q?.sourceTime&&"시세 기준 "+clock(q.sourceTime),q?.asOf&&"수신 "+clock(q.asOf)].filter(Boolean).join(" · ")||"시각 미확인";
+  }
   function listPanel(s) {
     const rows = stocks(s), start = Math.min(resultPage, Math.max(0,Math.ceil(rows.length/12)-1))*12;
     const visible = rows.slice(start,start+12);
-    const content = visible.length ? dataRows(["종목","현재가","수신 방식","기준 시각"],visible.map(x=>{
+    const content = visible.length ? dataRows(["종목","최근 시세","수신 방식","기준·수신 시각"],visible.map(x=>{
       const q=x.quote;
       return [ticker(x.symbol,x.name)+'<small class="market-code">'+esc(x.symbol)+'</small>',
-        esc(q?fmt(q.price)+' '+q.currency:'—'),esc(q?.quality??'—'),esc(q?clock(q.sourceTime||q.asOf):'—')];
+        esc(q?fmt(q.price)+' '+q.currency:'—'),esc(q?.quality??'—'),esc(q?quoteTimes(q):'—')];
     })) : note(matches ? "일치하는 종목이 없습니다." : "보유·후보·시세 종목이 없습니다. 위에서 종목명 또는 코드를 검색하세요.");
     return panel(matches ? marketName(market)+" 종목 검색 결과" : marketName(market)+" 보유·후보·시세 종목",content+
       (rows.length>12 ? '<div class="controls market-pagination"><button type="button" data-market-step="-1"'+(start?'':' disabled')+
@@ -59,7 +62,7 @@ const marketView = (() => {
     if(!chartView || !intervalsEl)return;
     const st=chartStatus??{interval:chartView.interval()};
     for(const el of intervalsEl.children)el.setAttribute("aria-pressed",String(el.dataset.chartInterval===st.interval));
-    const notice=byId("chartNotice"),text=[st.loading?"차트 조회 중":"",st.error,st.source,st.notice,
+    const notice=byId("chartNotice"),text=[st.loading?"차트 조회 중":st.count===0&&!st.error&&!st.notice?"이 주기에 확인된 봉이 없습니다.":"",st.error,st.source,st.notice,
       st.hasCloses?"시가·고가·저가가 없는 구간은 종가선으로 표시합니다.":""].filter(Boolean).join(" · ");
     if(notice.dataset.text!==text){
       notice.dataset.text=text;
@@ -119,14 +122,16 @@ const marketView = (() => {
     if(root.dataset.symbol!==selected){
       root.dataset.symbol=selected;
       root.innerHTML='<section class="panel"><div class="panel-head"><h2 id="marketStockTitle"></h2><div class="controls"><span id="marketWatch"></span><button type="button" data-market-close>상세 닫기</button></div></div>'+
-        '<div id="marketStockSummary"></div>'+chartShell()+'<div class="panel-head"><h4>호가</h4><button type="button" data-book-refresh>호가 새로고침</button></div>'+
-        '<div id="marketBook"></div><div id="marketHealth"></div><div id="marketSources"></div></section>';
+        '<div id="marketStockSummary"></div><div class="market-prices"><div class="market-chart">'+chartShell()+'</div>'+
+        '<div class="market-orderbook"><div class="panel-head"><h4>호가</h4><button type="button" data-book-refresh>호가 새로고침</button></div>'+
+        '<div id="marketBook"></div></div></div><div id="marketSources"></div><div id="marketHealth"></div></section>';
       mountChart();
     }
-    const q=s.quotes.find(q=>q.market===market && q.symbol===selected) || detail?.quote;
+    const current=s.quotes.find(q=>q.market===market && q.symbol===selected && q.currency!=="POINT");
+    const q=!current || Date.parse(detail?.quote?.asOf)>Date.parse(current.asOf) ? detail?.quote : current;
     byId("marketStockTitle").textContent=detail?.name || stocks(s).find(x=>x.symbol===selected)?.name || selected;
     patch("marketStockSummary", row(selected,detail?.exchange || marketName(market),q?fmt(q.price)+' '+(market==="KR"?"KRW":"USD"):"현재가 대기")+
-      (q?note(q.quality+" · "+clock(q.sourceTime||q.asOf)):"")+(detailMessage?note(detailMessage):""));
+      (q?note(q.quality+" · "+quoteTimes(q)):"")+(detailMessage?note(detailMessage):""));
     patch("marketWatch",watchButton()+(typeof ontologyView==="undefined"?"":ontologyView.stock(s,market,selected)));
     showChart();patch("marketBook",bookMarkup());patch("marketHealth",healthMarkup());patch("marketSources",sourcesMarkup());
     const phase=marketIsOpen();
@@ -149,7 +154,9 @@ const marketView = (() => {
     }
     patch("marketTabs",["KR","US"].map(m=>'<button type="button" aria-pressed="'+(m===market)+'" data-stock-market="'+m+'">'+(m==="KR"?"국내":"해외 · 미국")+'</button>').join(""));
     byId("marketMessage").textContent=searchMessage;
-    loadOverview();patch("marketOverview",overviewView.markup(overviews[market]));overviewView.paint(document.getElementById("marketOverview"));
+    const overview=byId("marketOverview");
+    overview.hidden=matches!==null||!!searchMessage;
+    if(!overview.hidden){loadOverview();patch("marketOverview",overviewView.markup(overviews[market]));overviewView.paint(overview);}
     drawDetail(s);patch("marketList",listPanel(s));patch("marketCandidates",candidates(s));
     patch("marketNews",s.news?.length?'<details class="panel"><summary>세계 시장 자료</summary>'+s.news.slice(0,8).map(n=>
       '<div class="row"><div><strong>'+esc(n.title)+'</strong><small>'+esc(clock(n.asOf))+'</small></div>'+detailButton("news",n.id,"자료 열기")+'</div>').join("")+'</details>':"");
@@ -158,51 +165,79 @@ const marketView = (() => {
   function loadOverview(){
     const m=market,cur=overviews[m];
     if(cur?.loading||(cur&&Date.now()-cur.at<300000))return;
-    overviews[m]={...cur,loading:true,at:cur?.at??0};
+    const pending=overviews[m]={...cur,loading:true,at:cur?.at??0};
     void Promise.all([request("/api/market-overview/"+m),request("/api/market-temperature?market="+m).catch(()=>null)])
-      .then(([data,temp])=>{overviews[m]={data,temp,at:Date.now()};})
-      .catch(e=>{overviews[m]={...overviews[m],loading:false,error:e.message,at:Date.now()};}).finally(refreshView);
+      .then(([data,temp])=>({data,temp}),error=>({...cur,error:error.message}))
+      .then(result=>{
+        if(overviews[m]!==pending)return;
+        overviews[m]={...result,at:Date.now()};
+        if(m===market)refreshView();
+      });
   }
   function refreshView() { if(page==="markets" && snapshot) draw(byId("data"),snapshot); }
   function stopDetail(){
     ++serial;chartView?.dispose();chartView=null;chartStatus=null;bookWatch?.dispose();bookWatch=null;
     // The detail markup is rebuilt (and the chart mounted again) on the next draw, even for the same symbol.
-    const root=byId("marketSelected");if(root)root.dataset.symbol="";
+    const root=byId("marketSelected");if(root){root.replaceChildren();root.dataset.symbol="";}
     selected="";bookError="";chartPhase=undefined;detail=book=sources=health=null;detailMessage="";
   }
   function leave(){stopDetail();++searchSerial;searchMessage="";}
-  function reset(){leave();market="KR";matches=null;search="";resultPage=0;candidateCount=6;}
+  function reset(){
+    leave();market="KR";matches=null;search="";resultPage=0;candidateCount=6;
+    delete overviews.KR;delete overviews.US;
+    byId("data")?.querySelector(".market-workspace")?.remove();
+  }
   function mountChart(){
     const host=byId("priceChart");
     if(!host||!selected)return;
     const path="/api/market/"+market+"/"+encodeURIComponent(selected);
+    const id=serial;
     chartView?.dispose();
     try{
-      chartView=priceChart.create(host,{market,interval:"1d",isOpen:marketIsOpen,
+      chartView=priceChart.create(host,{market,symbol:selected,interval:"1d",isOpen:marketIsOpen,
         load:(interval,before)=>request(path+"/chart?interval="+interval+(before?"&before="+encodeURIComponent(before):"")),
-        onStatus:st=>{chartStatus=st;showChart();}});
+        onStatus:st=>{if(id===serial){chartStatus=st;showChart();}}});
       chartView.active(!document.hidden);
     }catch(e){chartView=null;host.replaceChildren();host.append(Object.assign(document.createElement("p"),{className:"meta",textContent:e.message}));}
   }
   function openSymbol(symbol) {
+    if(page!=="markets"||!snapshot||!symbol)return;
     stopDetail();
     const id=serial,path="/api/market/"+market+"/"+encodeURIComponent(symbol);
     selected=symbol;
+    unified.instrument(market,symbol);
     refreshView();
     byId("marketSelected")?.scrollIntoView({block:"nearest"});
     bookWatch=stockChart.watchBook(()=>request(path+"/book"),(value,error)=>{
       if(id===serial){book=value;bookError=error;patch("marketBook",bookMarkup());}
     },marketIsOpen);
     bookWatch.active(!document.hidden);
-    void request(path+"?history=0").then(r=>{if(id===serial)detail=r;}).catch(e=>{if(id===serial)detailMessage=e.message;}).finally(refreshView);
-    void request(path+"/sources").then(r=>{if(id===serial)sources=r;}).catch(e=>{if(id===serial)sources={notice:e.message};}).finally(refreshView);
-    void request(path+"/health").then(r=>{if(id===serial)health=r;}).catch(e=>{if(id===serial)health={notice:e.message};}).finally(refreshView);
+    async function load(suffix,apply){
+      let result;
+      try{result=await request(path+suffix);}
+      catch(e){result={notice:e.message};}
+      if(id!==serial||page!=="markets"||!snapshot)return;
+      apply(result);
+      drawDetail(snapshot);
+    }
+    void load("?history=0",r=>{
+      if(r.market!==market||r.symbol!==symbol){detailMessage=r.notice||"선택한 종목의 시세를 확인하지 못했습니다.";return;}
+      detail=r;
+    });
+    void load("/sources",r=>{sources=r;});
+    void load("/health",r=>{health=r;});
   }
-  document.addEventListener("input",e=>{ if(e.target.id==="marketTerm")search=e.target.value; });
+  document.addEventListener("input",e=>{
+    if(page!=="markets"||e.target.id!=="marketTerm")return;
+    search=e.target.value;
+    ++searchSerial;
+    if(matches||searchMessage){matches=null;searchMessage="";resultPage=0;refreshView();}
+  });
   document.addEventListener("submit",async e=>{
-    if(e.target.id!=="marketSearch")return;
+    if(page!=="markets"||!snapshot||e.target.id!=="marketSearch")return;
     e.preventDefault(); const id=++searchSerial; const query=search.trim();
     if(!query) { matches=null;searchMessage="";resultPage=0;refreshView();return; }
+    if(selected){stopDetail();unified.instrument(market,null);}
     searchMessage="종목 검색 중";refreshView();
     try {
       const out=await request("/api/market/"+market+"?q="+encodeURIComponent(query));
@@ -214,10 +249,18 @@ const marketView = (() => {
   document.addEventListener("click",e=>{
     const el=e.target.closest("button"); if(page!=="markets" || !el)return;
     if(el.dataset.stockMarket) {
-      leave();market=el.dataset.stockMarket;search="";matches=null;resultPage=0;candidateCount=6;byId("marketTerm").value="";refreshView();
+      if(market===el.dataset.stockMarket)return;
+      leave();market=el.dataset.stockMarket;search="";matches=null;resultPage=0;candidateCount=6;byId("marketTerm").value="";
+      unified.instrument(market,null);refreshView();
     } else if(el.dataset.marketSymbol)openSymbol(el.dataset.marketSymbol);
-    else if("marketClose" in el.dataset){stopDetail();refreshView();}
-    else if("watchToggle" in el.dataset && selected){el.disabled=true;void watchlistView.toggle(market,selected).then(on=>{detailMessage=on?"관심종목에 담았습니다. 알림은 관심종목 화면에서 겁니다.":"관심종목에서 뺐습니다.";}).catch(e=>{detailMessage=e.message;}).finally(refreshView);}
+    else if("marketClose" in el.dataset){stopDetail();unified.instrument(market,null);refreshView();}
+    else if("watchToggle" in el.dataset && selected){
+      const id=serial;
+      el.disabled=true;
+      void watchlistView.toggle(market,selected)
+        .then(on=>on?"관심종목에 담았습니다. 알림은 관심종목 화면에서 겁니다.":"관심종목에서 뺐습니다.",e=>e.message)
+        .then(message=>{if(id===serial){el.disabled=false;detailMessage=message;refreshView();}});
+    }
     else if("bookRefresh" in el.dataset && selected)void bookWatch?.refresh();
     else if(el.dataset.chartInterval && chartView){void chartView.select(el.dataset.chartInterval);}
     else if("marketClear" in el.dataset){++searchSerial;search="";matches=null;searchMessage="";resultPage=0;byId("marketTerm").value="";refreshView();}
@@ -230,9 +273,10 @@ const marketView = (() => {
   });
   window.addEventListener("online",()=>{if(selected&&!document.hidden){void bookWatch?.refresh();void chartView?.refresh();}});
   function show(m,symbol){
-    if(m!=="KR"&&m!=="US")return;
+    if(page!=="markets"||!snapshot||(m!=="KR"&&m!=="US"))return;
     if(m!==market){leave();market=m;search="";matches=null;resultPage=0;candidateCount=6;const term=byId("marketTerm");if(term)term.value="";}
-    openSymbol(symbol);
+    if(symbol)openSymbol(symbol);
+    else {stopDetail();unified.instrument(market,null);refreshView();}
   }
   /** The symbol on screen, for the AX panel's context ("이거 사줘"). */
   const focus=()=>selected?{market,symbol:selected,name:(snapshot?.quotes||[]).find(q=>q.market===market&&q.symbol===selected)?.name||detail?.quote?.name||selected}:null;

@@ -1,4 +1,5 @@
 import { theme } from "./theme";
+import {useApprovalReady,approvalWait} from "./ApprovalGate";
 import React, {useCallback, useEffect, useRef, useState} from "react";
 import {StyleSheet, Text, TextInput, View} from "react-native";
 import {HttpError, request, type Session} from "./connection";
@@ -172,6 +173,7 @@ function RuleEditor({index, rule, disabled, onChange, onDelete}: {
 }
 
 function MarketEditor({market, session, onExpired, active, fixture}: OwnerProps & {market: StrategyMarket}) {
+  const ready=useApprovalReady();
   const [saved, setSaved] = useState<StrategyRecord | null>(null);
   const [form, setForm] = useState<StrategyForm | null>(null);
   const [result, setResult] = useState<Preview | null>(null);
@@ -242,6 +244,7 @@ function MarketEditor({market, session, onExpired, active, fixture}: OwnerProps 
   const parsed = parseForm(form);
   const dirty = JSON.stringify(form) !== JSON.stringify(toForm(saved.settings));
   async function submit(action: "save" | "preview" | "test") {
+    if(action==="save"&&!ready){setError(approvalWait);return;}
     if (!saved || !parsed.settings || busy || submitting.current || !active) return;
     submitting.current = true;
     const id = ++sequence.current;
@@ -382,9 +385,14 @@ function MarketEditor({market, session, onExpired, active, fixture}: OwnerProps 
   );
 }
 
-export function StrategySettings(props: OwnerProps) {
-  const [market, setMarket] = useState<StrategyMarket>("KR");
-  const [openedUS, setOpenedUS] = useState(false);
+export function StrategySettings(props: OwnerProps & {target?:StrategyMarket}) {
+  const [market, setMarket] = useState<StrategyMarket>(props.target??"KR");
+  const [openedUS, setOpenedUS] = useState(props.target==="US");
+  useEffect(()=>{
+    if(!props.active||!props.target)return;
+    if(props.target==="US")setOpenedUS(true);
+    setMarket(props.target);
+  },[props.active,props.target]);
   return (
     <View style={s.sections}>
       <View style={s.options}>

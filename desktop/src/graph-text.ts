@@ -30,21 +30,24 @@ export function kstInput(value:string){
   if(!Number.isFinite(+local)||!local.toISOString().startsWith(iso))return null;
   return new Date(+local-9*3600000).toISOString();
 }
-export function graphRequest(input:Inputs,cap:Availability,requestId:string,anchor?:Anchor){
+export type DeskDraft=ReturnType<typeof import('../../web/desk-core.js').inquiry>;
+export function graphRequest(input:Inputs,cap:Availability,requestId:string,anchor?:Anchor,draft?:DeskDraft){
+  if(anchor&&draft)throw Error('하나의 조회 기준만 지정하세요.');
+  const ref=anchor??draft;
   const preview=!anchor&&input.kind!=='graph';
   if(preview?!cap.preview:!cap.read)throw Error('선택한 조회 경로가 중지되었습니다.');
   const question=input.question.trim();
   if(!preview&&!question)throw Error('조회할 내용을 입력하세요.');
-  const day=anchor?.day??input.day.trim();
+  const day=ref?.day??input.day.trim();
   if(day&&(!/^\d{4}-\d\d-\d\d$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day))
     throw Error('거래일을 YYYY-MM-DD 형식으로 입력하세요.');
-  const asOf=anchor?.asOf??kstInput(input.asOf);
+  const asOf=ref?.asOf??kstInput(input.asOf);
   if(asOf===null)throw Error('기준 시각을 YYYY-MM-DD HH:mm 형식으로 입력하세요.');
-  const symbol=anchor?'':input.symbol.trim();
-  return {path:preview?previewEndpoint:graphEndpoint,body:{requestId,question,market:anchor?.market??input.market,
-    ...(anchor?{decision:anchor.decision}:{}),...(symbol?{symbol}:{}),...(day?{day}:{}),...(asOf?{asOf}:{}),
+  const symbol=ref?.decision?'':draft?.symbol??input.symbol.trim();
+  return {path:preview?previewEndpoint:graphEndpoint,body:{requestId,question,market:ref?.market??input.market,
+    ...(ref?.decision?{decision:ref.decision}:{}),...(symbol?{symbol}:{}),...(day?{day}:{}),...(asOf?{asOf}:{}),
     ...(preview?{kind:input.kind}:{}),useModel:cap.paid===true&&input.useModel,
-    semantic:cap.embedding===true&&input.semantic&&!anchor&&!symbol&&!!question}};
+    semantic:cap.embedding===true&&input.semantic&&!ref&&!symbol&&!!question}};
 }
 export function checkedDetail(old:Ready,reply:Answer,id:string){
   if(reply.status!=='ready'||!old.proof||reply.proof!==old.proof||old.market!==reply.market||old.day!==reply.day||

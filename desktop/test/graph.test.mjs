@@ -10,6 +10,19 @@ test('근거 원문은 허용한 SBH News HTTPS 주소만 연다',()=>{
 const cap={read:true,preview:true,paid:false,embedding:false};
 const input={kind:'graph',symbol:'',market:'US',day:'',asOf:'',question:'왜 보류했어?',useModel:false,semantic:false};
 const id='graph_isolated_001';
+test('운용 화면의 단일 참조를 유지하고 AX 미리보기에는 결제 옵션을 기본 사용하지 않는다',()=>{
+  const draft={market:'KR',symbol:'005930',day:'2026-12-03',decision:'order:O-017'};
+  const p=graphRequest({...input,kind:'trade_review'}, {...cap,paid:true,embedding:true}, id, undefined,draft);
+  assert.equal(p.path,'/api/ai/quality/preview');
+  assert.equal(p.body.day,draft.day);
+  assert.equal(p.body.market,'KR');
+  assert.equal(p.body.decision,draft.decision);
+  assert.equal(p.body.symbol,undefined);
+  assert.equal(p.body.useModel,false);
+  assert.equal(p.body.semantic,false);
+  assert.equal(graphRequest(input,cap,id,undefined,{...draft,decision:undefined}).body.symbol,draft.symbol);
+  assert.throws(()=>graphRequest(input,cap,id,draft,draft));
+});
 test('근거 추적은 전용 경로만 사용하고 유료 옵션은 권한과 선택을 모두 확인한다',()=>{
   const q=graphRequest(input,cap,id);
   assert.equal(q.path,'/api/ai/quality/graph');

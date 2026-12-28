@@ -2,6 +2,7 @@ export type Market = string;
 export type {AssetAllocation, AssetGroup, AssetItem} from "../../src/asset-allocation-types";
 export type Holding = {
   symbol: string;
+  exchange?: string;
   name: string;
   market: Market;
   quantity: number;
@@ -21,6 +22,13 @@ export type Mandate = {
   updatedAt: string;
 };
 export type Order = {
+  exchange?: string;
+  tradingDate?: string;
+  candidateId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  receipt?: boolean;
+  filledAmount?: number | null;
   /** Instrument name, when the server knows it. */
   name?: string | null;
   origin?: string | null;
@@ -74,7 +82,7 @@ export type Report = {
 export type Snapshot = {
   release?: import("./release-info").ReleaseInfo;
   assetAllocation?: import("../../src/asset-allocation-types").AssetAllocation;
-  automation?: import("./AutomationStatus").AutomationView;
+  automation?: import("./AutomationStatus").AutomationView & { workerDelayed?: boolean };
   mode: "fixture" | "paper" | "live";
   asOf: string;
   navKrw: number | null;
@@ -83,6 +91,8 @@ export type Snapshot = {
   returnPct: number | null;
   cashKrw: number | null;
   accountDetails?: {
+    mode?: string;
+    balanceStartedAt?: string | null;
     cash?: { KRW?: number | null; USD?: number | null };
     overseasSecuritiesKrw?: number | null;
   };
@@ -116,6 +126,7 @@ export type Snapshot = {
   history: { at: string; valueKrw: number | null; returnPct?: number | null }[];
   running: boolean;
   ready: boolean;
+  axReady?: boolean;
 };
 export type Session = { base: string; token: string };
 export type Answer = {
@@ -230,86 +241,100 @@ export function watch(
   state: (s: LinkState) => void,
   fail: (e: Error) => void,
 ): { refresh: () => void; close: () => void } {
-  let active = true,
-    fetching = false,
-    requested = false,
-    retries = 0;
-  let ws: WebSocket | undefined,
-    retry: ReturnType<typeof setTimeout> | undefined;
-  async function refresh() {
-    if (fetching) {
-      requested = true;
-      return;
-    }
-    fetching = true;
-    try {
+  let active=true,fetching=false,requested=false,retries=0;
+  let ws:WebSocket|undefined, verified:WebSocket|undefined;
+  let retry:ReturnType<typeof setTimeout>|undefined, handshake:ReturnType<typeof setTimeout>|undefined,
+      expiry:ReturnType<typeof setTimeout>|undefined;
+  let identity:string|undefined;
+  function invalidate(){
+    if(expiry!==undefined)clearTimeout(expiry);
+    if(active)state("재접속 중");
+  }
+  async function refresh(){
+    if(!active)return;
+    if(fetching){requested=true;return;}
+    fetching=true;
+    try{
       do {
-        requested = false;
-        const data = await request<Snapshot>(
-          session.base,
-          "/api/snapshot",
-          session.token,
-        );
-        if (active) update(data);
-      } while (active && requested);
-    } catch (e) {
-      if (active)
-        fail(e instanceof Error ? e : new Error("계좌 조회에 실패했습니다."));
-    } finally {
-      fetching = false;
-    }
+        requested=false;
+        const origin=verified;
+        try {
+          const data=await request<Snapshot>(session.base,"/api/snapshot",session.token);
+          if(!active)return;
+          const scope=JSON.stringify([data.mode,data.canManageStrategy]);
+          if(identity!==undefined&&identity!==scope){
+            invalidate();
+            close();
+            fail(new HttpError(401,"계좌 환경이나 접근 권한이 바뀌었습니다. 다시 로그인하세요."));
+            return;
+          }
+          identity=scope;
+          update(data);
+          // A snapshot already in progress when the stream reconnected is display-only.
+          if(active&&origin&&origin===verified&&origin===ws){
+            if(expiry!==undefined)clearTimeout(expiry);
+            expiry=setTimeout(invalidate,60000);
+            state("변경 구독");
+          }
+        }catch(e){
+          if(!active)return;
+          invalidate();
+          fail(e instanceof Error?e:new Error("계좌 조회에 실패했습니다."));
+        }
+      }while(active&&requested);
+    }finally{fetching=false;}
   }
-  function reconnect() {
-    if (!active) return;
-    state("재접속 중");
-    retry = setTimeout(
-      connect,
-      Math.min(30000, 1000 * 2 ** Math.min(retries++, 5)),
-    );
+  function reconnect(){
+    if(!active)return;
+    verified=undefined;
+    if(handshake!==undefined)clearTimeout(handshake);
+    invalidate();
+    retry=setTimeout(connect,Math.min(30000,1000*2**Math.min(retries++,5)));
   }
-  function connect() {
-    if (!active) return;
-    try {
-      ws = new WebSocket(session.base.replace(/^http/, "ws") + "/api/stream");
-    } catch {
+  function connect(){
+    if(!active)return;
+    let socket:WebSocket;
+    try{
+      socket=ws=new WebSocket(session.base.replace(/^http/,"ws")+"/api/stream");
+    }catch{reconnect();return;}
+    const current=()=>active&&socket===ws;
+    function lost(){
+      if(!current())return;
+      ws=undefined;
       reconnect();
-      return;
     }
-    ws.onopen = () => {
-      if (!active) return;
-      retries = 0;
-      ws?.send(JSON.stringify({ token: session.token }));
-      state("변경 구독");
-      void refresh();
+    const disconnect=()=>{lost();socket.close();};
+    handshake=setTimeout(disconnect,15000);
+    socket.onopen=()=>{
+      if(!current())return;
+      try{socket.send(JSON.stringify({token:session.token}));}catch{disconnect();}
     };
-    ws.onmessage = (event) => {
-      if (!active || typeof event.data !== "string") return;
-      try {
-        if (JSON.parse(event.data)?.type === "changed") void refresh();
-      } catch {
-        /* Ignore incomplete stream messages. */
-      }
+    socket.onmessage=(event)=>{
+      if(!current()||typeof event.data!=="string")return;
+      try{
+        if(JSON.parse(event.data)?.type!=="changed")return;
+        if(handshake!==undefined)clearTimeout(handshake);
+        verified=socket;
+        retries=0;
+        void refresh();
+      }catch{/* Ignore incomplete stream messages. */}
     };
-    ws.onclose = reconnect;
-    ws.onerror = () => {
-      ws?.close();
-    };
+    socket.onclose=lost;
+    socket.onerror=disconnect;
   }
   state("연결 중");
   void refresh();
   connect();
-  const checkpoint = setInterval(() => {
-    if (active) void refresh();
-  }, 30000);
-  return {
-    refresh,
-    close: () => {
-      active = false;
-      if (retry !== undefined) clearTimeout(retry);
-      clearInterval(checkpoint);
-      ws?.close();
-    },
-  };
+  const checkpoint=setInterval(()=>void refresh(),30000);
+  function close(){
+    active=false;
+    if(retry!==undefined)clearTimeout(retry);
+    if(handshake!==undefined)clearTimeout(handshake);
+    if(expiry!==undefined)clearTimeout(expiry);
+    clearInterval(checkpoint);
+    ws?.close();
+  }
+  return {refresh,close};
 }
 
 export type TapeItem = {

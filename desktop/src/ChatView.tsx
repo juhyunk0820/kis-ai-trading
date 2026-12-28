@@ -1,6 +1,8 @@
 import { theme } from "./theme";
+import {useApprovalReady,approvalWait} from "./ApprovalGate";
 import React,{useCallback,useEffect,useRef,useState} from "react";
-import {Image,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
+import {Image,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from "react-native";
+import {useDeskViewport} from "./DeskViewport";
 import {planeDisabled,planeEnabled} from "./icons";
 import {request,type Answer,type Session,HttpError} from "./connection";
 import {Button} from "./controls";
@@ -15,6 +17,7 @@ type Thread={id:string;title:string};
 type ActionItem={id:number;title:string;description:string;state:string;result?:string;orderStatus?:string;reportId?:string;
   currency?:"KRW"|"USD";amount?:number};
 type Action={id:string;title:string;description:string;status:string;confirmLabel:string;expiresAt:string;result?:string;
+  stopControl?:"halt"|"pause";
   items?:ActionItem[];orderStatus?:string;reportId?:string;
   /** Live account orders: the owner's password goes in this card, once, and the order is sent right away. */
   passwordRequired?:boolean};
@@ -56,6 +59,7 @@ function CitationPanel({session,id}:{session:Session;id:string}){
 /** compact: the floating AX panel (no thread list, newest thread). context: what is on screen, sent with each question. */
 export function ChatView({session,owner,onOpenReport,compact=false,context}:{session:Session;owner:boolean;onOpenReport:(id:string)=>void;
   compact?:boolean;context?:()=>Record<string,string>|undefined}) {
+  const ready=useApprovalReady();
   const [selected,setSelected]=useState<Record<string,number[]>>({});
   const [passwords,setPasswords]=useState<Record<string,string>>({});
   const [threads,setThreads]=useState<Thread[]>([]),[listNext,setListNext]=useState<string|null>(null);
@@ -64,7 +68,7 @@ export function ChatView({session,owner,onOpenReport,compact=false,context}:{ses
   const currentRef=useRef(current), init=useRef(false), mounted=useRef(true), lock=useRef(false);
   const navigation=useRef(0),listVersion=useRef(0),drafts=useRef(new Map<string,string>()),tickets=useRef(new Map<string,{q:string;id:string}>());
   const transcript=useRef<ScrollView>(null),atBottom=useRef(true),forceBottom=useRef(true);
-  const {width}=useWindowDimensions();
+  const {width}=useDeskViewport();
   // 답변 속 ref(order:O-017 등)를 누르면 그 답변 아래에 경위·기록을 펼친다(웹은 같은 버튼이 상세 창을 연다).
   const [opened,setOpened]=useState<{turn:string;ref:string}|null>(null);
   // 추천 질문(플레이북): 누르면 입력칸에 넣고, 보내기는 오너가 누른다.
@@ -145,6 +149,9 @@ export function ChatView({session,owner,onOpenReport,compact=false,context}:{ses
   async function act(id:string,operation:"confirm"|"cancel"){
     if(!owner || lock.current)return;
     const action=turns.find(t=>t.id===id)?.action;
+    const stopping=action && action.id===id && action.status==="pending" && !action.items && !action.passwordRequired &&
+      (action.stopControl==="halt" || action.stopControl==="pause");
+    if(operation==="confirm"&&!stopping&&!ready){setError(approvalWait);return;}
     const password=passwords[id]??"";
     if(operation==="confirm" && action?.passwordRequired && !password){setError("실전 주문은 카드에 오너 비밀번호를 입력한 뒤 승인하세요.");return;}
     lock.current=true;setBusy(true);setError("");

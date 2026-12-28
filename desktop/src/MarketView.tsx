@@ -3,6 +3,9 @@ import React,{useEffect,useRef,useState} from "react";
 import {AppState,Linking,Pressable,StyleSheet,Text,TextInput,View} from "react-native";
 import {Box,Button} from "./controls";
 import {DecisionTrace} from "./DecisionTrace";
+import {MarketAnalysis} from "./UnifiedDesk";
+import type {DeskOpen} from "./desk-state";
+import type {Focus} from "../../web/desk-core.js";
 import {StockChart} from "./StockChart";
 import {bookLabel,watchBook,type Book} from "../../web/chart";
 import {HttpError,request,type Candidate,type Quote,type Session,type Snapshot} from "./connection";
@@ -13,7 +16,8 @@ type Detail=Stock&{quote?:Quote};
 type SourceLink={title:string;url:string;date?:string|null};
 type Sources={filings:SourceLink[];statements:SourceLink[];links:SourceLink[];news?:SourceLink[];
   metrics:{label:string;value:string}[];source:string;unit:string|null;period:string|null;notice:string|null};
-type Props={data:Snapshot;session:Session;busy?:boolean;onApprove:(candidate:Candidate)=>void;onExpired:()=>void};
+type Props={data:Snapshot;session:Session;busy?:boolean;onApprove:(candidate:Candidate)=>void;onExpired:()=>void;
+  focus?:Focus|null;onFocus?:(f:Focus)=>void;onOpen?:DeskOpen};
 const gateNotes:Record<string,string>={
   reduced:"AI 재량 매수 축소 · 최근 매수 성과가 기준 미달이라 수량을 절반으로 줄였습니다.",
   stopped:"AI 재량 매수 정지 · 주문하지 않고 성과 채점용으로만 기록합니다.",
@@ -56,7 +60,10 @@ function stockList(data:Snapshot,market:string) {
   }
   return rows;
 }
-function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapshot;session:Session;market:string;symbol:string;onClose:()=>void;onExpired:()=>void}) {
+const quoteTimes=(q:Quote)=>[q.quality,q.sourceTime?"시세 기준 "+clock(q.sourceTime):"",q.asOf?"수신 "+clock(q.asOf):""].filter(Boolean).join(" · ");
+type StockProps=Pick<Props,"data"|"session"|"focus"|"onOpen"|"onFocus"|"onExpired">&{market:string;symbol:string;onClose:()=>void};
+function StockDetail({data,session,market,symbol,focus,onOpen,onFocus,onClose,onExpired}:StockProps) {
+  const [wide,setWide]=useState(false);
   const [detail,setDetail]=useState<Detail|null>(null),[book,setBook]=useState<Book|null>(null),[sources,setSources]=useState<Sources|null>(null);
   const [health,setHealth]=useState<Health|null>(null),[healthError,setHealthError]=useState("");
   const [detailError,setDetailError]=useState(""),[bookError,setBookError]=useState(""),[sourceError,setSourceError]=useState("");
@@ -72,7 +79,11 @@ function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapsh
   }
   useEffect(()=>{
     let active=true;
-    void request<Detail>(session.base,path+"?history=0",session.token).then(x=>{if(active)setDetail(x);})
+    void request<Detail>(session.base,path+"?history=0",session.token).then(x=>{
+      if(!active)return;
+      if(x.market===market&&x.symbol===symbol)setDetail(x);
+      else setDetailError("선택한 종목의 자료를 확인하지 못했습니다.");
+    })
       .catch(e=>{if(active)failure(e,setDetailError);});
     void request<Sources>(session.base,path+"/sources",session.token).then(x=>{if(active)setSources(x);})
       .catch(e=>{if(active)failure(e,setSourceError);});
@@ -84,7 +95,7 @@ function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapsh
   useEffect(()=>{
     const bookWatch=watchBook(async()=>{
       try{return await request<Book>(session.base,path+"/book",session.token);}
-      catch(e){if(e instanceof HttpError && e.status===401)expiry.current();throw e;}
+      catch(e){if(watcher.current===bookWatch&&e instanceof HttpError && e.status===401)expiry.current();throw e;}
     },(b,error)=>{setBook(b);setBookError(error);},()=>opened.current);
     watcher.current=bookWatch;
     bookWatch.active(AppState.currentState!=="background" && AppState.currentState!=="inactive");
@@ -92,21 +103,30 @@ function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapsh
     return ()=>{watcher.current=null;sub.remove();bookWatch.dispose();};
   },[path,session.base,session.token]);
   useEffect(()=>{if(isOpen===true)void watcher.current?.refresh();},[isOpen]);
-  const q=data.quotes.find(x=>x.market===market && x.symbol===symbol) || detail?.quote, currency=market==="KR"?"KRW":"USD";
+  const current=data.quotes.find(x=>x.market===market && x.symbol===symbol && x.currency!=="POINT");
+  const q=!current || (detail?.quote && Date.parse(detail.quote.asOf)>Date.parse(current.asOf)) ? detail?.quote : current;
+  const currency=market==="KR"?"KRW":"USD";
   const levels=[...new Set([...(book?.asks||[]),...(book?.bids||[])].map(x=>x.level))].sort((a,b)=>a-b);
   return <Box title={detail?.name || symbol}>
     <View style={styles.between}><Text style={styles.price}>{q?fmt(q.price)+" "+currency:"현재가 대기"}</Text><Button secondary onPress={onClose}>상세 닫기</Button></View>
-    <Hint>{symbol} · {detail?.exchange || (market==="KR"?"국내":"미국")}{q?" · "+q.quality+" · "+clock(q.sourceTime||q.asOf):""}</Hint>
+    <Hint>{symbol} · {detail?.exchange || (market==="KR"?"국내":"미국")}{q?" · "+quoteTimes(q):""}</Hint>
     {detailError?<Hint>{detailError}</Hint>:null}
-    <StockChart session={session} path={path} market={market} isOpen={isOpen} onExpired={onExpired}/>
-    {data.canManageStrategy===true&&data.mode!=="live"&&<DecisionTrace session={session} onExpired={onExpired} market={market} symbol={symbol}/>}
+    {focus?.market===market&&focus.symbol===symbol&&onOpen&&onFocus&&
+      <MarketAnalysis data={data} session={session} focus={focus} onOpen={onOpen} onFocus={onFocus} onExpired={onExpired}/>}
+    <View onLayout={e=>setWide(e.nativeEvent.layout.width>=1050)} style={wide?styles.split:styles.stack}>
+      <View style={wide?styles.flex:undefined}>
+        <StockChart session={session} path={path} market={market} isOpen={isOpen} onExpired={onExpired}/>
+      </View>
+      <View style={wide?styles.book:undefined}>
     <View style={styles.between}><Sub>호가</Sub><Button secondary onPress={()=>void watcher.current?.refresh()}>호가 새로고침</Button></View>
     {levels.length>0 && <View style={styles.header}>{["단계","매도 호가","매도 잔량","매수 호가","매수 잔량"].map(x=><Text style={styles.cell} key={x}>{x}</Text>)}</View>}
     {levels.map(i=>{const a=book!.asks.find(x=>x.level===i),b=book!.bids.find(x=>x.level===i);
       return <View style={styles.row} key={i}>{[String(i),fmt(a?.price),fmt(a?.quantity),fmt(b?.price),fmt(b?.quantity)].map((v,j)=>
         <Text key={j} style={styles.cell}>{v}</Text>)}</View>;})}
     <Hint>{[bookError,book?.notice,book?.asOf?bookLabel(book)+" "+clock(book.asOf)+" · "+currency+" / 주":null].filter(Boolean).join(" · ") || "호가 조회 중"}</Hint>
-    <HealthBlock health={health} error={healthError}/>
+      </View>
+    </View>
+    {data.canManageStrategy===true&&data.mode!=="live"&&<DecisionTrace session={session} onExpired={onExpired} market={market} symbol={symbol}/>}
     {sources?.news?.length ? <><Sub>관련 기사</Sub><Links items={sources.news} onError={setSourceError}/>
       <Links items={[{title:"SBHNews · 기사 제목 원문 · CC BY 4.0",url:"https://creativecommons.org/licenses/by/4.0/"}]} onError={setSourceError}/></>:null}
     <Sub>최근 공시</Sub>{sources?.filings.length?<Links items={sources.filings} onError={setSourceError}/>:<Hint>{sources?"확인된 회사별 공시 목록이 없습니다.":sourceError || "공식 자료 조회 중"}</Hint>}
@@ -116,19 +136,30 @@ function StockDetail({data,session,market,symbol,onClose,onExpired}:{data:Snapsh
       <Links items={sources.statements} onError={setSourceError}/><Hint>{sources.source}</Hint>
       {sources.notice?<Hint>{sources.notice}</Hint>:null}<Links items={sources.links} onError={setSourceError}/></>}
     {sourceError?<Hint>{sourceError}</Hint>:null}
+    <HealthBlock health={health} error={healthError}/>
   </Box>;
 }
-export function MarketView({data,session,busy=false,onApprove,onExpired}:Props) {
-  const [market,setMarket]=useState("KR"),[symbol,setSymbol]=useState(""),[term,setTerm]=useState(""),[results,setResults]=useState<Stock[]|null>(null);
+export function MarketView({data,session,busy=false,onApprove,onExpired,focus,onFocus,onOpen}:Props) {
+  const [localMarket,setMarket]=useState<Focus["market"]>("KR"),[localSymbol,setSymbol]=useState("");
+  const market=focus?.market??localMarket;
+  const day=data.automation?.markets.find(m=>m.market===market)?.day;
+  const symbol=focus?focus.symbol??"":onFocus&&day?"":localSymbol;
+  const [term,setTerm]=useState(""),[results,setResults]=useState<Stock[]|null>(null);
   const [message,setMessage]=useState(""),[page,setPage]=useState(0),[count,setCount]=useState(6);
   const requestId=useRef(0);
-  useEffect(()=>()=>{++requestId.current;},[]);
+  useEffect(()=>{clear();setCount(6);return ()=>{++requestId.current;};},[market,session.base,session.token]);
   const listed=stockList(data,market), rows=results?.map(x=>({...listed.get(x.symbol),...x}))??[...listed.values()].sort((a,b)=>a.symbol.localeCompare(b.symbol));
   const candidates=data.candidates.filter(x=>x.market===market), start=Math.min(page,Math.max(0,Math.ceil(rows.length/12)-1))*12;
   function clear(){++requestId.current;setTerm("");setResults(null);setPage(0);setMessage("");}
+  function choose(m:Focus["market"],stock?:Stock,candidate?:Candidate){
+    const nextDay=candidate?.tradingDate??data.automation?.markets.find(x=>x.market===m)?.day;
+    setMarket(m);setSymbol(stock?.symbol??"");
+    if(nextDay)onFocus?.({market:m,day:nextDay,symbol:stock?.symbol,name:stock?.name,candidateId:candidate?.id});
+  }
   async function search(){
     const id=++requestId.current;
     if(!term.trim()){clear();return;}
+    if(symbol)choose(market);
     setMessage("종목 검색 중");
     try{
       const out=await request<{items:Stock[]}>(session.base,"/api/market/"+market+"?q="+encodeURIComponent(term.trim()),session.token);
@@ -137,23 +168,25 @@ export function MarketView({data,session,busy=false,onApprove,onExpired}:Props) 
     }catch(e){if(id!==requestId.current)return;if(e instanceof HttpError && e.status===401)onExpired();else setMessage(e instanceof Error?e.message:"검색 실패");}
   }
   return <View style={styles.stack}>
-    <View style={styles.tabs}>{["KR","US"].map(m=><Button key={m} selected={m===market} secondary={m!==market}
-      onPress={()=>{clear();setMarket(m);setSymbol("");setCount(6);}}>{m==="KR"?"국내":"해외 · 미국"}</Button>)}</View>
-    <View style={styles.tabs}><TextInput accessibilityLabel="종목명 또는 코드" placeholder="종목명 또는 코드" value={term} maxLength={80} onChangeText={setTerm}
+    <View style={styles.tabs}>{(["KR","US"] as const).map(m=><Button key={m} selected={m===market} secondary={m!==market}
+      onPress={()=>{if(m!==market){clear();choose(m);}}}>{m==="KR"?"국내":"해외 · 미국"}</Button>)}</View>
+    <View style={styles.tabs}><TextInput accessibilityLabel="종목명 또는 코드" placeholder="종목명 또는 코드" value={term} maxLength={80}
+      onChangeText={text=>{++requestId.current;setTerm(text);setResults(null);setMessage("");setPage(0);}}
       onSubmitEditing={()=>void search()} style={styles.input} placeholderTextColor={theme.muted}/>
       <Button onPress={()=>void search()}>검색</Button><Button secondary onPress={clear}>검색 해제</Button></View>
     {message?<Text style={styles.light} accessibilityLiveRegion="polite">{message}</Text>:null}
-    {symbol?<StockDetail key={market+"/"+symbol} data={data} session={session} market={market} symbol={symbol} onClose={()=>setSymbol("")} onExpired={onExpired}/>:null}
+    {symbol?<StockDetail key={market+"/"+symbol} data={data} session={session} market={market} symbol={symbol}
+      focus={focus} onFocus={onFocus} onOpen={onOpen} onClose={()=>choose(market)} onExpired={onExpired}/>:null}
     <Box title={(market==="KR"?"국내":"미국")+(results?" 종목 검색 결과":" 보유·후보·시세 종목")}>
-      {rows.slice(start,start+12).map(x=><Pressable key={x.symbol} accessibilityRole="button" onPress={()=>setSymbol(x.symbol)} style={styles.stock}>
-        <View style={styles.flex}><Text style={styles.link}>{x.name}</Text><Hint>{x.symbol}{x.quote?" · "+x.quote.quality+" · "+clock(x.quote.sourceTime||x.quote.asOf):""}</Hint></View>
+      {rows.slice(start,start+12).map(x=><Pressable key={x.symbol} accessibilityRole="button" onPress={()=>choose(market,x)} style={styles.stock}>
+        <View style={styles.flex}><Text style={styles.link}>{x.name}</Text><Hint>{x.symbol}{x.quote?" · "+quoteTimes(x.quote):""}</Hint></View>
         <Text style={styles.value}>{x.quote?fmt(x.quote.price)+" "+x.quote.currency:"—"}</Text></Pressable>)}
       {!rows.length?<Hint>{results?"일치하는 종목이 없습니다.":"종목명 또는 코드를 검색해 상세 자료를 볼 수 있습니다."}</Hint>:null}
       {rows.length>12?<View style={styles.tabs}><Button disabled={!start} secondary onPress={()=>setPage(p=>p-1)}>이전</Button>
         <Hint>{start+1}–{Math.min(rows.length,start+12)} / {rows.length}</Hint><Button disabled={start+12>=rows.length} secondary onPress={()=>setPage(p=>p+1)}>다음</Button></View>:null}
     </Box>
     <Box title="장전 판단">{candidates.length ? candidates.slice(0,count).map(c=><View style={styles.candidate} key={c.id}>
-      <Pressable accessibilityRole="button" onPress={()=>setSymbol(c.symbol)}><Text style={styles.link}>{c.name || c.symbol}</Text></Pressable>
+      <Pressable accessibilityRole="button" onPress={()=>choose(market,c,c)}><Text style={styles.link}>{c.name || c.symbol}</Text></Pressable>
       <Hint>{c.proposal?.status==="pending"?"제안 · ":c.orderClass==="autonomous"?"자율 · ":c.orderClass==="directed"?"지시 · ":""}{c.source==="adopted"?(c.strategyName||"채택 전략")+" · ":c.source==="preopen"?"장전 AI · ":""}{c.tradingDate} · {c.side==="buy"?"매수":c.side==="sell"?"매도":c.side}{c.strategyVersion!=null?" · 적용 전략 v"+c.strategyVersion:""}</Hint>
       {c.proposal?.status==="pending"?<Hint>위임 한도 초과 · {c.proposal.reason} 운영·계좌의 자율 주문 제안에서 확인합니다.</Hint>:null}
       <Text style={styles.text}>{c.reason}</Text>
@@ -166,6 +199,7 @@ export function MarketView({data,session,busy=false,onApprove,onExpired}:Props) 
   </View>;
 }
 const styles=StyleSheet.create({
+  split:{flexDirection:"row",alignItems:"flex-start",gap:18},book:{width:"34%",minWidth:340,gap:7},
   stack:{gap:13},tabs:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},flex:{flex:1},
   between:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"},
   input:{paddingHorizontal:10,paddingVertical:7,minWidth:150,minHeight:36,flex:1,backgroundColor:theme.field,borderWidth:1,borderColor:theme.fieldBorder,borderRadius:5,color:theme.text},

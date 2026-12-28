@@ -19,6 +19,8 @@ const titles = {
   ax: "AX·보고서",
   account: "운영·계좌",
   aiops: "AI 운영",
+  notices: "공지사항",
+  checks: "운영 점검",
 };
 const modes = {
   fixture: "검증용 합성 계좌",
@@ -190,6 +192,40 @@ let session = "",
   dirty = false,
   dialogContext = null,
   busy = false;
+// A socket open event only confirms TCP. The server answers a valid session
+// with "changed". Require a fresh snapshot started after that acknowledgement.
+let authenticatedStream = null, verifiedAt = 0, streamRevision = 0, freshnessTimer, handshakeTimer;
+const approvalWait = "실시간 연결과 최신 계좌 상태를 확인한 뒤 다시 시도하세요.";
+function streamReady() {
+  return !!ws && ws === authenticatedStream && ws.readyState === WebSocket.OPEN && navigator.onLine !== false;
+}
+function deskCanApprove() {
+  const age = Date.now() - verifiedAt;
+  return !!session && snapshot?.canManageStrategy === true && snapshot.automation?.workerDelayed !== true &&
+    streamReady() && verifiedAt > 0 && age >= 0 && age < 60000;
+}
+function orderChange(type,ctx) {
+  return type==="control" ? !["pause","halt"].includes(ctx?.id) :
+    ["mandate","autolive","proposal-accept","enable","approve","reconcile"].includes(type);
+}
+function syncApprovalForm(){
+  if(!dialogContext || !byId("detail").open)return;
+  const error=byId("dialogError");
+  for(const form of byId("dialogBody").querySelectorAll("form[data-form]")){
+    if(!orderChange(form.dataset.form,dialogContext))continue;
+    const blocked=!deskCanApprove();
+    form.querySelector("button").disabled=blocked||busy;
+    if(blocked&&!error.textContent)error.textContent=approvalWait;
+    else if(!blocked&&error.textContent===approvalWait)error.textContent="";
+  }
+}
+function invalidateApproval(){
+  streamRevision++;
+  verifiedAt=0;
+  clearTimeout(freshnessTimer);
+  unified.disconnected();
+  syncApprovalForm();
+}
 function feedback(message, error = false) {
   clearTimeout(toastTimer);
   const f = byId("feedback");
@@ -199,6 +235,10 @@ function feedback(message, error = false) {
   if (!error) toastTimer = setTimeout(() => (f.hidden = true), 4500);
 }
 async function request(path, body, credential = session, method) {
+  if(body!==undefined && !deskCanApprove() &&
+      (/^\/api\/strategy\/(KR|US)$/.test(path) ||
+       (/^\/api\/signals\/\d+(?:\?|$)/.test(path) && body?.decision==="adopt") ||
+       (/^\/api\/strategies\/\d+\/adoption$/.test(path) && !body?.remove)))throw Error(approvalWait);
   const ac = new AbortController(),
     timeout = setTimeout(() => ac.abort(), path.endsWith('/run') && path.startsWith('/api/ai/quality/grants/') ? 3700000 : body && (body.useModel || body.semantic) && /^\/api\/ai\/quality\/(graph|preview)$/.test(path) ? 115000 : path === "/api/ax" || path.endsWith("/confirm") || path.endsWith("/commentary") || path === "/api/report" || /^\/api\/strategy\/(KR|US)\/test$/.test(path) ? 90000 : 25000);
   try {
@@ -214,6 +254,7 @@ async function request(path, body, credential = session, method) {
     });
     const result = await response.json();
     if (!response.ok) {
+      if(response.status===401 && credential && credential===session)invalidateApproval();
       const e = Error(result.error || "서버 요청 실패");
       e.status = response.status;
       throw e;
@@ -238,8 +279,9 @@ async function recoverLogin(id) {
   const device = savedDevice();
   if (!device) return false;
   if (!recovering) {
-    recovering = request("/api/browser-session", { device }, "")
-      .finally(() => { recovering = null; });
+    const pending = request("/api/browser-session", { device }, "")
+      .finally(() => { if(recovering===pending)recovering=null; });
+    recovering=pending;
   }
   try {
     const result = await recovering;
@@ -252,8 +294,15 @@ async function recoverLogin(id) {
 function signOut() {
   clearLogin();
   epoch++;
+  recovering = null;
+  authenticatedStream = null;
+  verifiedAt = 0;
+  streamRevision++;
+  clearTimeout(freshnessTimer);
+  clearTimeout(handshakeTimer);
   session = "";
   snapshot = null;
+  clearDeskState();
   strategyEditor.reset();
   labView.reset();
   signalsView.reset();
@@ -279,12 +328,17 @@ function signOut() {
   attempts = 0;
   clearInterval(checkpoint);
   if (ws) ws.close();
+  ws=null;
   if (byId("detail").open) byId("detail").close();
   byId("desk").hidden = true;
   byId("tape").hidden = true;
   byId("tape").replaceChildren();
   byId("login").hidden = false;
   byId("status").textContent = "개인 홈 서버";
+  byId("stamp").textContent = "";
+  byId("link").textContent = "";
+  byId("marketIndices").replaceChildren();
+  byId("auth").querySelector("button").disabled = false;
   byId("data").replaceChildren();
   byId("actions").replaceChildren();
   byId("dialogBody").replaceChildren();
@@ -292,11 +346,13 @@ function signOut() {
 }
 async function login(path, body) {
   if (busy) return;
+  let id=epoch;
   busy = true;
   const restoring = path === "/api/browser-session";
   if (restoring) byId("auth").querySelector("button").disabled = true;
   try {
     const result = await request(path, body, "");
+    if(id!==epoch)return;
     if (!result.token) throw Error("세션을 열 수 없습니다.");
     session = result.token;
     let storageFailed = false;
@@ -307,7 +363,7 @@ async function login(path, body) {
         catch { storageFailed = true; }
       } else if (body.browser) storageFailed = true;
     }
-    epoch++;
+    id=++epoch;
     byId("password").value = "";
     byId("remember").checked = false;
     byId("login").hidden = true;
@@ -317,14 +373,19 @@ async function login(path, body) {
     navigate("home");
     connect(epoch);
     await refresh();
+    if(id!==epoch)return;
     if (snapshot) axDock.start(snapshot);
     if (session) checkpoint = setInterval(refresh, 30000);
   } catch (e) {
+    if(id!==epoch)return;
     if (restoring && e.status === 401) clearLogin();
     feedback(restoring && e.status === 401 ? "로그인이 만료됐습니다. 다시 로그인하세요." : e.message, true);
   } finally {
-    if (restoring) byId("auth").querySelector("button").disabled = false;
-    busy = false;
+    if(id===epoch){
+      if (restoring) byId("auth").querySelector("button").disabled = false;
+      busy = false;
+      syncApprovalForm();
+    }
   }
 }
 function connect(id) {
@@ -336,12 +397,16 @@ function connect(id) {
       "/api/stream",
   );
   ws = current;
+  clearTimeout(handshakeTimer);
+  handshakeTimer=setTimeout(()=>{
+    if(id===epoch&&ws===current&&current!==authenticatedStream)current.close();
+  },10000);
   current.onopen = () => {
-    if (id !== epoch) return;
+    if (id !== epoch || current!==ws) return;
     current.send(JSON.stringify({ token: session }));
   };
   current.onmessage = (event) => {
-    if (id !== epoch) return;
+    if (id !== epoch || current!==ws) return;
     let msg;
     try {
       msg = JSON.parse(event.data);
@@ -349,13 +414,19 @@ function connect(id) {
       return;
     }
     if (msg.type === "changed") {
+      clearTimeout(handshakeTimer);
+      authenticatedStream=current;
       attempts = 0;
       byId("link").textContent = "변경 구독 중";
       queueRefresh();
     }
   };
   current.onclose = async (e) => {
-    if (id !== epoch || !session) return;
+    if (id !== epoch || !session || current!==ws) return;
+    clearTimeout(handshakeTimer);
+    authenticatedStream=null;
+    invalidateApproval();
+    byId("link").textContent = "재접속 중";
     if (e.code === 1008) {
       try {
         const ok = await recoverLogin(id);
@@ -368,13 +439,16 @@ function connect(id) {
       } catch { /* Retry after an interrupted deployment. */ }
       if (id !== epoch) return;
     }
-    byId("link").textContent = "재접속 중";
     retry = setTimeout(
       () => connect(id),
       Math.min(30000, 1000 * 2 ** Math.min(5, attempts++)),
     );
   };
-  current.onerror = () => {};
+  current.onerror = () => {
+    if(id!==epoch||current!==ws)return;
+    authenticatedStream=null;
+    invalidateApproval();
+  };
 }
 function queueRefresh() {
   if (!timer)
@@ -394,20 +468,32 @@ async function refresh() {
   try {
     do {
       dirty = false;
+      let stream=authenticatedStream, revision=streamRevision;
       // A restart invalidates the server's in-memory map. Retry reads only, never a trading action.
       const value = await request("/api/snapshot").catch(async error => {
-        if (id === epoch && error.status === 401 && await recoverLogin(id))
+        if (id === epoch && error.status === 401 && await recoverLogin(id) && id===epoch) {
+          stream=authenticatedStream;
+          revision=streamRevision;
           return request("/api/snapshot");
+        }
         throw error;
       });
       if (id !== epoch) return;
       const prev = snapshot;
-      snapshot = value;
-      if (dialogContext?.kind === "ontology" && (value.canManageStrategy !== true || prev?.mode !== value.mode)) {
-        dialogContext = null;
-        byId("dialogBody").replaceChildren();
-        byId("detail").close();
+      if (prev && (prev.mode !== value.mode || prev.canManageStrategy !== value.canManageStrategy)) {
+        signOut();
+        feedback("계좌 환경이나 접근 권한이 바뀌었습니다. 다시 로그인하세요.",true);
+        return;
       }
+      snapshot = value;
+      unified.received();
+      if(stream && stream===authenticatedStream && revision===streamRevision && streamReady()){
+        verifiedAt=Date.now();
+        clearTimeout(freshnessTimer);
+        freshnessTimer=setTimeout(invalidateApproval,60000);
+      } else unified.disconnected();
+      syncApprovalForm();
+      if (typeof ontologyView !== "undefined") ontologyView.received(value);
       if (ownerPages.has(page) && value.canManageStrategy !== true) navigate("home");
       if (prev?.canManageStrategy !== value.canManageStrategy) drawMenu();
       drawData();
@@ -426,100 +512,25 @@ async function refresh() {
   } catch (e) {
     if (id === epoch) {
       if (e.status === 401) signOut();
+      else invalidateApproval();
       feedback(e.message, true);
     }
   } finally {
     if (id === epoch) loading = false;
   }
 }
-// Renewal IA: pages are grouped under the six top-level menus.
-const ownerPages = new Set(["signals", "recommended", "strategy", "lab", "library", "watchlist", "aiops", "evaluations"]);
-// Pages that draw their own section instead of the shared data/actions area.
-const ownSection = new Set([...ownerPages, "gurus", "disclosures", "calendar"]);
-const menuGroups = [
-  ["홈", ["home"]],
-  ["시그널", ["signals"]],
-  ["전략", ["recommended", "lab", "library", "strategy"]],
-  ["시장", ["markets", "watchlist", "calendar", "disclosures", "gurus"]],
-  ["내 투자", ["portfolio", "assets", "journal", "evaluations", "ax"]],
-  ["설정", ["account", "aiops"]],
-];
-// Sidebar groups fold away so the menu fits without scrolling. Hovering a group header opens it for a moment;
-// clicking it pins it open (kept across visits) or folds it again. The group of the current page opens on its own
-// until it is folded by hand.
-const navPinned = new Set(
-  (() => {
-    try {
-      return JSON.parse(localStorage.getItem("kis.nav.pinned") || "[]");
-    } catch {
-      return [];
-    }
-  })(),
-);
-const navFolded = new Set();
-const groupOf = (key) => menuGroups.find(([, keys]) => keys.includes(key))?.[0];
-const groupOpen = (group) => navPinned.has(group) || (groupOf(page) === group && !navFolded.has(group));
-function toggleGroup(button) {
-  const group = button.dataset.navGroup;
-  const section = button.parentElement;
-  if (groupOpen(group)) {
-    navPinned.delete(group);
-    if (groupOf(page) === group) navFolded.add(group);
-    // Folding under the pointer must not be undone by the hover rule until the pointer leaves.
-    section.classList.add("hush");
-    section.addEventListener("mouseleave", () => section.classList.remove("hush"), { once: true });
-  } else {
-    navPinned.add(group);
-    navFolded.delete(group);
-  }
-  try {
-    localStorage.setItem("kis.nav.pinned", JSON.stringify([...navPinned]));
-  } catch {}
-  const open = groupOpen(group);
-  section.classList.toggle("open", open);
-  section.classList.toggle("pinned", navPinned.has(group));
-  button.setAttribute("aria-expanded", String(open));
+let deskCore, menuGroups = [], ownerPages = new Set(), ownSection = new Set();
+let deskFocus = null, deskHistory = [];
+function clearDeskState(){
+  unified.reset();
+  deskFocus = null;
+  deskHistory = [];
+}
+function setDeskFocus(next) {
+  deskFocus = deskCore.selectFocus(deskFocus, next);
 }
 function drawMenu() {
-  const allowed = (key) => !ownerPages.has(key) || snapshot?.canManageStrategy === true;
-  byId("menu").innerHTML = menuGroups
-    .map(([group, keys], n) => {
-      const items = keys.filter(allowed);
-      if (!items.length) return "";
-      const open = groupOpen(group);
-      const here = items.includes(page);
-      return (
-        '<div class="nav-section' +
-        (open ? " open" : "") +
-        (navPinned.has(group) ? " pinned" : "") +
-        (here ? " here" : "") +
-        '"><button type="button" class="nav-group" data-nav-group="' +
-        esc(group) +
-        '" aria-expanded="' +
-        open +
-        '" aria-controls="nav-items-' +
-        n +
-        '"><span>' +
-        esc(group) +
-        '</span><i class="nav-chevron" aria-hidden="true"></i></button><div class="nav-items" id="nav-items-' +
-        n +
-        '"><div>' +
-        items
-          .map(
-            (key) =>
-              '<button type="button" data-page="' +
-              key +
-              '" ' +
-              (key === page ? 'aria-current="page"' : "") +
-              ">" +
-              esc(titles[key]) +
-              "</button>",
-          )
-          .join("") +
-        "</div></div></div>"
-      );
-    })
-    .join("");
+  unified.menu();
 }
 /** What the owner is looking at, sent with questions from the floating AX panel. */
 function screenContext() {
@@ -527,17 +538,18 @@ function screenContext() {
   return { page, title: titles[page], ...(symbol || {}) };
 }
 function navigate(to, review = false) {
+  if(to==="notices") return details("notices");
   if (!Object.hasOwn(titles, to) || (ownerPages.has(to) && snapshot?.canManageStrategy !== true)) return;
   if (page === "markets" && to !== page) marketView.leave();
   if (page === "ax" && to !== page) graphView.leave();
   if (page === "evaluations" && to !== page) evaluationView.reset();
   page = to;
-  navFolded.delete(groupOf(page));
+  unified.pageChanged();
   byId("marketIndices").hidden = page !== "markets";
   byId("archive").hidden = page !== "ax";
   byId("chatPage").hidden = page !== "ax";
   axDock.page(page);
-  byId("heading").textContent = titles[page];
+  byId("heading").textContent = page==="journal"?"주문·체결":page==="evaluations"?"AI 판단":titles[page];
   drawMenu();
   byId("strategy").hidden = page !== "strategy";
   byId("lab").hidden = page !== "lab" && page !== "library";
@@ -551,7 +563,7 @@ function navigate(to, review = false) {
   byId("evaluations").hidden = page !== "evaluations";
   byId("data").hidden = ownSection.has(page);
   byId("actions").hidden = ownSection.has(page);
-  if (page === "strategy") strategyEditor.open();
+  if (page === "strategy") strategyEditor.open(deskFocus?.market);
   if (page === "lab" || page === "library") void labView.open(page);
   if (page === "signals") signalsView.open();
   if (page === "recommended") recommendView.open();
@@ -654,7 +666,8 @@ function recentOrders(s, n) {
 function home(s) {
   const latest = s.orders[0];
   return (
-    automationPanel(s.automation, s.mode === "paper" && s.canManageStrategy === true, s.canManageStrategy === true) +
+    (s.mode === "paper" && s.canManageStrategy && s.automation?.usBuyingPower
+      ? panel("미국 구매력 상세",buyingPowerPanel(s.automation.usBuyingPower)) : "") +
     (typeof ontologyView === "undefined" ? "" : ontologyView.home(s)) +
     '<div class="home-grid">' +
     '<div class="home-value">' + homeValueCard(s) + "</div>" +
@@ -760,9 +773,9 @@ function journal(s) {
             s.orders.map((o) => [
               esc(o.symbol),
               classBadge(o.orderClass) + esc(sourcePrefix(o) + marketName(o.side)),
-              esc(fmt(o.quantity) + " / " + fmt(o.filled)),
-              esc(states[o.status] || o.status),
-              detailButton("order", o.id, "주문 열기"),
+              esc(fmt(o.quantity) + " / " + (deskCore.execution(o).status==="결과 미확인" ? "미확인" : fmt(o.filled))),
+              esc(deskCore.execution(o).status),
+              unified.orderSelect(o),
             ]),
           )
         : note("계좌의 주문이 없습니다."),
@@ -845,7 +858,11 @@ function drawData() {
   byId("status").textContent = modes[s.mode];
   byId("stamp").textContent = "평가 기준 " + clock(s.asOf);
   tapeView.draw(byId("tape"), s.tape);
-  if (ownSection.has(page)) return;
+  unified.draw(s);
+  if (ownSection.has(page)) {
+    byId("data").replaceChildren();
+    return;
+  }
   if (page === "markets") {
     tapeView.renderSection(byId("marketIndices"), s.tape);
     marketView.draw(byId("data"), s);
@@ -868,7 +885,7 @@ function drawActions() {
   if (s && page === "ax") {
     html = panel("평가서 생성", form("report", "", "지금 평가서 생성"));
   }
-  if (s && page === "account") {
+  if (s?.canManageStrategy === true && page === "account") {
     html =
       '<div class="grid">' +
       panel(
@@ -975,21 +992,23 @@ function dialog(title, markup, ctx) {
   byId("dialogBody").innerHTML = markup;
   byId("dialogError").textContent = "";
   if (!byId("detail").open) byId("detail").showModal();
+  syncApprovalForm();
 }
 function releaseNotes(release) {
   if (!release?.notices?.length) return note("등록된 업데이트 내역이 없습니다.");
   return [...release.notices]
     .sort((a, b) => b.version.localeCompare(a.version, "en", {numeric:true}))
-    .map(({version, date, title, changes}) => {
+    .map(({version, date, title, changes, tags, changeTags, summary}) => {
       const current = version === release.version;
       const [, minor, patch] = version.split(".").map(Number);
-      const type = patch ? "Patch · 오류 수정" : minor ? "Minor · 기능 추가" : "Major · 주요 변경";
+      const type = tags?.length ? esc(tags.join(" · ")) : patch ? "Patch · 개선 및 수정" : minor ? "Minor · 기능 추가" : "Major · 주요 변경";
       return '<details class="release-entry"' + (current ? ' open' : '') + '><summary>' +
         '<span class="release-heading"><strong>v' + esc(version) + '</strong>' +
         (current ? '<span class="release-current">현재 버전</span>' : '') +
         '<span>' + type + '</span><time datetime="' + esc(date) + '">' + esc(date) + '</time></span>' +
         '<span class="release-title">' + esc(title) + '</span></summary>' +
-        '<ul>' + changes.map(line => '<li>' + esc(line) + '</li>').join("") + '</ul></details>';
+        (summary ? note(summary) : "") +
+        '<ul>' + changes.map((line,i) => '<li>' + (changeTags?.[i] ? '<b class="release-tag">[' + esc(changeTags[i]) + ']</b>' : '') + esc(line) + '</li>').join("") + '</ul></details>';
     }).join("");
 }
 function details(kind, id) {
@@ -1289,16 +1308,27 @@ async function submitAction(event) {
   const f = event.target.closest("form[data-form]");
   if (!f) return;
   event.preventDefault();
-  if (busy || !snapshot) return;
+  if (!snapshot) return;
   const values = Object.fromEntries(new FormData(f));
   const type = f.dataset.form,
     ctx = dialogContext,
     s = snapshot,
     id = epoch,
     button = f.querySelector("button");
-  busy = true;
+  const stopping=type==="control"&&["pause","halt"].includes(ctx?.id);
+  const changesOrders=stopping||orderChange(type,ctx);
+  let submitted=false;
+  // A slow report must not prevent an urgent stop. The button itself prevents double submits.
+  if(button.disabled || (busy&&!stopping))return;
+  if(!stopping)busy=true;
   button.disabled = true;
   try {
+    if(type==="control"&&s.canManageStrategy!==true)throw Error("오너 로그인이 필요합니다.");
+    if(orderChange(type,ctx)){
+      if(!deskCanApprove())throw Error(approvalWait);
+      if(ctx?.expectedVersion!==undefined&&ctx.expectedVersion!==s.settingsVersion)
+        throw Error("운용 설정이 변경되었습니다. 창을 닫고 최신 상태에서 다시 검토하세요.");
+    }
     let path, body;
     switch (type) {
       case "control":
@@ -1404,22 +1434,38 @@ async function submitAction(event) {
       default:
         throw Error("알 수 없는 작업입니다.");
     }
-    await request("/api/" + path, body);
+    submitted=true;
+    const result=await request("/api/" + path, body);
     if (id !== epoch) return;
-    if (byId("detail").open) byId("detail").close();
+    if(stopping && result?.ok!==true)throw Error("서버 응답을 확인하지 못했습니다.");
+    // No later operation may rely on the snapshot from before this action.
+    if(changesOrders)invalidateApproval();
+    if (dialogContext===ctx&&byId("detail").open) byId("detail").close();
     if (type === "report") archiveView.refresh("reports");
-    feedback("요청을 처리했습니다.");
+    feedback(stopping?"서버가 정지 요청을 받았습니다. 최신 상태를 확인하고 있습니다.":"요청을 처리했습니다.");
     await refresh();
+    if(stopping&&id===epoch){
+      const confirmed=deskCanApprove() && (ctx.id==="halt"?snapshot.halted===true:snapshot.running===false);
+      feedback(confirmed?(ctx.id==="halt"?"비상 정지 상태를 확인했습니다.":"자율 주문 일시중지 상태를 확인했습니다."):
+        "정지 여부 확인 대기 중입니다. 연결 복구 후 최신 운용 상태를 확인하세요.",!confirmed);
+    }
   } catch (e) {
     if (id !== epoch) return;
-    if (byId("detail").open) byId("dialogError").textContent = e.message;
-    else feedback(e.message, true);
+    const message=stopping?"정지 결과를 확인하지 못했습니다. 최신 운용 상태를 확인하세요. "+e.message:e.message;
+    if(e.status===401)signOut();
+    else if(submitted && changesOrders){
+      invalidateApproval();
+      queueRefresh();
+    }
+    if (dialogContext===ctx&&byId("detail").open) byId("dialogError").textContent = message;
+    else feedback(message, true);
   } finally {
     if (id === epoch) {
-      busy = false;
+      if(!stopping)busy=false;
       button.disabled = false;
       const pw = f.querySelector("input[type=password]");
       if (pw) pw.value = "";
+      syncApprovalForm();
     }
   }
 }
@@ -1432,21 +1478,27 @@ document.addEventListener("click", (event) => {
     assetCurrency=el.dataset.assetCurrency;
     drawData();
     document.querySelector('button[data-asset-currency][aria-pressed="true"]')?.focus({preventScroll:true});
-  } else if (el.dataset.navGroup) toggleGroup(el);
+  }
   else if (el.dataset.navReview != null) navigate("evaluations", true);
-  else if (el.dataset.page) navigate(el.dataset.page);
+  else if (el.dataset.page) {
+    deskHistory=[];
+    if(el.dataset.page!==page && el.dataset.page!=="home" && el.dataset.page!=="notices")deskFocus=null;
+    navigate(el.dataset.page);
+    if(el.dataset.page!=="notices")window.scrollTo(0,0);
+  }
   else if (el.dataset.detail) details(el.dataset.detail, el.dataset.key);
 });
 byId("auth").onsubmit = (e) => {
   e.preventDefault();
-  void login("/api/session", { password: byId("password").value, browser: true, remember: byId("remember").checked });
+  if(deskCore) void login("/api/session", { password: byId("password").value, browser: true, remember: byId("remember").checked });
 };
 byId("demo").onclick = () => login("/api/demo-session", {});
 byId("logout").onclick = () => {
   const old = session;
   signOut();
+  const id=epoch;
   void request("/api/logout", {}, old).catch(() =>
-    feedback(
+    id===epoch&&feedback(
       "로컬 세션을 닫았습니다. 서버 만료 전까지 이전 세션이 유지될 수 있습니다.",
       true,
     ),
@@ -1460,8 +1512,24 @@ byId("detail").addEventListener("close", () => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && session) void refresh();
 });
-const previousDevice = savedDevice();
-if (previousDevice) void login("/api/browser-session", { device: previousDevice });
-request("/api/session-info", undefined, "")
-  .then((x) => (byId("demo").hidden = !x.demo))
-  .catch((e) => feedback(e.message, true));
+window.addEventListener("offline",()=>{
+  if(!session)return;
+  authenticatedStream=null;
+  invalidateApproval();
+  ws?.close();
+});
+window.addEventListener("online",()=>{if(session)void refresh();});
+async function startDesk(){
+  const submit = byId("auth").querySelector("button");
+  submit.disabled = true;
+  const [core, model] = await Promise.all([import("/desk-core.js"),import("/desk-model.js")]);
+  deskCore = {...core,...model};
+  menuGroups = deskCore.groups.map(([name, keys])=>[name,keys.filter(key=>Object.hasOwn(titles,key))]);
+  ownerPages = new Set(deskCore.ownerIds);
+  ownSection = new Set([...ownerPages,"gurus","disclosures","calendar"]);
+  submit.disabled = false;
+  const previousDevice = savedDevice();
+  if (previousDevice) void login("/api/browser-session", { device: previousDevice });
+  byId("demo").hidden = !(await request("/api/session-info", undefined, "")).demo;
+}
+void startDesk().catch(e=>feedback(e.message,true));

@@ -1,12 +1,14 @@
 // 주문 제어, 운용 위임 한도, 실전 자율 운용, 자율 주문 제안 (docs/order-classes.md).
 // 자율 주문 = 장전 AI가 정한 주문: 건별 승인 없이 위임 한도 안에서 나가고, 넘으면 제안으로 남는다.
 import { theme } from "./theme";
+import {useApprovalReady, approvalWait} from "./ApprovalGate";
 import React, { useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import { Box, Button } from "./controls";
-import { request, type Candidate, type Mandate, type Session, type Snapshot } from "./connection";
+import { HttpError, request, type Candidate, type Mandate, type Session, type Snapshot } from "./connection";
 
-type Props = { data: Snapshot; session: Session; onDone: (message: string) => void; onFailure: (e: unknown) => void };
+type Props = { data: Snapshot; session: Session; initial?:{action:"pause"|"halt";version:string};
+  onDone: (message: string) => void; onFailure: (e: unknown) => void };
 const marketNames: Record<string, string> = { KR: "국내", US: "미국" };
 const limitText = (v: number | null, unit: string) =>
   v == null ? "제한 없음" : new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 2 }).format(v) + unit;
@@ -37,12 +39,13 @@ export function proposalTerms(c: Pick<Candidate, "market" | "symbol" | "price" |
     (c.price == null ? "확인 필요" : fmt(c.price) + " " + currency + " · 주문금액 " + fmt(c.price * c.quantity) + " " + currency);
 }
 
-export function OrderControls({ data, session, onDone, onFailure }: Props) {
+export function OrderControls({ data, session, onDone, onFailure, initial }: Props) {
+  const ready=useApprovalReady();
   const owner = data.canManageStrategy === true;
   const live = data.mode === "live";
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<"" | "pause" | "resume" | "halt" | "unhalt">("");
-  const [confirmedVersion,setConfirmedVersion] = useState<string>();
+  const [confirm, setConfirm] = useState<"" | "pause" | "resume" | "halt" | "unhalt">(initial?.action??"");
+  const [confirmedVersion,setConfirmedVersion] = useState<string|undefined>(initial?.version);
   const checkSecret = live && (confirm === "resume" || confirm === "unhalt");
   const [editing, setEditing] = useState<Record<string, string> | null>(null);
   // The mandate version the edit started from: a save against a newer version must conflict, not overwrite it.
@@ -56,13 +59,15 @@ export function OrderControls({ data, session, onDone, onFailure }: Props) {
 
   async function send(path: string, body: unknown, message: string) {
     if (busy) return;
+    const stop=path==="/api/control"&&(confirm==="pause"||confirm==="halt");
+    if (!stop&&!ready) { onFailure(new Error(approvalWait)); return; }
     setBusy(true);
     try {
       await request(session.base, path, session.token, body);
       setConfirm(""); setEditing(null); setAutoLive(false); setReviewing("");
       onDone(message);
     } catch (e) {
-      onFailure(e);
+      onFailure(stop && !(e instanceof HttpError) ? new Error("정지 응답 미확인 · 연결 복구 후 주문 제어 상태를 확인하세요.") : e);
     } finally {
       setBusy(false);
       setSecret("");

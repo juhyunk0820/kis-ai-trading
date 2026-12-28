@@ -1,4 +1,5 @@
 import { theme } from "./theme";
+import {useApprovalReady,approvalWait} from "./ApprovalGate";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from "react-native";
 import { Box, Button } from "./controls";
@@ -43,6 +44,7 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals, openR
   const [signalText, setSignalText] = useState("");
   const [items, setItems] = useState<Item[] | null>(null);
   const [busy, setBusy] = useState("");
+  const ready=useApprovalReady();
   const [error, setError] = useState("");
   const [reviewNote, setReviewNote] = useState("");
   const [kind, setKind] = useState("");
@@ -142,6 +144,7 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals, openR
     setAdopt({ block: a.block, used: a.allocations.used[m] ?? 0 });
   }
   const changeAdoption = (remove: boolean) => act("adopt", async () => {
+    if (!remove&&!ready)throw Error(approvalWait);
     if (!draft?.id) return;
     const v = adoptInput(adoptMode, budget, maxPositions);
     if (!remove && typeof v === "string") throw new Error(v);

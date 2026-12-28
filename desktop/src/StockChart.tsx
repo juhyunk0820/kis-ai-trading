@@ -1,6 +1,7 @@
 import { theme } from "./theme";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import {useDeskViewport} from "./DeskViewport";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { LegacyStockChart } from "./StockChartLegacy";
 import type { Session } from "./connection";
@@ -13,6 +14,10 @@ import { chartFrameUrl, frameIntervals, parseFrameMessage, type FrameStatus } fr
  */
 export function StockChart({ session, path, market, isOpen, onExpired }: { session: Session; path: string; market: string; isOpen?: boolean; onExpired: () => void }) {
   const ref = useRef<WebView>(null);
+  const frame = chartFrameUrl(session.base);
+  const ready = useRef("");
+  const {scale} = useDeskViewport();
+  const [width, setWidth] = useState(0);
   const [interval, setIntervalId] = useState("1d");
   const [status, setStatus] = useState<FrameStatus | null>(null);
   const [failed, setFailed] = useState("");
@@ -24,6 +29,7 @@ export function StockChart({ session, path, market, isOpen, onExpired }: { sessi
   const send = useCallback((message: object) => ref.current?.postMessage(JSON.stringify(message)), []);
   const init = useCallback(() => {
     const c = config.current;
+    if (ready.current !== chartFrameUrl(c.session.base)) return;
     // The frame may miss messages sent before it listens, so init carries the current open/active state too.
     send({ type: "init", token: c.session.token, path: c.path, market: c.market, interval: c.interval,
       open: c.isOpen !== false, active: AppState.currentState === "active" });
@@ -37,14 +43,20 @@ export function StockChart({ session, path, market, isOpen, onExpired }: { sessi
   }, [send]);
   // react-native-webview on Windows reports a failed page load as a finished one, so the frame must answer in time.
   useEffect(() => {
+    // Windows can receive the initial Source before the XAML island exists.
+    const retry = setTimeout(() => {
+      const view = ref.current;
+      if (ready.current !== frame && view && "loadUrl" in view && typeof view.loadUrl === "function") view.loadUrl(frame);
+    }, 1500);
     const deadline = setTimeout(() => { if (!answered.current) setFailed("차트 화면이 15초 안에 응답하지 않았습니다."); }, 15000);
-    return () => clearTimeout(deadline);
-  }, []);
+    return () => { clearTimeout(retry); clearTimeout(deadline); };
+  }, [frame]);
   function onMessage(e: WebViewMessageEvent) {
+    if (e.nativeEvent.url !== frame) return;
     const m = parseFrameMessage(e.nativeEvent.data);
     if (!m) return;
     if (m.type === "status") answered.current = true;
-    if (m.type === "ready") init();
+    if (m.type === "ready") { ready.current = frame; init(); }
     else if (m.type === "expired") expiry.current();
     else if (m.type === "status") setStatus(m.status);
   }
@@ -70,11 +82,13 @@ export function StockChart({ session, path, market, isOpen, onExpired }: { sessi
         </Pressable>)}</View>
       <Text style={s.hint}>끌어서 이동 · 휠로 확대/축소 · 방향키로 봉 보기</Text>
     </View>
-    <View style={s.frame}>
-      <WebView ref={ref} source={{ uri: chartFrameUrl(session.base) }} onMessage={onMessage} onLoadEnd={init}
+    <View style={s.frame} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+      {!status && <Text style={s.small}>차트를 여는 중입니다…</Text>}
+      <WebView key={frame} ref={ref} source={{ uri: width ? frame : "" }} onMessage={onMessage}
+        onLoadStart={() => { ready.current = ""; }}
         onError={(e) => setFailed(e.nativeEvent.description || "WebView2 오류")}
         onHttpError={(e) => { if (e.nativeEvent.statusCode >= 400) setFailed("차트 화면 상태 코드 " + e.nativeEvent.statusCode); }}
-        style={s.web} />
+        containerStyle={[s.island, {width: Math.max(1, width - 2) * scale, height: 418 * scale, opacity: status ? 1 : 0}]} style={s.web} />
     </View>
     <Text accessibilityLiveRegion="polite" style={s.small}>{note ? note + " · " : ""}
       <Text accessibilityRole="link" style={s.link} onPress={() => void Linking.openURL("https://www.tradingview.com/")}>Charting by TradingView Lightweight Charts™</Text>
@@ -92,6 +106,8 @@ const s = StyleSheet.create({
   activeText: { color: theme.mint, fontWeight: "700" },
   hint: { marginLeft: "auto", fontSize: 12, color: theme.muted },
   frame: { height: 420, borderRadius: 10, borderWidth: 1, borderColor: theme.border, overflow: "hidden", backgroundColor: theme.panel },
+  // The Windows XAML island consumes physical pixels, while layout.width is in DIPs.
+  island: { position: "absolute", left: 0, top: 0 },
   web: { flex: 1, backgroundColor: theme.panel },
   small: { fontSize: 12, color: theme.muted },
   link: { fontSize: 12, color: theme.muted, textDecorationLine: "underline" },

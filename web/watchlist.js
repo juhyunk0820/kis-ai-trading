@@ -4,7 +4,7 @@
 const watchlistView = (() => {
   const root = document.getElementById("watchlist");
   const fresh = () => ({ market: "KR", data: null, error: "", notice: "", term: "", matches: null, busy: false, form: null });
-  let st = fresh(), visit = 0, known = new Set(), loaded = false;
+  let st = fresh(), visit = 0, loadEpoch = 0, fetching = false, known = new Set(), loaded = false;
   const key = (m, s) => m + ":" + s;
   const pct = (v) => (v == null ? "—" : (v > 0 ? "+" : "") + Number(v).toFixed(2) + "%");
   const tone = (v) => (v == null || Number(v) === 0 ? "" : Number(v) > 0 ? "up" : "down");
@@ -53,16 +53,26 @@ const watchlistView = (() => {
       (!d ? note("관심종목을 불러오는 중입니다.") : items.length ? '<div class="sig-cards">' + items.map(row).join("") + "</div>" :
         note("담긴 종목이 없습니다. 위에서 검색하거나 시장 화면의 종목 상세에서 ☆ 관심종목을 누르세요.")) + "</section>";
   }
-  async function load() {
-    const mine = ++visit;
-    try { const d = await request("/api/watchlist"); if (mine === visit) { st.data = d; st.error = ""; remember(d.items); } }
-    catch (e) { if (mine === visit) st.error = e.message; }
-    if (mine === visit) draw();
+  // Only a newer read supersedes a read. Each completed write in this session still needs its own refresh.
+  async function load(changeError="") {
+    const mine = visit, id = ++loadEpoch;
+    fetching = true;
+    try {
+      const d = await request("/api/watchlist");
+      if (mine!==visit || id!==loadEpoch) return;
+      st.data = d; st.error = changeError; remember(d.items);
+      marketView.refresh?.();
+    } catch (e) {
+      if (mine===visit && id===loadEpoch) st.error = e.message;
+    } finally {
+      if (mine===visit && id===loadEpoch) { fetching=false; draw(); }
+    }
   }
   async function change(body, done) {
+    const mine=visit;
     st.error = ""; st.notice = "";
-    try { await request("/api/watchlist", body); st.notice = done; }
-    catch (e) { st.error = e.message; }
+    try { await request("/api/watchlist", body); if(mine!==visit)return; st.notice = done; }
+    catch (e) { if(mine!==visit)return; await load(e.message); return; }
     await load();
   }
   root.addEventListener("click", (e) => {
@@ -85,8 +95,12 @@ const watchlistView = (() => {
     const f = e.target;
     if ("watchSearch" in f.dataset) {
       const q = st.term.trim(); if (!q) { st.matches = null; draw(); return; }
-      try { st.matches = (await request("/api/market/" + st.market + "?q=" + encodeURIComponent(q))).items; st.error = ""; }
-      catch (err) { st.error = err.message; }
+      const mine = visit, market=st.market;
+      try {
+        const result = await request("/api/market/" + market + "?q=" + encodeURIComponent(q));
+        if (mine!==visit || market!==st.market || q!==st.term.trim())return;
+        st.matches = result.items; st.error = "";
+      } catch (err) { if(mine!==visit || market!==st.market || q!==st.term.trim())return; st.error = err.message; }
       draw(); return;
     }
     if (f.dataset.watchAlert) {
@@ -96,14 +110,20 @@ const watchlistView = (() => {
     }
   });
   function open() { st.notice = ""; draw(); void load(); }
-  function reset() { visit++; st = fresh(); known = new Set(); loaded = false; root.innerHTML = ""; }
+  function reset() { visit++; fetching=false; st = fresh(); known = new Set(); loaded = false; root.innerHTML = ""; }
   /** For the ☆ button in the 시장 종목 상세: whether a symbol is on the list (null until the list was read once). */
-  function has(m, s) { if (!loaded) { loaded = true; void request("/api/watchlist").then((d) => { remember(d.items); marketView.refresh?.(); }).catch(() => {}); return null; } return known.has(key(m, s)); }
+  function has(m, s) {
+    if (loaded) return known.has(key(m,s));
+    if (!fetching) void load();
+    return null;
+  }
   async function toggle(m, s) {
-    const on = known.has(key(m, s));
+    const mine=visit, on = known.has(key(m, s));
     await request("/api/watchlist", { action: on ? "remove" : "add", market: m, symbol: s });
+    if(mine!==visit)return;
     on ? known.delete(key(m, s)) : known.add(key(m, s));
     st.data = null;
+    void load();
     return !on;
   }
   return { open, reset, has, toggle };

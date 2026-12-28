@@ -118,13 +118,14 @@ export function ReleaseNotices({ server, update, busy }: {
     {notices.map(n => <View key={n.version} style={s.release}>
       <View style={s.row}>
         <Text selectable style={s.version}>v{n.version}</Text>
-        <Text style={s.meta}>{releaseKind(n.version)}</Text>
+        <Text style={s.meta}>{n.tags?.join(" · ") || releaseKind(n.version)}</Text>
         {n.version === installed.version && <Text style={s.installed}>설치됨</Text>}
         <Text style={[s.meta, s.date]}>{n.date}</Text>
       </View>
       <Text accessibilityRole="header" selectable style={s.title}>{n.title}</Text>
+      {n.summary ? <Text selectable style={s.body}>{n.summary}</Text> : null}
       {n.changes.map((line, i) => <View key={i} style={s.change}>
-        <Text style={s.bullet}>•</Text><Text selectable style={[s.body, s.copy]}>{line}</Text>
+        <Text style={s.bullet}>{n.changeTags?.[i] ? "["+n.changeTags[i]+"]" : "•"}</Text><Text selectable style={[s.body, s.copy]}>{line}</Text>
       </View>)}
     </View>)}
   </View>;
@@ -135,8 +136,8 @@ const s = StyleSheet.create({
     borderWidth: 1, borderColor: "transparent", borderRadius: 5, paddingVertical: 7, paddingHorizontal: 5, gap: 5 },
   active: { backgroundColor: theme.selected },
   focus: { borderColor: theme.focus },
-  footerLabel: { color: theme.text, fontSize: 13, fontWeight: "600" },
-  footerVersion: { color: theme.mint, fontSize: 13, fontWeight: "600" },
+  footerLabel: { color: theme.text, fontSize: 13, fontWeight: "600", minWidth: 58 },
+  footerVersion: { color: theme.mint, fontSize: 13, fontWeight: "600", minWidth: 48 },
   available: { color: theme.focus, fontSize: 12 },
   page: { maxWidth: 900, width: "100%", alignSelf: "flex-start" },
   summary: { padding: 16, gap: 10, borderRadius: 8, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.panel },

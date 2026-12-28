@@ -1,11 +1,24 @@
-// RN Windows reports the outer HWND width in pixels even at scale=1.
-// The dashboard root is measured in DIPs and excludes the window borders.
-export function islandScale(outer: number, client: number, fallback: number) {
+// Use the monitor's DPI even when the outer window size is stale after resize.
+// Keep the estimate only for a host without the native module.
+export function islandScale(outer:number, client:number, fallback:number, dpi?:number) {
+  if (typeof dpi==="number" && Number.isFinite(dpi) && dpi>=96 && dpi<=480) return dpi/96;
   if (!Number.isFinite(outer) || !Number.isFinite(client) || outer <= 0 || client <= 0) return fallback;
   const ratio = outer / client;
   // Snap to Windows scaling steps so a small border or resize doesn't stretch the plot.
   const scale = Math.round(ratio * 8) / 8;
   return scale >= 1 && scale <= 5 ? scale : fallback;
+}
+
+// RNW's XAML island draws its logical surface in physical pixels. Keep the
+// document's CSS viewport in DIPs so charts, text and ResizeObserver heights
+// use one coordinate system. Scale the entire surface once at the top left.
+export function webViewIsland(width:number,height:number,scale:number) {
+  return {
+    width:Math.max(1,width),
+    height:Math.max(1,height),
+    transformOrigin:"left top",
+    transform:[{scale}],
+  };
 }
 
 // Breakpoints use available DIPs and font scale. Windows monitor DPI has

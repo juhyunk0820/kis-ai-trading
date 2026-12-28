@@ -1,8 +1,9 @@
 import { theme } from "./theme";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Box, Button } from "./controls";
-import { HttpError, request, type Session } from "./connection";
+import type { Session, Snapshot } from "./connection";
+import { useSessionRead } from "./session-reads";
 
 // 시장 개관, matching web/overview.js: breadth, heatmap, index contribution, sector ranking and new highs.
 type Stock = { symbol: string; name: string; exchange: string; changePct: number; weight: number; sector: string | null };
@@ -72,25 +73,11 @@ function TemperatureBlock({ t }: { t?: Temperature }) {
   );
 }
 
-export function MarketOverview({ session, onExpired }: { session: Session; onExpired: () => void }) {
+export function MarketOverview({ session, data, onExpired }: { session: Session; data: Snapshot; onExpired: () => void }) {
   const [market, setMarket] = useState<"KR" | "US">("KR");
-  const [data, setData] = useState<Partial<Record<"KR" | "US", Overview>>>({});
-  const [temp, setTemp] = useState<Partial<Record<"KR" | "US", Temperature>>>({});
-  const [error, setError] = useState("");
-  const expiry = useRef(onExpired); expiry.current = onExpired;
-  useEffect(() => {
-    let active = true;
-    const load = () => request<Overview>(session.base, "/api/market-overview/" + market, session.token)
-      .then((o) => { if (active) { setData((d) => ({ ...d, [market]: o })); setError(""); } })
-      .catch((e) => { if (!active) return; if (e instanceof HttpError && e.status === 401) expiry.current(); else setError(e instanceof Error ? e.message : "시장 개관 조회 실패"); });
-    const loadTemp = () => request<Temperature>(session.base, "/api/market-temperature?market=" + market, session.token)
-      .then((t) => { if (active) setTemp((d) => ({ ...d, [market]: t })); }).catch(() => {});
-    void load(); void loadTemp();
-    const timer = setInterval(() => { void load(); void loadTemp(); }, 5 * 60_000);
-    return () => { active = false; clearInterval(timer); };
-  }, [market, session.base, session.token]);
-
-  const o = data[market];
+  const options = { interval: 5 * 60_000, check: (result: Overview | Temperature) => result.market === market };
+  const {value:o,error,previous} = useSessionRead<Overview>(session,data,onExpired,"/api/market-overview/"+market,options);
+  const temp = useSessionRead<Temperature>(session,data,onExpired,"/api/market-temperature?market="+market,options);
   const head = (
     <View style={s.tabs}>
       <Button secondary={market !== "KR"} selected={market === "KR"} onPress={() => setMarket("KR")}>국내</Button>
@@ -98,14 +85,18 @@ export function MarketOverview({ session, onExpired }: { session: Session; onExp
     </View>
   );
   if (!o) return <Box title="시장 개관">{head}<Text style={s.small}>{error || "시장 개관 계산 중"}</Text></Box>;
-  if (!o.day || !o.coverage.measured) return <Box title="시장 개관">{head}<Text style={s.small}>저장된 일봉이 아직 없습니다.</Text></Box>;
+  const notice = error ? "시장 개관 갱신 실패 · 이전 자료 표시" : previous ? "시장 개관 갱신 중" : "";
+  if (!o.day || !o.coverage.measured) return <Box title="시장 개관">{head}<Text style={s.small}>{notice || "저장된 일봉이 아직 없습니다."}</Text></Box>;
   const { up, down, flat } = o.breadth, total = up + down + flat || 1;
   const max = Math.sqrt(o.heatmap[0]?.weight ?? 1) || 1;
   return (
     <Box title={"시장 개관 · " + o.day}>
       {head}
       <Text style={s.small}>{o.source} · 측정 {o.coverage.measured}/{o.coverage.total}종목. 수집이 끝난 종목만 반영합니다.</Text>
-      <TemperatureBlock t={temp[market]} />
+      {!!notice && <Text style={s.small}>{notice}</Text>}
+      {temp.error ? <Text style={s.small}>시장 온도계 조회 실패{temp.value?" · 이전 자료 표시":""}</Text> :
+        temp.previous && <Text style={s.small}>시장 온도계 갱신 중</Text>}
+      <TemperatureBlock t={temp.value} />
       <Block title="시장 폭">
         <View style={s.breadth}>
           {up ? <View style={{ flex: up, backgroundColor: theme.up }} /> : null}

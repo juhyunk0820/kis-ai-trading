@@ -18,7 +18,7 @@ const dayBefore=d=>new Date(Date.parse(d)-86400000).toISOString().slice(0,10);
 const metrics={rate:'수익률',value:'평가액',pnl:'손익',delta:'평가액 변동'};
 const periods=[['week','1주'],['1','1개월'],['3','3개월'],['6','6개월'],['12','1년'],['all','전체']];
 const empty=()=>({id:ACCOUNT,from:'',to:'',interval:'',group:'market',filter:'all',key:'last',order:-1,idx:'',metric:'',month:'',day:'',picks:[]});
-let state=empty(), dataset, view, generation=0, fetched=0, busy=false, observer;
+let state=empty(), dataset, view, generation=0, fetched=0, busy=false, observer, cacheScope;
 const names=id=>id===ACCOUNT?'전체 계좌':dataset.book.get(id)?.name||id;
 const label=id=>esc(names(id));
 const scope=id=>{const p=dataset.book.get(id);return p?{market:p.market,symbol:p.symbol}:{}};
@@ -317,7 +317,7 @@ function render(){
   const content=cal?calendar():compare?comparison(rows):overview(rows.find(r=>r.id===(home?ACCOUNT:id)),rows.slice(1),home);
   const meta=dataset.days[dataset.at.get(cal?state.day:to)];
   const stamp=meta?.at?new Date(meta.at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false}):'미확인';
-  const help=`<div class="p-btw"><small>${home?from+' ~ '+to+' · ':''}잔고 기준 ${esc(stamp)} KST</small>${home?'':action('reload','','다시 조회')}</div>`;
+  const help=`<div class="p-btw"><small>${home?from+' ~ '+to+' · ':''}잔고 기준 ${esc(stamp)} KST</small><span data-sync></span>${home?'':action('reload','','다시 조회')}</div>`;
   root.innerHTML=`<div class="pf"><div class="p-stack">${home||cal?'':`<div class="p-btw">${compare?'':pick(id)}${dates()}</div>`}
     ${content.html}${help}
     ${home?'':`<details class="p-panel p-method"><summary>계산 기준 · 보유 기록 ${dataset.first} ~ ${dataset.last}</summary>
@@ -335,6 +335,7 @@ function render(){
     observer.observe(el);
   }
   if(!home)view.range?.({from,to,...scope(id)});
+  if(view.refreshFailed)refreshStatus(true);
 }
 function handle(key,v){
   let target;
@@ -391,12 +392,17 @@ function display(){
   if(dataset.days.length){
     const {first,last,book}=dataset;
     const {focus,initial}=view;
-    if(initial?.from>=first&&initial.to<=last&&initial.from<=initial.to)setPeriod(initial.from,initial.to);
+    if(initial?.from>=first&&initial.to<=last&&initial.from<=initial.to){
+      if(initial.from!==state.from||initial.to!==state.to)setPeriod(initial.from,initial.to);
+    }
     else if(!state.from||state.from<first||state.to>last)selectPreset(preset(last,'week')>=first?'week':'all');
     else if(state.interval&&state.to!==last)selectPreset(state.interval);
     view.initial=null;
     const key=focus?.symbol?focus.market+':'+focus.symbol:null;
-    if(key||focus?.symbol===''){state.id=key||ACCOUNT;state.metric='';}
+    if(view.tab==='home'||key||focus?.symbol===''){
+      if(state.id!==(key||ACCOUNT))state.metric='';
+      state.id=key||ACCOUNT;
+    }
     view.focus=null;
     if(state.id!==ACCOUNT&&!book.has(state.id)){
       const unavailable=state.id;
@@ -410,18 +416,43 @@ function display(){
   }
   render();
 }
+function refreshStatus(failed=false){
+  view.refreshFailed=failed;
+  const root=view.root;
+  root.querySelector('[data-refresh-status]')?.remove();
+  if(!dataset)return;
+  const time=new Date(fetched).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour12:false});
+  const note=document.createElement('small');
+  note.dataset.refreshStatus='';
+  note.setAttribute('role',failed?'alert':'status');
+  note.textContent=time+' KST 조회값 · '+(failed?'갱신 실패, 이전 자료 표시 중':'최신 자료 확인 중');
+  if(failed){
+    const button=document.createElement('button');
+    button.type='button';button.dataset.p='reload';button.textContent='다시 조회';
+    note.append(' ',button);
+  }
+  (root.querySelector('[data-sync]')??root).append(note);
+}
 async function load(){
   if(!view||busy)return;
   const id=generation;
   busy=true;
   try{
+    if(dataset)refreshStatus();
     const raw=await view.request('/api/performance');
     if(id!==generation)return;
+    // Never erase the period being entered when a background response arrives.
+    if(dataset&&view.root.querySelector('.p-dates[open]')){
+      view.root.querySelector('[data-refresh-status]')?.remove();
+      return;
+    }
     dataset=prepare(raw);fetched=Date.now();
     display();
-  }catch{
+  }catch(error){
     if(id!==generation)return;
-    dataset=null;fetched=Date.now();
+    if(dataset && (!error?.status||error.status>=500||error.status===429))return refreshStatus(true);
+    observer?.disconnect();
+    dataset=null;fetched=0;state=empty();
     view.root.innerHTML=`<div class="pf"><div class="p-panel" role="alert">기간별 성과를 조회할 수 없습니다. ${action('reload','','다시 조회')}</div></div>`;
   }finally{if(id===generation)busy=false;}
 }
@@ -434,6 +465,8 @@ function leave(){
 }
 function open(options){
   leave();
+  const scope=[options.snapshot?.mode,options.owner===true].join('/');
+  if(scope!==cacheScope){dataset=null;state=empty();fetched=0;cacheScope=scope;}
   const root=options.root||document.getElementById('performance');
   view={...options,root};
   root.onclick=e=>{const b=e.target.closest('button[data-p]');if(b&&!b.disabled)handle(b.dataset.p,b.dataset.v);};
@@ -446,7 +479,11 @@ function open(options){
     }
     setPeriod(a,b);render();
   };
-  if(dataset&&Date.now()-fetched<30000)return display();
+  if(dataset){
+    display();
+    if(options.revalidate||Date.now()-fetched>=30000)return load();
+    return;
+  }
   root.innerHTML='<div class="pf"><div class="p-panel" role="status">일별 성과를 조회하고 있습니다.</div></div>';
   return load();
 }
@@ -455,5 +492,5 @@ export const performanceView={
   home(root,snapshot,options){return open({...options,tab:'home',root,snapshot});},
   sync(){if(view&&Date.now()-fetched>=60000&&!view.root.querySelector('.p-dates[open]')&&!view.root.contains(document.activeElement))return load();},
   refresh:load,
-  reset(){leave();dataset=null;fetched=0;state=empty();}
+  reset(){leave();dataset=null;fetched=0;cacheScope=undefined;state=empty();}
 };

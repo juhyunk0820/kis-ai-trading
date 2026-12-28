@@ -2,6 +2,7 @@ import { theme } from "./theme";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import {useDeskViewport} from "./DeskViewport";
+import {webViewIsland} from "./viewport";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { LegacyStockChart } from "./StockChartLegacy";
 import type { Session } from "./connection";
@@ -88,7 +89,7 @@ export function StockChart({ session, path, market, isOpen, onExpired }: { sessi
         onLoadStart={() => { ready.current = ""; }}
         onError={(e) => setFailed(e.nativeEvent.description || "WebView2 오류")}
         onHttpError={(e) => { if (e.nativeEvent.statusCode >= 400) setFailed("차트 화면 상태 코드 " + e.nativeEvent.statusCode); }}
-        containerStyle={[s.island, {width: Math.max(1, width - 2) * scale, height: 418 * scale, opacity: status ? 1 : 0}]} style={s.web} />
+        containerStyle={[s.island, webViewIsland(width - 2,418,scale),{opacity:status ? 1 : 0}]} style={s.web} />
     </View>
     <Text accessibilityLiveRegion="polite" style={s.small}>{note ? note + " · " : ""}
       <Text accessibilityRole="link" style={s.link} onPress={() => void Linking.openURL("https://www.tradingview.com/")}>Charting by TradingView Lightweight Charts™</Text>
@@ -106,7 +107,7 @@ const s = StyleSheet.create({
   activeText: { color: theme.mint, fontWeight: "700" },
   hint: { marginLeft: "auto", fontSize: 12, color: theme.muted },
   frame: { height: 420, borderRadius: 10, borderWidth: 1, borderColor: theme.border, overflow: "hidden", backgroundColor: theme.panel },
-  // The Windows XAML island consumes physical pixels, while layout.width is in DIPs.
+  // The panel border is excluded from the WebView's logical content size.
   island: { position: "absolute", left: 0, top: 0 },
   web: { flex: 1, backgroundColor: theme.panel },
   small: { fontSize: 12, color: theme.muted },

@@ -1,8 +1,9 @@
-import React, {useEffect, useMemo, useRef, useState} from "react";
+import React, {useState} from "react";
 import {Pressable, StyleSheet, Text, View} from "react-native";
 import type {Focus} from "../../web/desk-core.js";
 import {checkItems, deskRows, type DeskRow} from "../../web/desk-model.js";
-import {HttpError, request, type Session, type Snapshot} from "./connection";
+import type {Session, Snapshot} from "./connection";
+import {useSessionRead} from "./session-reads";
 import {activeMarket, canReadPlan, checkTarget, planMatches, rowFocus, selectedRow, selectedStep,
   type DeskOpen, type DeskPlan, type DeskSession} from "./desk-state";
 import {Box, Button} from "./controls";
@@ -13,7 +14,7 @@ import {theme} from "./theme";
 type Context = {data:Snapshot;session:Session;focus:Focus|null;onOpen:DeskOpen;onExpired:()=>void};
 type Props = Context & {compact:boolean;onFocus:(f:Focus)=>void;powerAction?:{busy:boolean;onCheck:()=>void}} &
   ({checksOnly:true}|{checksOnly?:false;list?:DeskList;onList:(v:DeskList)=>void;onRowOpen:DeskOpen;
-    overview:React.ReactNode;summary:React.ReactNode;stackCards:boolean});
+    surface:"home"|"performance"|"hidden";overview:React.ReactNode;summary:React.ReactNode;stackCards:boolean});
 type HomeProps = Extract<Props,{checksOnly?:false}>;
 const colors={mint:theme.mint,blue:"#a2c8ff",warn:theme.focus,muted:theme.muted};
 const marketName=(market:string)=>market==="KR"?"국내":"미국";
@@ -30,31 +31,15 @@ const price=(data:Snapshot,row:DeskRow)=>{
 // A late response from another market, day or owner must never supply this selection's proof.
 function useRows({data,session,onExpired}:Context,market:Focus["market"],day:string){
   const allowed=canReadPlan(data)&&!!day;
-  const scope=useMemo(()=>({}),[session.base,session.token,data.mode,allowed,market,day]);
-  const expired=useRef(onExpired);
-  expired.current=onExpired;
-  const [result,setResult]=useState<{scope:object;entries:object[];warning:string}>();
-  useEffect(()=>{
-    if(!allowed)return;
-    let active=true,timer:ReturnType<typeof setTimeout>;
-    async function read(){
-      try{
-        const p=await request<DeskPlan>(session.base,"/api/semantic/decisions?market="+market+"&day="+encodeURIComponent(day),session.token);
-        if(!active)return;
-        if(!planMatches(data,market,day,p))throw Error("판단 조회 범위 불일치");
-        setResult({scope,entries:p.entries,warning:p.capture==="present"?"":"장전 판단 원본 미확인 · 후보와 주문을 구분해 표시합니다."});
-      }catch(error){
-        if(!active)return;
-        if(error instanceof HttpError&&error.status===401){expired.current();return;}
-        setResult({scope,entries:[],warning:"판단 자료 조회 실패 · 주문과 후보 기록만 표시합니다."});
-      }
-      timer=setTimeout(()=>void read(),30000);
-    }
-    void read();
-    return ()=>{active=false;clearTimeout(timer);};
-  },[scope]);
-  const current=result?.scope===scope?result:null;
-  return {rows:deskRows(data,market,day,current?.entries),warning:current?.warning??(allowed?"판단 자료 조회 중":"")};
+  const query=allowed?"/api/semantic/decisions?market="+market+"&day="+encodeURIComponent(day):null;
+  const {value:plan,error,previous}=useSessionRead<DeskPlan>(session,data,onExpired,query,{
+    check:result=>planMatches(data,market,day,result),interval:30000,
+  });
+  const warning=error ? (plan?"판단 갱신 실패 · 이전 판단 자료를 표시합니다.":"판단 자료 조회 실패 · 주문과 후보 기록만 표시합니다.") :
+    !plan ? (allowed?"판단 자료 조회 중":"") :
+    plan.capture!=="present"?"장전 판단 원본 미확인 · 후보와 주문을 구분해 표시합니다." :
+    previous?"이전 판단 자료 표시 · 갱신 중":"";
+  return {rows:deskRows(data,market,day,plan?.entries),warning};
 }
 
 function Flow({market:m,ctx,list}:{market:DeskSession;ctx:HomeProps;list:DeskList}){
@@ -230,21 +215,33 @@ export function UnifiedDesk(ctx:Props){
   const {data,focus,checksOnly}=ctx;
   const active=activeMarket(data,focus);
   if(checksOnly)return <View style={s.stack}><Checks {...ctx}/></View>;
-  return <View style={s.stack}>
-    <View style={ctx.stackCards?s.stack:s.split}>
-      <View style={ctx.stackCards?undefined:s.fill}>{ctx.overview}</View>
-      <View style={ctx.stackCards?undefined:s.fill}>
+  // Keep the chart at one React position for the authenticated dashboard.
+  // Hidden sections do not mount order controls or run decision queries.
+  const home=ctx.surface==="home", split=home&&!ctx.stackCards;
+  const hidden=ctx.surface==="hidden";
+  // display:none unloads the Windows XAML island and loses the frame bridge.
+  return <View pointerEvents={hidden?"none":"auto"} accessibilityElementsHidden={hidden}
+    importantForAccessibility={hidden?"no-hide-descendants":"auto"}
+    style={hidden?{position:"absolute",height:0,left:0,right:0,overflow:"hidden",opacity:0}:s.stack}>
+    <View style={split?s.deskPane:s.stack}>
+      <View style={split?s.half:s.full}>{ctx.overview}</View>
+      {home&&<View style={split?s.half:s.full}>
         {active?<Flow market={active} ctx={ctx} list={listForDay(active,ctx.list)}/>:
           <Text style={s.note}>시장별 운용 기록을 기다리고 있습니다.</Text>}
-      </View>
+      </View>}
     </View>
-    <Checks {...ctx}/>
-    {ctx.summary}
-    {active&&<DayDesk key={active.market+"/"+active.day} market={active} ctx={ctx}/>}
+    {home&&<Checks {...ctx}/>}
+    {home&&ctx.summary}
+    {home&&active&&<DayDesk key={active.market+"/"+active.day} market={active} ctx={ctx}/>}
   </View>;
 }
 
 const s=StyleSheet.create({
+  // Returning from a full-width chart must not carry the WebView's previous
+  // intrinsic size into the two-column flex calculation.
+  deskPane:{width:"100%",flexDirection:"row",justifyContent:"space-between",alignItems:"flex-start"},
+  half:{width:"49%",minWidth:0,maxWidth:"49%"},
+  full:{width:"100%",minWidth:0},
   stack:{gap:16},buttons:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},
   fill:{flex:1,minWidth:0},split:{flexDirection:"row",alignItems:"flex-start",gap:14},right:{width:"34%",minWidth:310},
   alert:{flexDirection:"row",alignItems:"center",gap:12,padding:14,borderWidth:1,borderColor:theme.focus,

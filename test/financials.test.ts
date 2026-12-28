@@ -62,6 +62,28 @@ test('재무 체력 점수: 10개 항목, 자료 없는 항목은 빼고 환산'
   const us = healthScore({ market: 'US', unit: 'USD', source: '', basis: '연결', years: [y(2025, { revenue: 100, netIncome: 10, operatingCashFlow: 8, assets: 100, equity: 50 })] });
   assert.equal(us.checks.at(-1)!.label, '이익의 질'); assert.equal(us.checks.at(-1)!.state, 'warn');
 });
+test('재무 체력: 전년 자료가 없으면 연속 흑자와 전년 대비 성장을 가산하지 않는다', () => {
+  const annual = (year: number, netIncome: number | null) => ({
+    year, revenue: null, operatingIncome: null, netIncome, assets: null, liabilities: null,
+    equity: null, currentAssets: null, currentLiabilities: null, capital: null, operatingCashFlow: null,
+  });
+  for (const market of ['KR', 'US'] as const) {
+    const score = (...years: ReturnType<typeof annual>[]) =>
+      healthScore({ market, unit: market === 'KR' ? 'KRW' : 'USD', source: '', basis: '연결', years });
+    const current = annual(2025, 1);
+    for (const previous of [[], [annual(2024, null)], [annual(2023, 1)]]) {
+      const { score: points, checks } = score(current, ...previous);
+      assert.equal(points, null, 'no other available checks');
+      assert.equal(checks.at(-1)?.state, 'na');
+      assert.equal(checks.at(-1)?.value, '—');
+    }
+    assert.equal(score(current, annual(2024, 1)).score, 100);
+    assert.equal(score(current, annual(2024, -1)).score, 50);
+    const gap = healthScore({ market, unit: market === 'KR' ? 'KRW' : 'USD', source: '', basis: '연결',
+      years: [{ ...current, revenue: 100, operatingIncome: 10 }, { ...annual(2023, 1), revenue: 50, operatingIncome: 5 }] });
+    assert.deepEqual(gap.checks.filter(c => c.group === '성장').map(c => c.state), ['na', 'na']);
+  }
+});
 test('재무 체력: 수집·캐시·키 없음 안내', { skip: !process.env.TEST_EXTERNAL_DATABASE_URL }, async () => {
   const pool = new pg.Pool({ connectionString: process.env.TEST_EXTERNAL_DATABASE_URL });
   const schema = 'test_fin_' + randomUUID().replaceAll('-', '');

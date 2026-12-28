@@ -1,5 +1,7 @@
 # AX 연결 기반: 이벤트 기록, 도구·카드 등록부, 주문 출처
 
+[대화와 조회 분기](ax/chat/README.md) · [주문 승인과 복합 작업](ax/chat/orders.md) · [보고서 발행](ax/reports/README.md)
+
 시그널·전략·자동매매·AX를 잇는 연결 구조의 코드 쪽 설명입니다. 설계 전체(그림, 연결 지점, 규칙, 작업 분담)는 AX 설계 문서의 "시그널·전략·자동매매 연결 구조" 절에 있습니다. 주문 분류(자율·지시·제안)와 위임 한도는 [order-classes.md](order-classes.md)를 보세요.
 
 ## 원칙
@@ -53,7 +55,7 @@ const strategyAdopt: AxAction<{ strategy_id: number; mode: 'auto' | 'alert' }> =
   description: '전략을 채택해 자동매매에 씁니다.',
   input: { type: 'object', properties: { strategy_id: { type: 'integer', minimum: 1 }, mode: { type: 'string', enum: ['auto', 'alert'] } },
     required: ['strategy_id', 'mode'], additionalProperties: false },
-  moneyMoving: false,                    // 주문을 직접 보내거나 승인하는 카드만 true (실전에서 카드 안 비밀번호)
+  moneyMoving: false,                    // 주문·제안 승인 또는 자율 주문 권한 확대처럼 실전 비밀번호를 요구하는 작업이면 true
   draft: async (input, ctx) => ({ title: '…', description: '무엇이 바뀌고 무엇은 그대로인지', confirmLabel: '승인 · 채택' }),  // 아무것도 바꾸지 않음
   execute: async (input, ctx) => { /* 버튼을 누른 뒤 실행 */ return '채택했습니다.'; },  // 예상된 거절은 throw new AxActionError('…')
 };
@@ -114,6 +116,7 @@ registerActions(strategyAdopt);
 | 조회 | `ai_traces_recent`, `ai_usage_daily`, `ai_prompt_versions` | `src/tracing.ts` |
 | 조회 | `knowledge_search`, `knowledge_status` | `src/knowledge.ts` |
 | 조회 | `storage_status` | `src/backup.ts` |
+| 오너 대화 전용 | `decision_history`, `evaluations_review` | `src/ontology-ax.ts`, `src/evaluation-ax.ts` |
 | 카드 | `proposal_accept`, `proposal_dismiss`, `mandate_set` | `src/ax-tools.ts` |
 | 카드 | `order_place`, `controls_change` | `src/chat-actions.ts` |
 | 카드 | `strategy_adopt` | `src/adoption.ts` |
@@ -123,13 +126,13 @@ registerActions(strategyAdopt);
 | 카드 | `strategy_schedule_start`, `strategy_stop` | `src/schedule-strategy.ts` |
 | 카드 | `ai_price_set` | `src/tracing.ts` |
 
-조회 도구 32개, 작업 카드 14종이다(2026-12-11, [앱 데이터 이해 계층](semantic-layer.md)의 합성 조회 6개 포함). 등록부의 `setResultShaper`로 이해 계층이 주문·후보·제안·보고서·알림·의도·전략·보유 결과 줄에 `ref`와 `links`를 더한다(값은 그대로). 조회 도구는 [앱 전용 MCP 서버](llmops.md)로도 그대로 나간다(카드는 나가지 않는다). 돈이 움직이는 카드(`moneyMoving`: 주문, 제안 확인, 위임 한도 변경, 전략 채택)는 실전 계좌에서 카드 안에 오너 비밀번호를 받습니다.
+등록부는 [의미 계층](semantic-layer.md)의 합성 조회 결과에 참조와 연결을 추가한다. [외부 AI 연결](ax/evidence/mcp.md)은 오너 대화 전용 도구와 모든 변경 카드를 제외한다. 실전 계좌에서 `moneyMoving`으로 분류한 작업은 카드 안에서 오너 비밀번호를 확인한다.
 
 ## 담당 AI 등록부 (`src/ai-roles.ts`)
 
-앱의 AI 호출은 모두 한 역할의 일입니다. 역할은 총괄 AI(AX), 장전 판단 AI, 보고서 AI, 주간 리뷰 AI, 전략 연구 AI입니다. 각 호출의 작업 이름(`askModel`의 schema name)이 역할을 정합니다(`taskRoles`). 새 AI 작업을 만들면 작업 이름을 여기에 넣고, 넣지 않으면 '기타'로 기록됩니다.
+[담당 AI 등록부](../src/ai-roles.ts)는 총괄 AI, 장전 판단 AI, 보고서 AI, 주간 리뷰 AI, 전략 연구 AI, 지식 저장소를 구분합니다. `taskRoles`에 없는 작업은 기타로 기록합니다. 지식 저장소의 임베딩 모델은 고정입니다.
 
-- 역할마다 모델을 따로 정할 수 있습니다(`ai_roles`, 비우면 등록된 OpenAI 키의 기본 모델). AX 패널의 담당 AI 탭, `POST /api/ai-roles {role, model|null}`, 또는 대화의 `ai_role_model_set` 카드로 바꿉니다.
+- AX 패널의 담당 AI 또는 대화의 `ai_role_model_set` 카드에서 역할 모델을 바꿉니다. 총괄·보고서 역할을 저장하면 연관된 업무별 모델 지정이 해제됩니다. `POST /api/ai-roles`는 해당 역할에 대해 화면에서 읽은 `revision`을 대조합니다. [모델 배정과 복구](ax/operations/quality.md)를 참고하세요.
 - 모든 호출은 `ai_calls`에 역할, 작업, 모델, 걸린 시간, 성공 여부, 오류, 토큰 수로 남습니다. 담당 AI 탭과 `ai_roles_status` 도구가 이것으로 역할별 마지막 호출과 오늘 호출 수를 보여 줍니다.
 - 연결 방식은 `model.ts`의 `setModelRouting` 하나입니다. 호출부 코드는 바꾸지 않았고, 등록부가 없으면(테스트·스크립트) 키의 모델을 그대로 쓰고 기록하지 않습니다.
 - 다른 제공자(예: Claude)는 다음 단계에서 이 등록부에 제공자 항목을 더해 붙입니다.
@@ -138,8 +141,8 @@ registerActions(strategyAdopt);
 
 보고서는 모두 `reports` 한 테이블과 보관함 한 목록에 쌓입니다. 일정은 세 갈래입니다.
 
-- 고정 일정: 장전 시장 보고서 08:30, 매매 결과 보고서·포트폴리오 평가서 18:00(국내 거래일), 장 마감 일지.
-- 설정 화면의 추가 평가서 시각(`settings.report_times`, 매일).
+- 한국 거래일에 장전 시장 보고서를 08:30, 매매 결과 보고서와 전체 포트폴리오 평가서를 18:00 KST에 발행합니다. 마감 일지는 각 시장의 장 마감 후에 작성합니다.
+- 운영 관리 → 운영·계좌 → 추가 일반 평가서 예약에서 관리하는 시각(`settings.report_times`, 매일).
 - AX 대화로 만든 요일별 일정(`report_schedules`: 시각, 요일 ISO 1~7(비우면 평일), 범위 portfolio·KR·US, 이름). 발행 id는 `R-SCH-<일정 id>-<날짜>`이고 보관함에서는 "추가 예약 평가서"로 분류됩니다. 공휴일은 따로 거르지 않습니다.
 
 총괄 AI는 `reports_schedule` 도구로 전체 일정을 보고, `report_schedule_add`, `report_schedule_remove`, `report_publish`(지금 한 번 발행) 카드로 바꿉니다. 정기 보고서 발행이 꺼져 있으면 일정이 있어도 발행하지 않습니다.

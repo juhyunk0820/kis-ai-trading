@@ -1,5 +1,5 @@
 "use strict";
-// 설정 › AI 운영: 담당 AI의 호출·비용·오류(개요), 호출 기록(트레이스), 프롬프트 버전, 지식 저장소(RAG),
+// 운영 관리 › AI 운영: 담당 AI의 호출·비용·오류(개요), 호출 기록(트레이스), 프롬프트 버전, 지식 저장소(RAG),
 // 외부 AI 연결(MCP), 데이터 지도(앱 데이터 이해 계층), 저장소·백업을 한 화면에서 본다. Windows 앱 desktop/src/AiOps.tsx와 같은 내용.
 const aiOpsView = (() => {
   const root = document.getElementById("aiops");
@@ -226,7 +226,7 @@ const aiOpsView = (() => {
         "<details><summary>지시문 전문 (" + num((v.instructions ?? "").length) + "자)</summary><pre>" + esc(v.instructions ?? "") + "</pre></details>" +
         (v.schema ? "<details><summary>출력 형식</summary><pre>" + esc(pretty(v.schema)) + "</pre></details>" : "");
     }
-    html += "</section></div>" + '<p class="meta ops-next">오프라인 평가(지난 입력 재생)와 그림자 운영·승격 카드는 다음 단계입니다. 지금은 버전별 호출·실패·토큰·비용을 비교할 수 있습니다.</p>';
+    html += "</section></div>";
     return html;
   }
 
@@ -245,7 +245,8 @@ const aiOpsView = (() => {
       kbKinds.map(([k, label]) => { const x = byKind.get(k); return "<tr><td><b>" + esc(label) + "</b></td><td>" + num(x?.docs) + "</td><td>" + num(x?.chunks) + "</td><td>" + num(x?.embedded) + "</td><td>" + (x?.latest ? esc(clock(x.latest)) : '<span class="meta">없음</span>') + "</td></tr>"; }).join("") +
       "</tbody></table></div>" + note("AI는 판단 시각 이전에 앱이 알던 글만 찾습니다. 지난 판단을 재현할 때 미래 정보가 섞이지 않게 하는 규칙입니다.") + "</section>";
     const q = st.query;
-    html += '<section class="panel"><div class="panel-head"><h2>검색 시험</h2><span class="meta">AX가 knowledge_search로 찾는 결과와 같습니다</span></div>' +
+    html += '<section class="panel"><div class="panel-head"><h2>검색 시험</h2></div>' +
+      note("AX의 지식 검색을 시험합니다. 의미 검색이 활성화된 경우 질문을 임베딩할 때 API 비용이 발생할 수 있습니다.") +
       '<form id="opsKbForm" class="ops-form"><label class="wide">질문<input name="query" maxlength="300" required value="' + esc(q.text) + '" placeholder="예: 반도체 업종 최근 공시"></label>' +
       '<label>기준 시각 (선택)<input name="asOf" type="datetime-local" value="' + esc(q.asOf) + '"></label>' +
       '<fieldset class="ops-kinds"><legend>자료 종류 (비우면 전체)</legend>' + kbKinds.map(([k, l]) => '<label class="ops-check"><input type="checkbox" name="kind" value="' + k + '"' + (q.kinds.includes(k) ? " checked" : "") + "> " + l + "</label>").join("") + "</fieldset>" +
@@ -272,7 +273,8 @@ const aiOpsView = (() => {
     html += '<form id="opsMcpForm" class="ops-form"><label class="wide">새 연결 이름<input name="name" maxlength="40" required autocomplete="off" placeholder="예: 노트북 Claude Code"></label>' +
       '<button type="submit" class="primary"' + (st.busy ? " disabled" : "") + ">연결 만들기</button></form></section>";
     html += '<section class="panel"><div class="panel-head"><h2>경계</h2></div><ul class="ops-rules">' +
-      "<li><b>조회만.</b> 외부 AI는 AX와 같은 조회 도구(포트폴리오, 주문, 보고서, 시그널, 지식 검색 등)만 씁니다. 주문·설정 변경 도구는 열려 있지 않습니다.</li>" +
+      "<li><b>조회만.</b> 포트폴리오·주문·보고서 등을 조회할 수 있습니다. 오너 대화 전용 도구와 주문·설정 변경은 허용하지 않습니다.</li>" +
+      "<li><b>검색 비용.</b> 외부 AI가 지식 검색을 요청하면 질문 임베딩에 API 비용이 발생할 수 있습니다.</li>" +
       "<li><b>연결마다 토큰.</b> 토큰은 만들 때 한 번만 보이고, 서버에는 해시만 남습니다. 잃어버리면 차단하고 새로 만드세요.</li>" +
       "<li><b>속도 제한.</b> 연결마다 분당 120회, 요청 64KB까지 받습니다.</li>" +
       "<li><b>데이터 지도·플레이북.</b> 외부 AI는 자료 kis://schema/entities(개체와 연결)와 kis://entity/{ref}, 프롬프트 6개(주문 경위 추적 등)도 받습니다. 데이터 지도 탭과 같은 내용입니다.</li>" +
@@ -331,6 +333,8 @@ const aiOpsView = (() => {
       qualityView.mount(root.querySelector("#qualityPanel"), st.tab);
       return;
     }
+    if (st.tab === "versions") html += '<div class="controls"><button type="button" data-ops-tab="compare">업무별 모델 비교</button>' +
+      '<p class="meta ops-next">과거 장전 판단을 재생해도 주문은 전송되지 않습니다. 모의계좌에서는 검증을 통과한 AX 조회·포트폴리오 평가서 모델을 직접 적용하고 이전 모델로 복구할 수 있습니다.</p></div>';
     if (typeof ontologyView !== "undefined" && (st.tab === "overview" || st.tab === "datamap")) html += ontologyView.health();
     html += st.tab === "overview" ? overview() : st.tab === "traces" ? traceList() : st.tab === "versions" ? versions() : st.tab === "knowledge" ? knowledge() : st.tab === "mcp" ? mcp() : st.tab === "datamap" ? datamap() : storage();
     root.innerHTML = html;

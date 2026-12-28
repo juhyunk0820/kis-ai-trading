@@ -210,7 +210,7 @@ const labView = (() => {
     const ready = !low || st.lowOk;
     return '<div class="lab-block"><h3>시그널로 켜기</h3><p class="meta">' + (sched
       ? "켜면 정기 매수일마다 시그널 화면에 매수 제안을 올립니다. 아래에서 채택하면 전략 예산 안에서 정해진 날 개장 때 자동으로 삽니다. 정기 매수는 신뢰도 등급과 관계없이 켤 수 있습니다."
-      : "켜면 장 마감 뒤 저장된 일봉으로 조건을 확인해 시그널 화면에 매수·매도 제안을 올립니다. 주문은 채택해야만 나갑니다.") + "</p>" +
+      : "시그널을 켜면 장 마감 뒤 일봉으로 조건을 검사합니다. 시그널 화면에서 직접 채택하거나, 아래에서 전략을 자동으로 채택해 건별 승인 없이 주문 후보를 만들 수 있습니다.") + "</p>" +
       (low && !on ? '<p class="status-note">신뢰도 ' + esc(run.grade.letter) + " 결과입니다. 검증 항목 다수를 통과하지 못해 실제 신호도 맞지 않을 가능성이 큽니다.</p>" +
         '<label class="lab-check"><input type="checkbox" id="labLowOk"' + (st.lowOk ? " checked" : "") + "> 위험을 이해했고 그래도 켭니다</label>" : "") +
       '<div class="controls"><label>종목 코드(쉼표로 구분, 최대 30개)<input id="labSignalSymbols" value="' + esc(st.signalSymbols ?? run.symbol) + '"></label>' +

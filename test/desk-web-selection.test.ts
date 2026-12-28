@@ -2,12 +2,52 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
-import {selectFocus,type Focus} from '../web/desk-core.js';
+import {integratedTabs,selectFocus,type Focus} from '../web/desk-core.js';
 import {deskRows} from '../web/desk-model.js';
+import * as deskCore from '../web/desk-model.js';
 
 const script=(file:string)=>readFileSync(new URL('../web/'+file,import.meta.url),'utf8');
 const tick=()=>new Promise<void>(resolve=>setImmediate(resolve));
 const empty=()=>'';
+
+test('웹과 Windows 미리보기가 모의 오너 공통 메뉴의 구매력 조회 버튼으로 안내한다',()=>{
+  const read=(name:string)=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
+  const group=integratedTabs(true,'paper').find(([,tabs])=>tabs.includes('checks'))?.[0];
+  assert.equal(group,'운영 관리');
+  assert.ok(!integratedTabs(false,'paper').some(([,tabs])=>tabs.includes('checks')));
+  for(const [view,button] of [['web/strategy.js','web/automation.js'],['desktop/src/StrategySettings.tsx','desktop/src/UnifiedDesk.tsx']]){
+    assert.ok(read(view).includes(group+' → 운영 점검 → 미국 구매력 조회'));
+    assert.ok(read(view).includes('당일 조회와 다음 개장 미리보기의 거래일이 다릅니다'));
+    assert.ok(read(button).includes('미국 구매력 조회'));
+  }
+});
+
+test('주문 대조는 접수번호 없는 KIS 전송 건에만 오너에게 안내한다', () => {
+  const app = script('app.js');
+  const modal = app.slice(app.indexOf('if (kind === "order") {'), app.indexOf('if (kind === "candidate") {'));
+  const render = (status:string, mode='paper', canManageStrategy=true, receipt=false) => {
+    let result = '';
+    runInNewContext(modal, {
+      deskCore, kind:'order', id:'test', s:{mode,canManageStrategy}, rec:{status,receipt,side:'buy'},
+      states:{}, row:empty, marketName:String, fmt:String, note:String, input:String, password:empty,
+      form:(key:string, fields:string)=>key+fields,
+      dialog:(_:string, html:string)=>{result=html;}, lineageView:{section:empty,fill:empty}
+    });
+    return result;
+  };
+  for (const mode of ['paper','live']) {
+    for (const status of ['sending','uncertain']) {
+      assert.match(render(status, mode), /증권사.*원주문.*확인.*reconcileKIS 원주문번호/);
+      assert.doesNotMatch(render(status, mode, false), /reconcile/);
+      assert.doesNotMatch(render(status, mode, true, true), /reconcile/);
+      assert.doesNotMatch(render(status, 'fixture'), /reconcile/);
+    }
+  }
+  assert.match(render('sending'), /응답을 먼저 기다/);
+  assert.match(render('unknown','paper',true,true), /최종 상태/);
+  for (const state of ['unknown','submitting','open','partial','filled','cancelled','not_sent','rejected'])
+    assert.doesNotMatch(render(state), /reconcile/);
+});
 
 function desk(){
   const orders=Array.from({length:15},(_,i)=>({

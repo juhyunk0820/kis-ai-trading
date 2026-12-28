@@ -6,6 +6,17 @@ const sideOf = x => x === 'buy' || x === 'sell' ? x : undefined;
 const label = (status,tone,reason='') => ({status,tone,reason});
 const unconfirmed = label('결과 미확인','warn','접수 근거와 체결 내역을 대사해야 합니다.');
 
+// A missing receipt during dispatch is different from an unresolved final fill.
+// Only the former can be linked by the server's linkReceipt operation.
+export function receiptReview(snapshot, order) {
+  if (snapshot.canManageStrategy !== true || !['paper','live'].includes(snapshot.mode)) return null;
+  if (order.status === 'unknown')
+    return {canLink:false, hint:'최종 상태를 확인 중입니다. 체결·대사 일지와 증권사 주문 내역을 대조하세요. 주문을 다시 보내지 마세요.'};
+  if (order.receipt !== false || !['sending','uncertain'].includes(order.status)) return null;
+  const wait = order.status === 'sending' ? '전송 중이므로 접수 응답을 먼저 기다리세요. ' : '';
+  return {canLink:true, hint:wait + '주문을 다시 보내지 마세요. 접수 응답이 없고 증권사에서 같은 원주문을 확인한 경우에만 주문번호를 대조하세요.'};
+}
+
 export function execution(o) {
   const q = shares(o.quantity), f = shares(o.filled);
   if (!q || f == null || f > q) return unconfirmed;

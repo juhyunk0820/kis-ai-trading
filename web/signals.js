@@ -115,7 +115,7 @@ const signalsView = (() => {
     }
     root.innerHTML = '<section class="panel"><div class="panel-head">' + tablist + '<div class="controls"><select id="sigMarket"><option value="">전체 시장</option><option value="KR"' + (st.market === "KR" ? " selected" : "") + '>국내</option><option value="US"' +
       (st.market === "US" ? " selected" : "") + '>미국</option></select><button type="button" data-refresh>새로고침</button></div></div>' +
-      '<p class="meta">' + esc(d?.note ?? "") + " · 채택하면 주문 후보가 되고, 모의계좌는 운용 중일 때 장 시작 후 자동 전송, 실전은 시장·후보에서 비밀번호 승인이 한 번 더 필요합니다.</p>" +
+      '<p class="meta">' + esc(d?.note ?? "") + " · 직접 채택한 시그널은 지시 주문입니다. 모의계좌에서는 자율 주문 일시중지 중에도 정규장에 검사 후 전송될 수 있습니다. 비상 정지는 모든 신규 주문을 막습니다. 실전은 시장·후보에서 추가 승인이 필요합니다.</p>" +
       (st.notice ? '<p class="gain" role="status">' + esc(st.notice) + "</p>" : "") +
       (st.error ? '<p class="status-note" role="alert">' + esc(st.error) + "</p>" : "") +
       (!d ? note("시그널을 불러오는 중입니다.") : d.items.length ? '<div class="sig-cards">' + d.items.map(card).join("") + "</div>" :

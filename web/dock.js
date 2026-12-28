@@ -65,6 +65,8 @@ const axDock = (() => {
           "<small>마지막 · " + esc(lastText) + "</small>" +
           "<small>오늘 · 호출 " + num(r.today.calls) + "회" + (r.today.errors ? " · 실패 " + num(r.today.errors) + "회" : "") +
           " · 토큰 " + num(r.today.inputTokens + r.today.outputTokens) + "</small>" +
+          (r.assignedTask ? '<p class="status-note">' + (r.assignedTask === "ax_read" ? "AX 조회" : "포트폴리오 평가서") +
+            "에 별도 모델을 사용 중입니다. 이 역할의 모델을 저장하거나 기본으로 되돌리면 해당 업무의 모델 지정이 해제됩니다.</p>" : "") +
           (editable ? '<form class="dock-role-model" data-role="' + esc(r.id) + '"><label><input name="model" aria-label="' + esc(r.label) + ' 모델" maxlength="64" autocomplete="off" spellcheck="false" placeholder="' +
             esc(roles.defaultModel || "기본 모델") + '" value="' + esc(r.modelOverride || "") + '"></label><button type="submit"' + (rolesBusy ? " disabled" : "") + '>모델 저장</button>' +
             (r.modelOverride ? '<button type="button" data-role-default="' + esc(r.id) + '"' + (rolesBusy ? " disabled" : "") + ">기본으로</button>" : "") + "</form>" : "") +
@@ -75,7 +77,7 @@ const axDock = (() => {
   function drawMcp() {
     const endpoint = location.origin + "/mcp";
     return '<h3 class="dock-sub">외부 AI 연결 (MCP)</h3>' +
-      note("Claude Code·Claude Desktop 같은 AI가 이 앱의 조회 도구를 쓰게 합니다. 주문·설정 변경은 할 수 없습니다. 주소 · " + endpoint) +
+      note("외부 AI는 계좌 자료를 조회할 수 있습니다. 오너 대화 전용 도구와 주문·설정 변경은 허용하지 않습니다. 지식 검색 시 질문 임베딩에 API 비용이 발생할 수 있습니다. 주소 · " + endpoint) +
       (mcpCreated ? '<div class="dock-mcp-token" role="status"><b>' + esc(mcpCreated.name) + " 연결 토큰 (지금만 보입니다)</b><code>" + esc(mcpCreated.token) + "</code>" +
         "<small>예: claude mcp add --transport http kis " + esc(endpoint) + ' --header "Authorization: Bearer ' + esc(mcpCreated.token) + '"</small>' +
         '<button type="button" data-mcp-hide>확인했습니다</button></div>' : "") +

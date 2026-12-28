@@ -1,6 +1,6 @@
 # 설계 그래프와 앱 흐름도
 
-앱 흐름과 기능 관계를 그림과 그래프로 남긴 자료다. 기능 관계도(`design/graph.json`)는 설계 시점의 경로이며 실제 호출 관계와 다를 수 있다. 실제 구현은 [코드 그래프](../design/code-graph.json)와 [구현 현황](implementation.md)을 기준으로 한다.
+앱 흐름과 기능 관계를 그림과 그래프로 남긴 자료다. 기능 관계도(`design/graph.json`)는 설계 시점의 경로이며 실제 호출 관계와 다를 수 있다. [코드 그래프](../design/code-graph.json)도 생성 당시의 스냅샷이다. 현재 실행 경로는 [아키텍처](architecture/README.md)와 [화면별 사용 안내](ui/README.md)에서 코드로 따라간다.
 
 ## 설계 자료
 

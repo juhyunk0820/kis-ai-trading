@@ -74,6 +74,7 @@ function Invoke-DeskFixtureUpdate([string]$Label, [int]$Code, [string]$ArchiveFi
     $start.EnvironmentVariables['DESK_TEST_ZIP'] = $ArchiveFile
     $start.EnvironmentVariables['DESK_TEST_SHA256'] = $sha
     $start.EnvironmentVariables['DESK_TEST_RESULT'] = $resultFile
+    $start.EnvironmentVariables['DESK_TEST_GATE'] = "Local\$tag"
     $launcher = [Diagnostics.Process]::Start($start)
     try {
         # The launcher must release the install tree before its worker swaps it.
@@ -110,6 +111,10 @@ try {
     $first = Start-Process -FilePath $exe -WorkingDirectory $root -WindowStyle Hidden -PassThru
     $old = Wait-DeskFixtureWindow '1.0.5'
     Assert-NativeDesk ($old.Id -eq $first.Id) 'Unexpected parent process'
+
+    $gate = [Threading.Mutex]::new($true, "Local\$tag")
+    try { Invoke-DeskFixtureUpdate concurrent 21 }
+    finally { $gate.ReleaseMutex(); $gate.Dispose() }
 
     $extra = Join-Path $install 'notes.txt'
     [IO.File]::WriteAllText($extra,'do not touch')

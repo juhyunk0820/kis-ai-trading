@@ -233,7 +233,7 @@ export function StrategyLab({ session, mode, onExpired, onOpen, onSignals, openR
       {run && <Result run={run} busy={busy} onAsk={() => void comment()} />}
       {run && draft?.id && <Box title="⑤ 시그널로 켜기">
         <Text style={s.text}>{draft.rules.schedule ? "켜면 정기 매수일마다 시그널 화면에 매수 제안을 올립니다. 아래에서 채택하면 전략 예산 안에서 정해진 날 개장 때 자동으로 삽니다. 정기 매수는 신뢰도 등급과 관계없이 켤 수 있습니다."
-          : "장 마감 뒤 저장된 일봉으로 이 규칙을 평가해 다음 거래일 매수·매도 제안을 만듭니다. 주문은 시그널 화면에서 직접 채택해야 후보가 됩니다."}</Text>
+          : "시그널을 켜면 장 마감 뒤 일봉으로 조건을 검사합니다. 시그널 화면에서 직접 채택하거나, 아래에서 전략을 자동으로 채택해 건별 승인 없이 주문 후보를 만들 수 있습니다."}</Text>
         {draft.status === "signal" ? <Text style={[s.text, { color: theme.mint }]}>시그널 켜짐 · {(draft.signalSymbols ?? []).join(", ")}</Text> : null}
         {low && draft.status !== "signal" ? <>
           <Text style={[s.text, { color: theme.up }]}>신뢰도 {run.grade.letter} 결과입니다. 검증 항목 다수를 통과하지 못해 실제 신호도 맞지 않을 가능성이 큽니다.</Text>

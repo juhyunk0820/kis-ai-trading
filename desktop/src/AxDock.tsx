@@ -21,6 +21,7 @@ const icon = axBot;
 
 export type AiRole = {
   revision?: string;
+  assignedTask?: "ax_read" | "portfolio_report";
   id: string; label: string; does: string; when: string; model: string | null; modelOverride: string | null; state: string | null; fixed?: boolean;
   last: { at: string; ok: boolean; ms: number; error: string | null } | null;
   today: { calls: number; errors: number; inputTokens: number; outputTokens: number };
@@ -57,6 +58,7 @@ function RolesTab({ session, owner }: { session: Session; owner: boolean }) {
         <Text style={s.meta}>모델 · {r.model ?? (status.simulated ? "합성 계좌 · AI 호출 없음" : "키 등록 대기")}{r.modelOverride || r.fixed ? "" : " (기본)"}</Text>
         <Text selectable style={s.meta}>마지막 · {lastText}</Text>
         <Text style={s.meta}>오늘 · 호출 {num(r.today.calls)}회{r.today.errors ? " · 실패 " + num(r.today.errors) + "회" : ""} · 토큰 {num(r.today.inputTokens + r.today.outputTokens)}</Text>
+        {r.assignedTask && <Text style={s.meta}>{r.assignedTask === "ax_read" ? "AX 조회" : "포트폴리오 평가서"}에 별도 모델을 사용 중입니다. 이 역할의 모델을 저장하거나 기본으로 되돌리면 해당 업무의 모델 지정이 해제됩니다.</Text>}
         {r.id !== "other" && !r.fixed && <View style={s.roleModel}>
           <TextInput accessibilityLabel={r.label + " 모델"} placeholder={status.defaultModel ?? "기본 모델"} placeholderTextColor={theme.muted}
             value={drafts[r.id] ?? ""} onChangeText={(v) => setDrafts({ ...drafts, [r.id]: v })} autoCapitalize="none" autoCorrect={false}

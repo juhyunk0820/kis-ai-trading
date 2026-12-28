@@ -3,7 +3,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import installed from "../../web/releases.json";
 import { Button } from "./controls";
 import { checkUpdate, startUpdate, updateStatus } from "./desktop-update";
-import { manualUpdateUrl, updateFailure, watchUpdate } from "./update-monitor";
+import { manualUpdateUrl, needsManualUpdate, updateFailure, watchUpdate } from "./update-monitor";
 import { compareVersions, releaseHistory, releaseKind, type ReleaseInfo } from "./release-info";
 import { theme } from "./theme";
 
@@ -15,12 +15,19 @@ export function useDesktopUpdate() {
   const [phase, setPhase] = useState<Phase>("checking");
   const [offer, setOffer] = useState<Upgrade | null>(null);
   const [message, setMessage] = useState("");
+  const [showRecovery, setShowRecovery] = useState(false);
   const busy = useRef(false);
   const checked = useRef(0);
 
   const check = useCallback(async (manual = false) => {
     if (busy.current || (!manual && Date.now() - checked.current < 60_000)) return;
     busy.current = true;
+    setShowRecovery(false);
+    if (updateStatus() === null) {
+      setMessage("진행 중인 업데이트에 다시 연결했습니다. 앱을 열어 두세요.");
+      setPhase("installing");
+      return;
+    }
     checked.current = Date.now();
     setPhase("checking");
     try {
@@ -52,6 +59,7 @@ export function useDesktopUpdate() {
     } catch {
       busy.current = false;
       setMessage(updateFailure(18));
+      setShowRecovery(true);
       setPhase("failed");
     }
   }
@@ -62,10 +70,11 @@ export function useDesktopUpdate() {
       code => {
         busy.current = false;
         setMessage(updateFailure(code));
+        setShowRecovery(needsManualUpdate(code));
         setPhase("failed");
       });
   }, [phase]);
-  return { phase, offer, check, message, install };
+  return { phase, offer, check, message, install, showRecovery };
 }
 
 export function ReleaseButton({ active, available, open }: {
@@ -127,7 +136,7 @@ export function ReleaseNotices({ server, update, busy }: {
           {phase === "failed" ? "다시 확인" : "업데이트 확인"}
         </Button>
       </View> : null}
-      {phase === "failed" && <ManualUpdate />}
+      {phase === "failed" && update.showRecovery && <ManualUpdate />}
     </View>
     {notices.map(n => <View key={n.version} style={s.release}>
       <View style={s.row}>

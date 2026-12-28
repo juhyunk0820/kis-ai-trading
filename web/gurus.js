@@ -5,8 +5,8 @@ const gurusView = (() => {
   const fresh = () => ({ list: null, detail: null, id: null, filter: "all", shown: 20, error: "" });
   let st = fresh(), visit = 0;
   const groups = [["investor", "유명 투자자"], ["company", "유명인 관련 회사·재단"], ["fund", "연기금·국부펀드"]];
-  const changeNames = { new: "신규 편입", added: "비중 확대", reduced: "비중 축소", sold: "전량 매도", same: "유지", unknown: "" };
-  const filters = [["all", "보유 종목"], ["new", "신규 편입"], ["sold", "전량 매도"], ["added", "비중 확대"], ["reduced", "비중 축소"]];
+  const changeNames = { new: "신규 편입", added: "수량 증가", reduced: "수량 감소", sold: "전량 매도", same: "유지", unknown: "" };
+  const filters = [["all", "보유 종목"], ["new", "신규 편입"], ["sold", "전량 매도"], ["added", changeNames.added], ["reduced", changeNames.reduced]];
   const compact = new Intl.NumberFormat("ko-KR", { notation: "compact", maximumFractionDigits: 1 });
   const usd = (v) => (v == null ? "—" : compact.format(v) + " 달러");
   const count = (v) => (v == null ? "—" : Number(v).toLocaleString("ko-KR"));
@@ -44,7 +44,7 @@ const gurusView = (() => {
   }
   function holdingsRows(rows) {
     return rows.map((h) => {
-      const badge = h.change === "added" || h.change === "reduced" ? changeNames[h.change] + " " + (h.changePct > 0 ? "+" : "") + Number(h.changePct).toFixed(0) + "%" : changeNames[h.change];
+      const badge = (h.change === "added" || h.change === "reduced") && h.changePct != null ? changeNames[h.change] + " " + (h.changePct > 0 ? "+" : "") + h.changePct + "%" : changeNames[h.change];
       return "<tr><td><b>" + esc(h.ticker ?? "—") + '</b> <span class="meta">' + esc(h.issuer) + " · " + esc(h.cusip) + "</span>" + (h.mine ? ' <span class="chip mine">보유 중</span>' : "") + "</td>" +
         '<td><span class="guru-bar"><i data-w="' + Math.min(100, Math.max(0, h.weightPct)) + '"></i></span> ' + Number(h.weightPct).toFixed(2) + "%</td>" +
         "<td>" + usd(h.value) + "</td><td>" + count(h.shares) + "주</td><td>" + (badge ? '<span class="guru-change ' + esc(h.change) + '">' + esc(badge) + "</span>" : "") + "</td></tr>";

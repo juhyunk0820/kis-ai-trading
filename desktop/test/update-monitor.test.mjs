@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { watchUpdate, updateFailure, manualUpdateUrl } from "../src/update-monitor.ts";
+import { watchUpdate, updateFailure, manualUpdateUrl, launchOrResume, needsManualUpdate } from "../src/update-monitor.ts";
 
 function setup(t) {
   t.mock.timers.enable({apis:["Date", "setInterval"], now:1000});
@@ -37,6 +37,30 @@ test("leaving the dashboard cancels monitoring without reporting failure", t => 
   m.exit(12);
   m.tick(300000);
   assert.deepEqual(m.events, []);
+});
+
+test("reconnecting after login monitors the existing installer and allows a retry once it exits", t => {
+  let running = true;
+  const calls = [];
+  const helper = { isRunning: () => running, launch: (...args) => { calls.push(args); return true; } };
+  const prior = setup(t);
+  prior.cancel();
+  assert.ok(launchOrResume(helper, "1.2.3", "a".repeat(40)));
+  assert.equal(calls.length, 0);
+  const resumed = [];
+  watchUpdate(() => running ? null : 11, () => assert.fail(), code => resumed.push(code));
+  running = false;
+  t.mock.timers.tick(1000);
+  assert.deepEqual(resumed, [11]);
+  assert.ok(launchOrResume(helper, "1.2.3", "a".repeat(40)));
+  assert.deepEqual(calls, [["1.2.3", "a".repeat(40)]]);
+  assert.deepEqual(prior.events, []);
+});
+
+test("only installation recovery errors offer the manual ZIP", () => {
+  for (const code of [13, 17, 18]) assert.ok(needsManualUpdate(code));
+  for (const code of [0, 10, 11, 12, 14, 15, 16, 19, 20, 21]) assert.equal(needsManualUpdate(code), false);
+  assert.match(updateFailure(21), /다른 창에서 업데이트/);
 });
 
 test("known updater exits identify the failure stage and expose only the official ZIP", () => {

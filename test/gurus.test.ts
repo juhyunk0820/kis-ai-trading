@@ -4,6 +4,8 @@ import pg from 'pg';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { diffHoldings, gurus, parseInfoTable } from '../src/gurus.ts';
 
 const table = (rows: string) => `<?xml version="1.0"?><ns1:informationTable xmlns:ns1="http://www.sec.gov/edgar/document/thirteenf/informationtable">${rows}</ns1:informationTable>`;
@@ -27,6 +29,29 @@ test('13F 변화: 신규·확대·축소·유지·전량 매도', () => {
   assert.equal(diffHoldings([r('A', 1)], null)[0].change, 'unknown');
   assert.equal(new Set(gurus.map((g) => g.cik)).size, gurus.length);
   assert.ok(gurus.every((g) => /^\d{10}$/.test(g.cik)));
+});
+test('구루 웹 상세는 평가 비중과 직전 보유 수량 증감을 구분한다', async () => {
+  let click!: (e: unknown) => void;
+  const root = { innerHTML: '', querySelectorAll: () => [], addEventListener: (_: string, cb: typeof click) => { click = cb; } };
+  const data = {
+    filing: { url: '', period: '2025-06-30', filed: '2025-08-14', fetchedAt: '2025-08-14' },
+    summary: { positions: 2, totalValue: 100, top10Pct: 100, new: 0, sold: 0, added: 1, reduced: 1 },
+    options: [], holdings: [
+      { cusip: 'A', value: 30, weightPct: 30, shares: 401, change: 'added', changePct: 0.25 },
+      { cusip: 'B', value: 70, weightPct: 70, shares: 5, change: 'reduced', changePct: -50 },
+    ],
+  };
+  runInNewContext(readFileSync(new URL('../web/gurus.js', import.meta.url), 'utf8'), {
+    document: { getElementById: () => root }, esc: String, note: String, request: async () => data,
+  });
+  const select = (dataset: object) => click({ target: { closest: () => ({ dataset, hasAttribute: () => false }) } });
+  select({ guru: '1' });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.match(root.innerHTML, /30\.00%.*수량 증가 \+0\.25%/);
+  assert.match(root.innerHTML, /70\.00%.*수량 감소 -50%/);
+  select({ filter: 'added' });
+  assert.match(root.innerHTML, /수량 증가 1/);
+  assert.doesNotMatch(root.innerHTML, /수량 감소 -50%|비중 확대|비중 축소/);
 });
 test('구루: SEC 수집, CIK 확인, CUSIP 매핑, 목록·상세·공통 픽', { skip: !process.env.TEST_EXTERNAL_DATABASE_URL }, async () => {
   const pool = new pg.Pool({ connectionString: process.env.TEST_EXTERNAL_DATABASE_URL });

@@ -4,9 +4,9 @@
 
 ## 앱 실행과 빌드
 
-홈 서버 PC에서 Windows 앱을 실행하면 기본 주소는 [운영 모의계좌](http://127.0.0.1:18776)다. `production / paper`에 등록한 오너 비밀번호로 로그인한다. 처음이면 [키 등록](#키-등록) 순서대로 오너 비밀번호와 KIS·OpenAI(필수), DART·SEC(선택)를 홈 서버 PowerShell에서 등록한다.
+홈 서버 PC에서 Windows 앱을 실행하면 기본 주소는 [운영 모의계좌](http://127.0.0.1:18776)다. 웹에서 먼저 오너로 로그인해 **운영 관리 → 운영·계좌 → Windows 로그인 관리**에서 앱 아이디를 등록한다. 앱에는 해당 아이디와 같은 환경의 오너 비밀번호를 입력한다. [로그인과 기기 해제](../docs/paper-accounting.md)를 참고한다. 처음이면 [키 등록](#키-등록) 순서대로 오너 비밀번호와 KIS·OpenAI(필수), DART·SEC(선택)를 홈 서버 PowerShell에서 등록한다.
 
-Windows에서 `./ops/Stack.ps1 -Action up`을 실행하면 개발용 합성 계좌가 [운용 데스크](http://127.0.0.1:18765)에 열린다. 샘플을 보려면 Windows 앱의 홈 서버 주소를 `http://127.0.0.1:18765`로 바꾸고 **검증용 합성 계좌 열기**를 선택한다. 새 환경에서 소스를 빌드할 때는 아래 순서를 사용한다.
+Windows에서 `./ops/Stack.ps1 -Action up`을 실행하면 개발용 합성 계좌가 [운용 데스크](http://127.0.0.1:18765)에 열린다. 샘플을 보려면 Windows 앱의 **연결 설정**에서 홈 서버 주소를 `http://127.0.0.1:18765`로 바꾸고 **연결 확인** 후 **검증용 합성 계좌 열기**를 선택한다. 새 환경에서 소스를 빌드할 때는 아래 순서를 사용한다.
 
 ```powershell
 npm ci
@@ -137,7 +137,7 @@ docker compose start app gateway
 
 ### 외부 AI 연결 (앱 전용 MCP 서버)
 
-- 앱 서버의 `/mcp`가 MCP(Streamable HTTP, JSON 응답, 세션 없음) 서버다. AX 총괄 AI가 쓰는 조회 도구를 그대로 내보내고, 주문·설정을 바꾸는 카드는 내보내지 않는다.
+- 앱 서버의 `/mcp`가 MCP(Streamable HTTP, JSON 응답, 세션 없음) 서버다. [허용된 조회 도구](../docs/mcp.md)만 내보내고, 주문·설정을 바꾸는 카드는 내보내지 않는다.
 - 연결은 앱의 AX 패널 → 담당 AI 탭 → "외부 AI 연결"에서 이름을 넣고 만든다. 토큰은 그때 한 번만 보이고 서버에는 해시만 남는다. 연결마다 분당 120회, 최대 10개, "끊기"로 즉시 막는다.
 - 주소는 오너 웹과 같은 tailnet 주소 뒤에 `/mcp`를 붙인다(예: `https://<tailnet 주소>:9444/mcp`). tailnet 밖(claude.ai 웹 커넥터, OpenAI 호스티드 MCP)에서는 닿지 않는다.
 - 예: `claude mcp add --transport http kis https://<tailnet 주소>:9444/mcp --header "Authorization: Bearer <토큰>"`
@@ -184,7 +184,7 @@ Lab은 오너 로그인 뒤 서버에서 `GET http://host.docker.internal:18776/
 
 운영 모의계좌를 자동 배포하려면 6단계와 모의계좌 연결 후 `-Branch main -Mode paper`를 지정한다. 작업은 로그인한 Windows 사용자 권한에서만 실행된다. 서버나 GitHub에 외부 접근 포트를 추가하지 않는다. 작업을 중단하려면 Windows 작업 스케줄러에서 해당 `KisAiTrading-브랜치-모드` 작업을 중지한 후 사용 안 함으로 바꾼다.
 
-배포기는 선택한 저장소의 브랜치 최신 커밋, 성공한 push 실행, release manifest, 이미지 digest를 대조한다. GHCR에 직접 접근할 수 없으면 같은 비공개 실행에 첨부된 Linux 이미지 archive를 받고 SHA256과 Docker 이미지 ID를 검사한다. 새 컨테이너가 정상 기동에 실패하면 이전에 실행 중이던 앱 이미지로 되돌리며, DB 볼륨을 유지한다. 설치한 호스트의 Compose 파일이나 PowerShell 운영 스크립트에 변경이 있다면 이 작업 폴더도 해당 릴리스에 맞춰 갱신해야 한다.
+배포기는 선택한 저장소의 브랜치 최신 커밋, 성공한 push 실행, release manifest, 이미지 digest를 대조한다. GHCR에 직접 접근할 수 없으면 같은 워크플로 실행에 첨부된 Linux 이미지 archive를 받고 SHA256과 Docker 이미지 ID를 검사한다. 새 컨테이너가 정상 기동에 실패하면 이전에 실행 중이던 앱 이미지로 되돌리며, DB 볼륨을 유지한다. 설치한 호스트의 Compose 파일이나 PowerShell 운영 스크립트에 변경이 있다면 이 작업 폴더도 해당 릴리스에 맞춰 갱신해야 한다.
 
 ### 자동 배포가 멈췄을 때
 

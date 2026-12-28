@@ -43,7 +43,7 @@ import { AxDock } from "./AxDock";
 import { LineageBox } from "./Lineage";
 import { UnifiedDesk } from "./UnifiedDesk";
 import { ApprovalGate } from "./ApprovalGate";
-import { groupOfPage, holdingFocus, matchesReview, menuGroups, orderFocus, ownerPages, pageKey, remember, selectedLedger, type DeskList, type Page, type Visit } from "./desk-navigation";
+import { controlReplies, groupOfPage, holdingFocus, matchesReview, menuGroups, orderFocus, ownerPages, pageKey, remember, selectedLedger, type DeskList, type Page, type Visit } from "./desk-navigation";
 import { inquiry, selectFocus, type Focus } from "../../web/desk-core.js";
 import { execution, orderBalance } from "../../web/desk-model.js";
 import { ArchiveView } from "./ArchiveView";
@@ -326,8 +326,12 @@ function Dashboard({
   const [list, setList] = useState<DeskList>();
   const [expanded, setExpanded] = useState(false);
   const [preview, setPreview] = useState(false);
-  const [control, setControl] = useState<{action: "pause" | "halt"; version: string; ticket:number}>();
+  type Review = {action:"pause"|"halt"; version:string};
+  const [{ticket,control}, setPanel] = useState<{ticket:number; control?:Review}>({ticket:0});
   const nextControl = useRef(0);
+  function replaceControl(control?: Review) {
+    setPanel({ticket:++nextControl.current, control});
+  }
   const scope = useRef("");
   const [receivedAt, setReceivedAt] = useState<string>();
   const pageScroll = useRef<ScrollView>(null);
@@ -362,7 +366,7 @@ function Dashboard({
         if (alive) {
           const next = snapshot.mode + "/" + (snapshot.canManageStrategy === true);
           if (scope.current && scope.current !== next) {
-            setFocus(null); setHistory([]); setList(undefined); setLegacyId(undefined); setControl(undefined);
+            setFocus(null); setHistory([]); setList(undefined); setLegacyId(undefined); replaceControl();
             setPage("운용 데스크"); setExpanded(false); setOpenedStrategy(false); setLabOpen(null);
             setOwnerAction(null); setVerification(""); setTimes(null); setNotice("");
             setEvaluationFilter({}); setAxTab("chat"); setOpenedChatReport(""); setPreview(false);
@@ -398,6 +402,7 @@ function Dashboard({
     });
     return () => {
       alive = false;
+      nextControl.current++;
       listener.remove();
       watcher.current?.close();
       watcher.current = null;
@@ -408,12 +413,12 @@ function Dashboard({
     setRefreshing(true);
     void watcher.current.refresh();
   }
-  function change(to: Page, filter?: EvaluationFilter, target?: Focus, previous?: Visit) {
+  function change(to: Page, filter?: EvaluationFilter, target?: Focus, previous?: Visit, displayedRow?:Focus) {
     if (ownerPages.has(to) && data?.canManageStrategy !== true) return;
     if (!previous) {
       const visit = {page, focus, list, legacyId, y: scrollY.current, expanded, evaluation: evaluationFilter, axTab, preview};
       // Only a jump anchored to a particular record can be retraced.
-      setHistory(items => (target || filter?.day) && to !== "운용 데스크" ? remember(items, visit, to) : []);
+      setHistory(items => (target || filter?.day) && to !== "운용 데스크" ? remember(items, visit, to, displayedRow) : []);
     }
     const next = previous ? previous.focus : target ?? (filter?.market && filter.day ? {market:filter.market, day:filter.day} : null);
     setFocus(next ? selectFocus(focus, next) : null);
@@ -427,7 +432,7 @@ function Dashboard({
     if (to === "전략 설정") setOpenedStrategy(true);
     setPage(to);
     position(previous?.y ?? 0);
-    setControl(undefined);
+    if (control || (to !== page && (to === "운영·계좌" || page === "운영·계좌"))) replaceControl();
     setOwnerAction(null);
     setVerification("");
     setNotice("");
@@ -455,8 +460,8 @@ function Dashboard({
     setEvaluationFilter({});
     setPreview(false);
   }
-  function open(to: Page, f?: Focus, report = false) {
-    change(to, undefined, f);
+  function open(to: Page, f?: Focus, report = false, displayedRow?:Focus) {
+    change(to, undefined, f, undefined, displayedRow);
     if (to === "AX·보고서") {
       setAxTab(f && data?.canManageStrategy === true && data.mode !== "live" ? "graph" : "chat");
       setPreview(report);
@@ -471,7 +476,7 @@ function Dashboard({
   function review(action: "pause" | "halt") {
     if (data?.canManageStrategy !== true || !data.settingsVersion || data.halted) return;
     change("운영·계좌");
-    setControl({ action, version: data.settingsVersion, ticket:++nextControl.current });
+    replaceControl({ action, version: data.settingsVersion });
   }
   useEffect(() => {
     if (data?.canManageStrategy !== true && ownerPages.has(page)) change("운용 데스크");
@@ -656,6 +661,7 @@ function Dashboard({
   const home = data && page === "운용 데스크" && (
     <>
       <UnifiedDesk data={data} session={session} focus={focus} onFocus={choose} onOpen={open} onExpired={logout}
+        onRowOpen={(to,row,report) => open(to,row,report,row)}
         compact={compact} list={list} onList={setList} />
       <Button secondary onPress={() => setExpanded(!expanded)}>{expanded ? "상세 내역 접기" : "자동운용 상세 · 계좌 요약 보기"}</Button>
       {expanded && <>
@@ -1040,9 +1046,13 @@ function Dashboard({
               )}
               {page === "운영·계좌" && (
                 <>
-                  <OrderControls key={control?.ticket ?? "normal"}
+                  <OrderControls key={ticket}
                     data={data} session={session} initial={control}
-                    onDone={(message) => { setControl(undefined); setNotice(message); watcher.current?.refresh(); }} onFailure={failure} />
+                    {...controlReplies(nextControl, ticket, message => {
+                      if (control) replaceControl();
+                      setNotice(message);
+                      watcher.current?.refresh();
+                    }, failure)} />
                   <Box title="연결 상태">
                     <Row left="선택 환경" right={modes[data.mode]} />
                     <Row left="홈 서버" right={session.base} />

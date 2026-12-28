@@ -107,6 +107,20 @@ test('체결 관측과 잔고 조회 구간을 비교하되 같은 수량도 개
   assert.equal(deskRows({...balance,candidates:[c]},market,day)[0].balance,null);
 });
 
+test('국내 KIS 잔고의 KRX는 주문의 KOSPI·KOSDAQ과 대조하되 서로 다른 상장 시장과 중복 잔고를 합치지 않는다',()=>{
+  const kr = {...position,market:'KR',symbol:'005930',exchange:'KRX'};
+  const snapshot = {...balance,holdings:[kr]};
+  const buy = {...order,market:kr.market,symbol:kr.symbol,exchange:'KOSPI'};
+  for (const exchange of ['KOSPI','KOSDAQ','KRX']) {
+    const [row] = deskRows({...snapshot,orders:[{...buy,exchange}]},'KR',day);
+    assert.deepEqual([row.balance?.quantity,row.balance?.valueKrw,row.balance?.status],[1,200000,'대조 필요']);
+  }
+  assert.equal(orderBalance({...snapshot,holdings:[{...kr,exchange:'KOSDAQ'}]},buy).quantity,null);
+  assert.equal(orderBalance({...snapshot,holdings:[kr,{...kr,exchange:'KOSPI'}]},buy).quantity,null);
+  assert.equal(orderBalance(snapshot,{...buy,exchange:'NXT'}).quantity,null);
+  assert.equal(orderBalance({...balance,holdings:[{...position,exchange:'KRX'}]},{...order,exchange:'KOSPI'}).quantity,null);
+});
+
 test('잔고 누락·중복·거래소 변경·다른 운용 환경은 수량 미확인으로 둔다',()=>{
   for(const holdings of [[],[position,position],[{...position,exchange:'NYSE'}],[{...position,market:'KR'}],
     [{...position,symbol:'AMD'}],[{...position,quantity:null}],[{...position,quantity:-1}]]){

@@ -82,7 +82,10 @@ function compareBalance({positions,asOf,startedAt,comparable},o,state) {
   const observedAt = timestamp(o.updatedAt);
   const observedFilled = o.receipt === true && state !== unconfirmed ? o.filled : null;
   const h = positions.get(o.market+':'+o.symbol);
-  const match = h && id(o.exchange) && h.exchange === o.exchange;
+  // The domestic balance endpoint reports the venue (KRX) while orders
+  // may retain the listing board. Two explicit, different boards never match.
+  const match = h && id(o.exchange) && (h.exchange === o.exchange ||
+    (o.market === 'KR' && h.exchange === 'KRX' && ['KOSPI','KOSDAQ'].includes(o.exchange)));
   const quantity = match ? shares(h.quantity) : null;
   const valueKrw = quantity !== null && Number.isFinite(h.valueKrw) ? h.valueKrw : null;
   const result = (status,detail) => ({status,detail,asOf,startedAt,quantity,valueKrw,observedAt,observedFilled});

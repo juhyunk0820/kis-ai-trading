@@ -27,9 +27,21 @@ export type Visit = {
   evaluation: EvaluationFilter; axTab: "chat" | "reports" | "graph"; preview: boolean;
   legacyId?: string; list?: DeskList;
 };
-export function remember(history: readonly Visit[], current: Visit, next: Page) {
+export function remember(history: readonly Visit[], current: Visit, next: Page, displayedRow?:Focus) {
   if (current.page === next) return history;
-  return [...history.slice(-11), {...current, focus: current.focus && selectFocus(null, current.focus)}];
+  // The first visible row is selected implicitly until the owner clicks a row.
+  // Capture its exact identity at the time of the jump, before a new snapshot reorders it.
+  const focus = displayedRow ?? current.focus;
+  return [...history.slice(-11), {...current, focus: focus && selectFocus(null, focus)}];
+}
+
+// An older request can still resolve after the owner has opened another confirmation.
+// Stale callbacks must not dismiss or replace the new review, including its error text.
+export function controlReplies(current:{current:number}, ticket:number, done:(message:string)=>void, fail:(error:unknown)=>void) {
+  return {
+    onDone(message:string) { if (current.current === ticket) done(message); },
+    onFailure(error:unknown) { if (current.current === ticket) fail(error); },
+  };
 }
 
 export type DeskList = {market: Focus["market"]; day:string; filter:string; limit:number; step:string};

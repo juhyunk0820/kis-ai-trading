@@ -25,6 +25,8 @@ type Payload = Order | {kind:'pause'|'resume'|'halt'|'unhalt';version:string} | 
   /** A card registered by a feature module (src/ax-registry.ts). */
   {kind:'action';name:string;input:Record<string,unknown>;moneyMoving:boolean};
 export type ChatActionView = {id:string;title:string;description:string;status:'pending'|'processing'|'done'|'cancelled'|'failed'|'expired';result?:string;expiresAt:string;confirmLabel:string;items?:AxItemView[];orderStatus?:string;reportId?:string;
+  /** A pending stop card may still be confirmed over HTTP when the snapshot stream is down. */
+  stopControl?:'halt'|'pause';
   /** Live account orders: the owner's password goes in the card itself, once, and the order is sent right away. */
   passwordRequired?:boolean};
 type Draft = {title:string; description:string; confirmLabel:string; payload:Payload};
@@ -41,6 +43,10 @@ export async function getChatActions(ids:string[]) {
   const out = new Map<string,ChatActionView>();
   if (!ids.length) return out;
   const {rows} = await db.query(`SELECT a.message_id::text AS id,a.title,a.description,a.confirm_label AS "confirmLabel",a.expires_at AS "expiresAt",
+    CASE WHEN a.payload->>'kind' IN ('pause','halt') THEN a.payload->>'kind'
+         WHEN a.payload->>'kind'='action' AND a.payload->>'name'='controls_change'
+           AND a.payload->'input'->>'change' IN ('pause','halt') THEN a.payload->'input'->>'change'
+    END AS stop_control,
     (a.payload->>'kind' IN ('order','resume','unhalt') OR (a.payload->>'kind'='action' AND a.payload->>'moneyMoving'='true')
       OR (a.payload->>'name'='controls_change' AND a.payload->'input'->>'change' IN ('resume','unhalt'))
       OR EXISTS(SELECT 1 FROM chat_action_items x WHERE x.message_id=a.message_id AND x.payload->>'kind'='order')) AS has_order,
@@ -61,6 +67,7 @@ export async function getChatActions(ids:string[]) {
       result = '처리 완료 기록을 확인 중입니다. 거래 일지 또는 설정에서 결과를 확인하세요.';
     }
     out.set(r.id,{id:r.id,title:r.title,description:r.description,confirmLabel:r.confirmLabel,status:r.status,
+      ...(r.status==='pending' && r.stop_control && !r.has_order && !batches.has(r.id) ? {stopControl:r.stop_control}:{}),
       expiresAt:r.expiresAt.toISOString(),result:result ?? undefined,orderStatus:r.order_status??undefined,
       reportId:r.report_id??undefined,items:batches.get(r.id),...(mode==='live'&&r.has_order?{passwordRequired:true}:{})});
   }

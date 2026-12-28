@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {groupOfPage, holdingFocus, listForDay, matchesReview, menuGroups, orderFocus, ownerPages, pageKey, remember, selectedLedger, visibleCount} from "../src/desk-navigation.ts";
+import {controlReplies, groupOfPage, holdingFocus, listForDay, matchesReview, menuGroups, orderFocus, ownerPages, pageKey, remember, selectedLedger, visibleCount} from "../src/desk-navigation.ts";
+import {selectedRow} from "../src/desk-state.ts";
+import {deskRows} from "../../web/desk-model.js";
 import {readFileSync} from "node:fs";
 import {groups, ownerIds} from "../../web/desk-core.js";
 
@@ -112,7 +114,55 @@ test("the Windows desk keeps explicit confirmation available for stops during in
   assert.match(app,/<ApprovalGate ready=\{approvalReady\}>/);
   assert.match(app,/disabled=\{!data.settingsVersion\} onPress=\{\(\) => review\("halt"\)\}/);
   assert.match(app,/initial=\{control\}/);
+  assert.match(app,/controlReplies\(nextControl, ticket,/);
   assert.doesNotMatch(app,/["']\/api\/control["']/);
   assert.match(app,/draft=\{focus \? inquiry\(focus\) : undefined\}/);
   assert.match(app,/scope\.current !== next[\s\S]*setFocus\(null\); setHistory\(\[\]\)/);
+});
+
+test("a late pause response cannot dismiss a newer halt ticket or overwrite its feedback", async () => {
+  for (const success of [true,false]) {
+    const current={current:1};
+    let review="pause", notice="", failure="";
+    const replies=()=>controlReplies(current,current.current,
+      message=>{review="";notice=message;}, error=>{failure=error;});
+    const pause=replies();
+    const pending=Promise.resolve().then(()=>success ? pause.onDone("일시 정지") : pause.onFailure("이전 요청 실패"));
+    current.current++;
+    review="halt";
+    const halt=replies();
+    halt.onFailure("비상 정지 확인 필요");
+    await pending;
+    assert.equal(review,"halt");
+    assert.equal(notice,"");
+    assert.equal(failure,"비상 정지 확인 필요");
+    halt.onDone("비상 정지");
+    assert.equal(review,"");
+    assert.equal(notice,"비상 정지");
+    current.current++;
+    halt.onFailure("stale");
+    assert.equal(failure,"비상 정지 확인 필요");
+  }
+});
+
+test("an implicit first row is anchored when opening detail, even if new orders reorder the desk before return", () => {
+  const session={market:"US",day:"2026-12-28"};
+  for (const focus of [null,session]) for(const target of ["시장·후보","거래 일지","보유 자산","AX·보고서"]) {
+    const data=makeSnapshot();
+    const rows=()=>deskRows(data,session.market,session.day);
+    const displayed=rows()[0];
+    const visit={page:"운용 데스크",focus,y:123};
+    const [saved]=remember([],visit,target,displayed);
+    data.orders.unshift({...data.orders[0],id:"newer"});
+    assert.equal(rows()[0].orderId,"newer");
+    assert.equal(selectedRow(rows(),saved.focus)?.orderId,"first");
+    assert.equal(saved.y,123);
+    assert.equal("balance" in saved.focus,false);
+    assert.deepEqual(remember([],visit,"전략 설정")[0].focus,focus);
+  }
+  const desk=readFileSync(new URL("../src/UnifiedDesk.tsx",import.meta.url),"utf8");
+  assert.match(desk,/onOpen:ctx\.onRowOpen/);
+  const app=readFileSync(new URL("../src/App.tsx",import.meta.url),"utf8");
+  assert.match(app,/onRowOpen=\{\(to,row,report\) => open\(to,row,report,row\)\}/);
+  assert.match(app,/remember\(items, visit, to, displayedRow\)/);
 });

@@ -81,6 +81,22 @@ test('Owner threads migrate the prior conversation, isolate histories and serial
         assert.equal(result.rowCount,0);
       }
       assert.equal(await orderCount(),beforeOrders);
+
+      // A stop card can come from either the command parser or the AX tool. Never infer from text.
+      const {getChatActions}=await import('../src/chat-actions.ts');
+      const controls=(change:string)=>({kind:'action',name:'controls_change',input:{change,pin:'private'},moneyMoving:false});
+      const cards=[{kind:'pause'}, {kind:'halt'}, controls('pause'), controls('halt'), {kind:'resume'},
+        controls('unhalt'), {...controls('pause'),name:'order_place'}, {...controls('halt'),moneyMoving:true},
+        {kind:'halt'}, {kind:'pause'}];
+      await client.query(`INSERT INTO chat_actions(message_id,account_mode,title,description,confirm_label,payload,expires_at)
+        SELECT n,'fixture','비상 정지','설명','승인',p,now()+CASE WHEN n=9 THEN interval '-1 minute' ELSE interval '1 minute' END
+        FROM jsonb_array_elements($1) WITH ORDINALITY AS cards(p,n)`,[JSON.stringify(cards)]);
+      await client.query("INSERT INTO chat_action_items(message_id,seq,title,description,state) VALUES(10,1,'혼합','설명','pending')");
+      const ids=cards.map((_,index)=>String(index+1));
+      const actions=await getChatActions(ids);
+      assert.equal(actions.size,cards.length);
+      assert.deepEqual(ids.map(id=>actions.get(id)?.stopControl),['pause','halt','pause','halt',...Array(6).fill(undefined)]);
+      assert.doesNotMatch(JSON.stringify([...actions.values()]),/private|payload|controls_change/);
     } finally {await db.end();}
   } finally {
     await client.query('DROP SCHEMA IF EXISTS '+namespace+' CASCADE');client.release();await pool.end();

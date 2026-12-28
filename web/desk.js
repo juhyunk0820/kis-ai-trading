@@ -143,6 +143,9 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
    const r=deskCore.deskRows(s,o.market,o.tradingDate,entries).find(x=>x.orderId===id);
    if(!r)return details('order',id);
    if(page!=='journal')jump('journal');
+   // A journal selection replaces the current desk row, not the visit saved by jump().
+   selected=r.key;
+   if(filter&&filter!==r.origin)filter='';
    setDeskFocus(r);
    drawData();
    window.scrollTo(0,0);
@@ -257,7 +260,7 @@ pen:'M4 16L17 3l4 4-13 13-5 1zM14 6l4 4',refresh:'M20 9a8.5 8.5 0 1 0 0 6M20 3v6
    rows=deskCore.deskRows(s,m.market,m.day,entries);
    if(filter&&!rows.some(r=>r.origin===filter))filter='';
    const visible=rows.filter(r=>!filter||r.origin===filter);
-   const r=visible.find(x=>x.key===selected)||visible.find(matches)||visible[0];
+   const r=visible.find(matches)||visible.find(x=>x.key===selected)||visible[0];
    if(r)limit=Math.max(limit,visible.indexOf(r)+1);
    selected=r?.key||'';
    setDeskFocus(r||{market:m.market,day:m.day});

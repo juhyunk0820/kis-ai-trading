@@ -12,7 +12,7 @@ import {theme} from "./theme";
 
 type Context = {data:Snapshot;session:Session;focus:Focus|null;onOpen:DeskOpen;onExpired:()=>void};
 type Props = Context & {compact:boolean;onFocus:(f:Focus)=>void;powerAction?:{busy:boolean;onCheck:()=>void}} &
-  ({checksOnly:true}|{checksOnly?:false;list?:DeskList;onList:(v:DeskList)=>void});
+  ({checksOnly:true}|{checksOnly?:false;list?:DeskList;onList:(v:DeskList)=>void;onRowOpen:DeskOpen});
 type HomeProps = Extract<Props,{checksOnly?:false}>;
 const colors={mint:theme.mint,blue:"#a2c8ff",warn:theme.focus,muted:theme.muted};
 const marketName=(market:string)=>market==="KR"?"국내":"미국";
@@ -178,7 +178,9 @@ function DayDesk({ctx,market:m}:{ctx:HomeProps;market:DeskSession}){
   const focus=ctx.focus;
   const selected=selectedRow(visible,focus)??(!focus?.orderId&&!focus?.candidateId&&!focus?.decisionRef&&!focus?.symbol?visible[0]:undefined);
   const limit=visibleCount(visible,selected,list.limit);
-  const detail=selected?<Box title={selected.name+" "+selected.symbol}><Detail key={selected.key} ctx={ctx} row={selected}/></Box>:null;
+  const detail=selected?<Box title={selected.name+" "+selected.symbol}>
+    <Detail key={selected.key} ctx={{...ctx,onOpen:ctx.onRowOpen}} row={selected}/>
+  </Box>:null;
   return <View style={s.stack}>
     <Flow market={m} ctx={ctx} list={list}/>
     <View style={ctx.compact?s.stack:s.split}>

@@ -17,6 +17,7 @@ type Thread={id:string;title:string};
 type ActionItem={id:number;title:string;description:string;state:string;result?:string;orderStatus?:string;reportId?:string;
   currency?:"KRW"|"USD";amount?:number};
 type Action={id:string;title:string;description:string;status:string;confirmLabel:string;expiresAt:string;result?:string;
+  stopControl?:"halt"|"pause";
   items?:ActionItem[];orderStatus?:string;reportId?:string;
   /** Live account orders: the owner's password goes in this card, once, and the order is sent right away. */
   passwordRequired?:boolean};
@@ -146,9 +147,11 @@ export function ChatView({session,owner,onOpenReport,compact=false,context}:{ses
     }
   }
   async function act(id:string,operation:"confirm"|"cancel"){
-    if(operation==="confirm"&&!ready){setError(approvalWait);return;}
     if(!owner || lock.current)return;
     const action=turns.find(t=>t.id===id)?.action;
+    const stopping=action && action.id===id && action.status==="pending" && !action.items && !action.passwordRequired &&
+      (action.stopControl==="halt" || action.stopControl==="pause");
+    if(operation==="confirm"&&!stopping&&!ready){setError(approvalWait);return;}
     const password=passwords[id]??"";
     if(operation==="confirm" && action?.passwordRequired && !password){setError("실전 주문은 카드에 오너 비밀번호를 입력한 뒤 승인하세요.");return;}
     lock.current=true;setBusy(true);setError("");

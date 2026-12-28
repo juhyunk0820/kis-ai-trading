@@ -158,12 +158,14 @@ const chatView = (() => {
   }
   async function act(message,operation) {
     if(!owner || actionBusy || sending || loading) return;
-    if(operation==='confirm'&&typeof deskCanApprove==='function'&&!deskCanApprove()){
+    const action=turns.find(t=>t.id===message)?.action;
+    const stopping=action && action.id===message && action.status==="pending" && !action.items && !action.passwordRequired &&
+      (action.stopControl==="halt" || action.stopControl==="pause");
+    if(operation==='confirm'&&!stopping&&(typeof deskCanApprove!=='function'||!deskCanApprove())){
       err("계좌 연결과 최신 주문 상태를 확인한 뒤 다시 승인하세요.");return;
     }
     const run=generation,id=current;
     const selected=Array.from(selections.get(message)||[]);
-    const action=turns.find(t=>t.id===message)?.action;
     const password=passwords.get(message)||"";
     if(operation==="confirm" && action?.passwordRequired && !password){err("실전 주문은 카드에 오너 비밀번호를 입력한 뒤 승인하세요.");return;}
     readVersion++;actionBusy=message;err("");drawTurns();

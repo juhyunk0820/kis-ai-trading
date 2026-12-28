@@ -18,6 +18,8 @@ $script:launches = @()
 $script:failRestart = $false
 $script:downloaded = 0
 $script:secondInstance = $false
+$script:profileLock = $null
+$script:retries = 0
 $desk = [pscustomobject]@{Path=(Join-Path $install 'TradingDesk.exe'); HasExited=$false; Closes=0}
 $desk | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { $this.Closes++; return $true }
 $desk | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { return $true }
@@ -63,6 +65,13 @@ function Get-Process {
     if ($Name -eq 'TradingDesk' -and $script:secondInstance) { return @($script:desk,$script:desk) }
     return $script:desk
 }
+function Start-Sleep {
+    param($Milliseconds)
+    Assert-Condition ($Milliseconds -eq 200 -and $null -ne $script:profileLock) 'Unexpected retry'
+    $script:retries++
+    $script:profileLock.Dispose()
+    $script:profileLock = $null
+}
 function Start-Process {
     param($FilePath,$WorkingDirectory,$WindowStyle,[switch]$PassThru)
     Assert-Condition ($FilePath -ceq $script:desk.Path -and $WorkingDirectory -ceq $script:install) 'Wrong executable path'
@@ -92,6 +101,24 @@ try {
     Assert-Rejected { Invoke-DeskUpdate } 'extra'
     Assert-Condition ([IO.File]::ReadAllText($extra) -ceq 'preserve') 'Unrelated file changed'
     Remove-Item -LiteralPath $extra
+    $browserDir = Join-Path $install 'TradingDesk.exe.WebView2'
+    [IO.File]::WriteAllText($browserDir, 'not a directory')
+    Assert-Rejected { Invoke-DeskUpdate } 'extra'
+    Remove-Item -LiteralPath $browserDir
+    $unrelated = Join-Path $install 'TradingDesk.exe.WebView2.old'
+    $null = [IO.Directory]::CreateDirectory($unrelated)
+    Assert-Rejected { Invoke-DeskUpdate } 'extra'
+    [IO.Directory]::Delete($unrelated, $false)
+    $linkTarget = Join-Path $fixture 'link-target'
+    $null = [IO.Directory]::CreateDirectory($linkTarget)
+    $null = New-Item -ItemType Junction -Path $browserDir -Target $linkTarget
+    try { Assert-Rejected { Invoke-DeskUpdate } 'link' }
+    finally { [IO.Directory]::Delete($browserDir, $false) }
+    $null = [IO.Directory]::CreateDirectory((Join-Path $browserDir 'EBWebView\Default'))
+    $profileFile = Join-Path $browserDir 'EBWebView\Default\synthetic.txt'
+    [IO.File]::WriteAllText($profileFile, 'synthetic profile')
+    Assert-Rejected { Read-DeskPackage $install } 'extra'
+    Assert-Condition ((Read-DeskPackage $install -Installed).Version -eq [version]$old) 'Legacy WebView2 folder rejected'
     Assert-Condition (!$downloaded) 'Invalid setup reached download'
     $releaseData.assets = @(Get-MockAsset)
     $releaseData.assets[0].digest = 'sha256:' + ('0' * 64)
@@ -107,14 +134,19 @@ try {
     $script:secondInstance = $false
     Assert-Condition (!$desk.Closes -and !$launches.Count) 'An invalid update closed the current app'
     $script:failRestart = $true
+    $script:profileLock = [IO.File]::Open($profileFile, 'Open', 'Read', 'None')
     Assert-Rejected { Invoke-DeskUpdate } 'restored'
+    Assert-Condition ($script:retries -eq 1) 'Temporary profile lock was not retried'
     Assert-Condition (($launches -join ',') -ceq "fixture-$targetVersion,fixture-$old") 'Restart rollback failed'
-    Assert-Condition ((Read-DeskPackage $install).Version -eq [version]$old) 'Prior app was not restored'
+    Assert-Condition ((Read-DeskPackage $install -Installed).Version -eq [version]$old) 'Prior app was not restored'
+    Assert-Condition ([IO.File]::ReadAllText($profileFile) -ceq 'synthetic profile') 'Original profile was not restored'
     Invoke-DeskUpdate
     Assert-Condition ((Read-DeskPackage $install).Version -eq [version]$targetVersion) 'Updated version not installed'
     Assert-Condition ($launches[-1] -ceq "fixture-$targetVersion" -and $desk.Closes -eq 2) 'Updated app did not restart'
     $preserved = @(Get-ChildItem -LiteralPath $fixture -Directory -Filter 'TradingDesk-backup-*')
-    Assert-Condition ($preserved.Count -eq 1 -and (Read-DeskPackage $preserved[0].FullName).Version -eq [version]$old) 'Missing previous version'
+    Assert-Condition ($preserved.Count -eq 1 -and (Read-DeskPackage $preserved[0].FullName -Installed).Version -eq [version]$old) 'Missing previous version'
+    $savedFile = Join-Path $preserved[0].FullName 'TradingDesk.exe.WebView2\EBWebView\Default\synthetic.txt'
+    Assert-Condition ([IO.File]::ReadAllText($savedFile) -ceq 'synthetic profile') 'Original profile missing from backup'
     Assert-Rejected { Invoke-DeskUpdate } 'version'
     $Version = '0.1.0'
     Assert-Rejected { Invoke-DeskUpdate } 'version'
@@ -123,8 +155,9 @@ try {
     $scratch = Join-Path $fixture 'extract'
     Assert-Rejected { Expand-DeskPackage $archivePath $scratch (Get-MockAsset) } 'entry'
     Assert-Condition (!(Test-Path -LiteralPath (Join-Path $fixture 'escaped.txt'))) 'ZIP entry escaped staging'
-    Write-Host 'Updater fixtures passed: pinned source, digest, commit, path checks, same-folder replace, rollback and backup.'
+    Write-Host 'Updater fixtures passed: source, digest, commit, paths, legacy WebView2, lock retry, rollback and backup.'
 } finally {
+    if ($script:profileLock) { $script:profileLock.Dispose() }
     Set-Location -LiteralPath $initial
     [Environment]::CurrentDirectory = $initialCwd
     $actual = Get-Item -LiteralPath $fixture -ErrorAction SilentlyContinue

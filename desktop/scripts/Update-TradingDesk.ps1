@@ -49,10 +49,13 @@ function Assert-DeskInstallRoot([IO.DirectoryInfo]$Dir) {
     }
 }
 
-function Assert-DeskFiles([IO.DirectoryInfo]$Dir, [bool]$Bundle) {
+function Assert-DeskFiles([IO.DirectoryInfo]$Dir, [bool]$Bundle, [switch]$Installed) {
     foreach ($file in $Dir.EnumerateFileSystemInfos()) {
         if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'link' }
         if ($file -is [IO.DirectoryInfo]) {
+            # Only old installations have this browser profile. Move it intact with the backup,
+            # without inspecting, copying or deleting its contents.
+            if ($Installed -and !$Bundle -and $file.Name -ceq 'TradingDesk.exe.WebView2') { continue }
             if (!$Bundle -and $file.Name -cne 'Bundle') { throw 'extra' }
             Assert-DeskFiles $file $true
         } elseif (!$Bundle -and $file.Name -notmatch '\A(TradingDesk\.exe|Update-TradingDesk\.ps1|releases\.json|build-commit\.txt|[\w.-]+\.(dll|pri|winmd))\z') {
@@ -61,10 +64,10 @@ function Assert-DeskFiles([IO.DirectoryInfo]$Dir, [bool]$Bundle) {
     }
 }
 
-function Read-DeskPackage([string]$Folder) {
+function Read-DeskPackage([string]$Folder, [switch]$Installed) {
     $dir = [IO.DirectoryInfo]::new($Folder)
     Assert-DeskDirectory $dir
-    Assert-DeskFiles $dir $false
+    Assert-DeskFiles $dir $false -Installed:$Installed
     foreach ($file in @('TradingDesk.exe','TradingDesk.pri','Microsoft.ReactNative.dll','Bundle\index.windows.bundle',
                          'Update-TradingDesk.ps1','build-commit.txt','releases.json')) {
         $item = [IO.FileInfo]::new((Join-Path $Folder $file))
@@ -107,6 +110,20 @@ function Start-DeskApp([string]$Folder) {
     if ($app.WaitForExit(5000)) { throw 'startup' }
 }
 
+function Move-DeskFolder([string]$From, [string]$To) {
+    # WebView2 can briefly hold a file open after the parent app exits.
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            [IO.Directory]::Move($From, $To)
+            return
+        } catch {
+            $errorCode = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($attempt -ge 25 -or $errorCode -notin 5,32,33 -or (Test-Path -LiteralPath $To)) { throw }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+}
+
 function Install-DeskPackage([string]$Root, [string]$Stage, [string]$Backup) {
     $dir = [IO.DirectoryInfo]::new($Root)
     Assert-DeskDirectory $dir
@@ -116,14 +133,14 @@ function Install-DeskPackage([string]$Root, [string]$Stage, [string]$Backup) {
     $saved = $false
     $swapped = $false
     try {
-        [IO.Directory]::Move($Root, $Backup)
+        Move-DeskFolder $Root $Backup
         $saved = $true
-        [IO.Directory]::Move($Stage, $Root)
+        Move-DeskFolder $Stage $Root
         $swapped = $true
         Start-DeskApp $Root
     } catch {
-        if ($swapped) { [IO.Directory]::Move($Root, $Stage) }
-        if ($saved) { [IO.Directory]::Move($Backup, $Root) }
+        if ($swapped) { Move-DeskFolder $Root $Stage }
+        if ($saved) { Move-DeskFolder $Backup $Root }
         Start-DeskApp $Root
         throw 'restored'
     }
@@ -132,7 +149,7 @@ function Install-DeskPackage([string]$Root, [string]$Stage, [string]$Backup) {
 function Invoke-DeskUpdate {
     $root = [IO.DirectoryInfo]::new($PSScriptRoot)
     Assert-DeskInstallRoot $root
-    $installed = Read-DeskPackage $root.FullName
+    $installed = Read-DeskPackage $root.FullName -Installed
     $wanted = ConvertTo-DeskVersion $Version
     if ($wanted -le $installed.Version) { throw 'version' }
     $app = Get-Process -Id $ParentId
@@ -152,7 +169,7 @@ function Invoke-DeskUpdate {
         Expand-DeskPackage $zip $stage $asset
         $next = Read-DeskPackage $stage
         if ($next.Version -ne $wanted -or $next.Commit -cne $Commit) { throw 'metadata' }
-        $current = Read-DeskPackage $root.FullName
+        $current = Read-DeskPackage $root.FullName -Installed
         if ($current.Version -ne $installed.Version -or $current.Commit -cne $installed.Commit) { throw 'changed' }
         $instances = @(Get-Process -Name TradingDesk -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $exe })
         if ($instances.Count -ne 1 -or $app.HasExited -or !$app.CloseMainWindow() -or !$app.WaitForExit(30000)) { throw 'busy' }

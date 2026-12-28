@@ -26,3 +26,4 @@ try {
   & $builder $project /restore /m:2 /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:RestorePackagesConfig=true "/p:WindowsTargetPlatformVersion=$($sdk.Name)" "/p:TargetPlatformVersion=$($sdk.Name)" "/p:SolutionDir=$solutionDirectoryArgument" "/p:SolutionPath=$solution" /p:SolutionName=TradingDesk /p:SolutionFileName=TradingDesk.sln
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally { Pop-Location }
+& (Join-Path $PSScriptRoot 'Build-DeskUpdater.ps1') -OutputPath (Join-Path $windowsDir 'x64\Release\Bundle\Updater\TradingDesk.Update.exe')

@@ -13,8 +13,11 @@
 #include <WindowsAppSDK-VersionInfo.h>
 #include <algorithm>
 #include <commctrl.h>
+#include <memory>
+#include <shlobj.h>
 #include <string>
 #pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "uuid.lib") // FOLDERID_LocalAppData
 
 // No URLs, executable paths or shell commands are accepted from JavaScript.
 REACT_MODULE(TradingDeskUpdater)
@@ -24,7 +27,15 @@ struct TradingDeskUpdater {
   REACT_SYNC_METHOD(isRunning)
   bool isRunning() noexcept {
     // The helper only completes a successful update after this app has exited.
-    return process && WaitForSingleObject(process.get(), 0) != WAIT_OBJECT_0;
+    return process && WaitForSingleObject(process.get(), 0) == WAIT_TIMEOUT;
+  }
+
+  REACT_SYNC_METHOD(exitCode)
+  double exitCode() noexcept {
+    DWORD code{};
+    if (!process || WaitForSingleObject(process.get(), 0) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(process.get(), &code)) return -1;
+    return static_cast<double>(code);
   }
 
   REACT_SYNC_METHOD(launch)
@@ -37,20 +48,24 @@ struct TradingDeskUpdater {
       const auto systemLength = GetSystemDirectoryW(system, MAX_PATH);
       if (!pathLength || pathLength >= MAX_PATH || !systemLength || systemLength >= MAX_PATH ||
           FAILED(PathCchRemoveFileSpec(folder, MAX_PATH))) return false;
-      const auto helper = std::wstring(folder) + L"\\Update-TradingDesk.ps1";
+      std::wstring helper(folder);
+      for (const auto dir : {L"\\Bundle", L"\\Updater"}) {
+        helper += dir;
+        const auto flags = GetFileAttributesW(helper.c_str());
+        if (flags == INVALID_FILE_ATTRIBUTES || !(flags & FILE_ATTRIBUTE_DIRECTORY) ||
+            (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+      }
+      helper += L"\\TradingDesk.Update.exe";
       const auto attributes = GetFileAttributesW(helper.c_str());
       if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return false;
-      const auto shell = std::wstring(system) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
-      std::wstring command = L"\"" + shell + L"\" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File \"" +
-        helper + L"\" -ParentId " + std::to_wstring(GetCurrentProcessId()) +
-        L" -Version " + std::wstring(version.begin(), version.end()) +
-        L" -Commit " + std::wstring(commit.begin(), commit.end());
+      std::wstring command = L"\"" + helper + L"\" " + std::to_wstring(GetCurrentProcessId()) +
+        L" " + std::wstring(version.begin(), version.end()) + L" " + std::wstring(commit.begin(), commit.end());
       STARTUPINFOW startup{};
       startup.cb = sizeof(startup);
       startup.dwFlags = STARTF_USESHOWWINDOW;
       startup.wShowWindow = SW_HIDE;
       PROCESS_INFORMATION child{};
-      if (!CreateProcessW(shell.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+      if (!CreateProcessW(helper.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
                           nullptr, system, &startup, &child)) return false;
       CloseHandle(child.hThread);
       process = winrt::handle{child.hProcess};
@@ -87,6 +102,19 @@ struct TradingDeskWindow {
 };
 
 namespace {
+// WebView2 otherwise writes a mutable profile next to the portable EXE, locking its install folder.
+void configureWebViewProfile() {
+  constexpr auto key = L"WEBVIEW2_USER_DATA_FOLDER";
+  if (GetEnvironmentVariableW(key, nullptr, 0)) return;
+  PWSTR path{};
+  const auto result = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &path);
+  const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> local(path, &CoTaskMemFree);
+  if (SUCCEEDED(result) && local) {
+    const auto profile = std::wstring(local.get()) + L"\\KisAiTrading\\Desktop\\WebView2";
+    SetEnvironmentVariableW(key, profile.c_str());
+  }
+}
+
 RECT monitorWorkArea(HWND window) {
   MONITORINFO monitor{sizeof(MONITORINFO)};
   if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor))
@@ -134,6 +162,7 @@ struct CompReactPackageProvider
 _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE, PSTR /* commandLine */, int showCmd) {
   // Initialize WinRT
   winrt::init_apartment(winrt::apartment_type::single_threaded);
+  configureWebViewProfile();
 
   UINT32 packageNameLength{};
   const bool unpackaged = GetCurrentPackageFullName(&packageNameLength, nullptr) == APPMODEL_ERROR_NO_PACKAGE;

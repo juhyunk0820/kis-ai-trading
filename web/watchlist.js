@@ -60,9 +60,10 @@ const watchlistView = (() => {
     if (mine === visit) draw();
   }
   async function change(body, done) {
+    const mine=visit;
     st.error = ""; st.notice = "";
-    try { await request("/api/watchlist", body); st.notice = done; }
-    catch (e) { st.error = e.message; }
+    try { await request("/api/watchlist", body); if(mine!==visit)return; st.notice = done; }
+    catch (e) { if(mine!==visit)return; st.error = e.message; }
     await load();
   }
   root.addEventListener("click", (e) => {
@@ -85,8 +86,12 @@ const watchlistView = (() => {
     const f = e.target;
     if ("watchSearch" in f.dataset) {
       const q = st.term.trim(); if (!q) { st.matches = null; draw(); return; }
-      try { st.matches = (await request("/api/market/" + st.market + "?q=" + encodeURIComponent(q))).items; st.error = ""; }
-      catch (err) { st.error = err.message; }
+      const mine = visit, market=st.market;
+      try {
+        const result = await request("/api/market/" + market + "?q=" + encodeURIComponent(q));
+        if (mine!==visit || market!==st.market || q!==st.term.trim())return;
+        st.matches = result.items; st.error = "";
+      } catch (err) { if(mine!==visit)return; st.error = err.message; }
       draw(); return;
     }
     if (f.dataset.watchAlert) {
@@ -98,10 +103,24 @@ const watchlistView = (() => {
   function open() { st.notice = ""; draw(); void load(); }
   function reset() { visit++; st = fresh(); known = new Set(); loaded = false; root.innerHTML = ""; }
   /** For the ☆ button in the 시장 종목 상세: whether a symbol is on the list (null until the list was read once). */
-  function has(m, s) { if (!loaded) { loaded = true; void request("/api/watchlist").then((d) => { remember(d.items); marketView.refresh?.(); }).catch(() => {}); return null; } return known.has(key(m, s)); }
+  let fetching;
+  function has(m, s) {
+    if (loaded) return known.has(key(m,s));
+    const mine = visit;
+    if (fetching !== mine) {
+      fetching=mine;
+      void request("/api/watchlist").then(d=>{
+        if (mine!==visit) return;
+        remember(d.items);
+        marketView.refresh?.();
+      }).catch(()=>{}).finally(()=>{if(fetching===mine)fetching=undefined;});
+    }
+    return null;
+  }
   async function toggle(m, s) {
-    const on = known.has(key(m, s));
+    const mine=visit, on = known.has(key(m, s));
     await request("/api/watchlist", { action: on ? "remove" : "add", market: m, symbol: s });
+    if(mine!==visit)return;
     on ? known.delete(key(m, s)) : known.add(key(m, s));
     st.data = null;
     return !on;

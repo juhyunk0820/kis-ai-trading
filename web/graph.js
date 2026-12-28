@@ -89,9 +89,10 @@ const graphView = (() => {
         if(anchor.asOf)at.value=when(anchor.asOf).slice(0,19).replace(" ","T");
         market.disabled=day.disabled=symbol.disabled=true;
         selected.hidden=false;
-        selected.innerHTML='<span>연결된 판단 · '+esc(decision)+'</span><button type="button">연결 해제</button>';
+        selected.innerHTML='<span>조회 범위 · '+esc([marketName(anchor.market),anchor.day,anchor.symbol,decision].filter(Boolean).join(' · '))+'</span><button type="button">연결 해제</button>';
         selected.querySelector("button").onclick=release;
-        q.value="이 판단의 근거와 주문 접수 및 누적 체결 결과를 알려줘.";
+        if(preview)byId("graphKind").value="trade_review";
+        q.value=preview?"판단과 주문 접수, 누적 체결 내역을 구분해서 정리해 줘.":"선택한 기록의 판단 근거와 주문 접수 및 누적 체결 결과를 알려줘.";
         q.focus();
       }
       clear();

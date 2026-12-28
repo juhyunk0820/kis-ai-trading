@@ -158,6 +158,9 @@ const chatView = (() => {
   }
   async function act(message,operation) {
     if(!owner || actionBusy || sending || loading) return;
+    if(operation==='confirm'&&typeof deskCanApprove==='function'&&!deskCanApprove()){
+      err("계좌 연결과 최신 주문 상태를 확인한 뒤 다시 승인하세요.");return;
+    }
     const run=generation,id=current;
     const selected=Array.from(selections.get(message)||[]);
     const action=turns.find(t=>t.id===message)?.action;
@@ -270,7 +273,7 @@ const chatView = (() => {
     graphView.leave();
     clearInterval(pollTimer);pollTimer=undefined;docked=false;
     installed=false;owner=false;generation++;listVersion++;tab="chat";threads=[];turns=[];current="";
-    nextList=null;older=null;initialized=false;sending=false;actionBusy="";loading=false;drafts.clear();tickets.clear();selections.clear();
+    nextList=null;older=null;initialized=false;sending=false;actionBusy="";loading=false;drafts.clear();tickets.clear();selections.clear();passwords.clear();
     byId("chatPage").hidden=true;byId("chatPage").replaceChildren();
   }
   function askDecision(anchor){
@@ -278,5 +281,20 @@ const chatView = (() => {
     navigate("ax");
     tab="graph";show(anchor);
   }
-  return {sync,reset,dock,undock,askDecision};
+  function draft(anchor,preview=false){
+    if(!installed||!session||page!=="ax")return;
+    if(owner&&snapshot?.canManageStrategy&&snapshot.mode!=="live"){
+      tab=preview?"preview":"graph";
+      show(anchor);
+      return;
+    }
+    if(preview)return;
+    tab="chat";show();
+    if(sending||actionBusy){err("진행 중인 대화가 끝난 뒤 다시 선택하세요.");return;}
+    select(freshKey(),false);
+    const field=byId("threadQuestion");
+    field.value="[조회] "+[marketName(anchor.market),anchor.day,anchor.symbol,anchor.decision].filter(Boolean).join(" ")+" 판단 근거와 체결 결과를 확인해 줘.";
+    updateControls();field.focus();
+  }
+  return {sync,reset,dock,undock,askDecision,draft};
 })();

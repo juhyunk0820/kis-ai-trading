@@ -73,7 +73,10 @@ jobs:
           $release = Get-Content -Raw -Encoding utf8 web/releases.json | ConvertFrom-Json
           $tag = 'v' + $release.version
           $notice = $release.notices[0]
-          $notes = "$tag main $env:GITHUB_SHA 빌드`n`n- " + ($notice.changes -join "`n- ") + "`n`nZIP을 전용 폴더에 풀고 TradingDesk.exe를 실행합니다. Windows App Runtime 1.8 x64와 Microsoft Visual C++ x64 재배포 패키지가 필요합니다."
+          $body = node ops/version.mjs --notes
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid release announcement.' }
+          # The installed updater verifies this exact first line before downloading.
+          $notes = "$tag main $env:GITHUB_SHA 빌드`n`n" + ($body -join "`n") + "`n`nZIP을 전용 폴더에 풀고 TradingDesk.exe를 실행합니다. Windows App Runtime 1.8 x64와 Microsoft Visual C++ x64 재배포 패키지가 필요합니다."
           # Keep historical packages intact. A later build must bump its version to offer an upgrade.
           $previous = gh release view $tag --repo $env:GITHUB_REPOSITORY --json body --jq '.body' 2>$null
           if ($LASTEXITCODE -ne 0) {

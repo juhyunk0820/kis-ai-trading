@@ -4,6 +4,7 @@ import test from "node:test";
 import {syntheticEvaluation} from "../../src/evaluation-fixture.ts";
 import {linkOutcomes, scoreOutcomes} from "../../src/evaluation.ts";
 import {HttpError, request} from "../src/connection.ts";
+import {ownerPages} from "../src/desk-navigation.ts";
 import {decisionKind, decisionReason, evaluationPath, execution, money, pageSize, pct, sample, states} from "../src/evaluation-text.ts";
 
 const input = syntheticEvaluation();
@@ -12,7 +13,8 @@ const by = key => data.records.find(r => r.kind === key);
 
 test("trading desk, journal, menu and evaluation page require the same owner capability", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(app, /const ownerPages = .*"AI 판단 평가"/);
+  assert.ok(ownerPages.has("AI 판단 평가"));
+  assert.match(app, /items.filter\(\(item\) => !ownerPages.has\(item\) \|\| data\?\.canManageStrategy === true\)/);
   assert.match(app, /onEvaluation=\{data\.canManageStrategy === true .*change\("AI 판단 평가", \{market, day\}\)/);
   assert.match(app, /data\.canManageStrategy === true && <Button .*change\("AI 판단 평가"\)/);
   assert.match(app, /data\.canManageStrategy === true && page === "AI 판단 평가" && \(\s*<EvaluationView/);

@@ -13,6 +13,7 @@ import {
 import type {
   Candidate,
   LinkState,
+  Order,
   Session,
   Snapshot,
 } from "./connection";
@@ -38,8 +39,11 @@ import { ChatView } from "./ChatView";
 import { GraphRead } from "./GraphRead";
 import { AxDock } from "./AxDock";
 import { LineageBox } from "./Lineage";
-import { NavGroup } from "./NavGroup";
-import { groupOpen, toggleGroup, visitGroup, type NavFold } from "./ui-motion";
+import { UnifiedDesk } from "./UnifiedDesk";
+import { ApprovalGate } from "./ApprovalGate";
+import { groupOfPage, holdingFocus, matchesReview, menuGroups, orderFocus, ownerPages, pageKey, remember, selectedLedger, type DeskList, type Page, type Visit } from "./desk-navigation";
+import { inquiry, selectFocus, type Focus } from "../../web/desk-core.js";
+import { execution, orderBalance } from "../../web/desk-model.js";
 import { ArchiveView } from "./ArchiveView";
 import { ReportSettings } from "./ReportSettings";
 import { StrategySettings } from "./StrategySettings";
@@ -67,49 +71,12 @@ const modes = {
   paper: "KIS 모의계좌",
   live: "KIS 실전계좌",
 };
-const orderStates: Record<string, string> = {
-  intent: "의도 기록",
-  submitted: "접수",
-  accepted: "접수",
-  working: "진행 중",
-  partial: "부분체결",
-  partially_filled: "부분체결",
-  filled: "전량 체결",
-  cancelled: "취소",
-  canceled: "취소",
-  rejected: "거절",
-  unknown: "최종 상태 확인 필요",
-  pending: "대기",
-  planned: "판단 저장",
-  sending: "전송 중",
-  open: "접수",
-  uncertain: "전송 결과 확인 중",
-};
 const market = (key: string) =>
   ({ KR: "국내", US: "미국", KRX: "국내", NASDAQ: "미국" })[key] || key;
 const menus = [
   "운용 데스크", "시그널", "포트폴리오", "보유 자산", "시장·후보", "관심종목", "이벤트 캘린더", "공시 보드", "구루 포트폴리오",
-  "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AI 판단 평가", "AX·보고서", "운영·계좌", "AI 운영", "공지사항",
-] as const;
-type Page = (typeof menus)[number];
-// Page ids the server understands in the AX panel's screen context (same names as the web pages).
-const pageKey: Partial<Record<Page, string>> = {
-  "AI 판단 평가": "evaluations",
-  "운용 데스크": "home", "시그널": "signals", "추천 전략": "recommended", "전략 만들기": "lab", "전략 보관함": "library", "전략 설정": "strategy",
-  "시장·후보": "markets", "포트폴리오": "portfolio", "보유 자산": "assets", "거래 일지": "journal", "AX·보고서": "ax", "운영·계좌": "account",
-  "구루 포트폴리오": "gurus", "공시 보드": "disclosures", "관심종목": "watchlist", "이벤트 캘린더": "calendar", "AI 운영": "aiops",
-};
-// Renewal IA: pages are grouped under the six top-level menus.
-const ownerPages = new Set<Page>(["시그널", "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "관심종목", "AI 운영", "AI 판단 평가"]);
-const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = [
-  ["홈", ["운용 데스크"]],
-  ["시그널", ["시그널"]],
-  ["전략", ["추천 전략", "전략 만들기", "전략 보관함", "전략 설정"]],
-  ["시장", ["시장·후보", "관심종목", "이벤트 캘린더", "공시 보드", "구루 포트폴리오"]],
-  ["내 투자", ["포트폴리오", "보유 자산", "거래 일지", "AI 판단 평가", "AX·보고서"]],
-  ["설정", ["운영·계좌", "AI 운영"]],
-];
-const groupOfPage = (page: Page) => menuGroups.find(([, items]) => items.includes(page))?.[0];
+  "추천 전략", "전략 만들기", "전략 보관함", "전략 설정", "거래 일지", "AI 판단 평가", "AX·보고서", "운영 점검", "운영·계좌", "AI 운영", "공지사항",
+] as const satisfies readonly Page[];
 function Row({
   left,
   right,
@@ -343,7 +310,7 @@ function Dashboard({
     [data, setData] = useState<Snapshot | null>(null),
     [link, setLink] = useState<LinkState>("연결 중"),
     [error, setError] = useState("");
-  const [selected, setSelected] = useState(""),
+  const [legacyId, setLegacyId] = useState<string>(),
     [busy, setBusy] = useState(false),
     [archiveRevision, setArchiveRevision] = useState(0);
   const [axTab,setAxTab] = useState<"chat"|"reports"|"graph">("chat");
@@ -352,9 +319,22 @@ function Dashboard({
   const [evaluationFilter, setEvaluationFilter] = useState<EvaluationFilter>({});
   const [focusedMenu, setFocusedMenu] = useState<Page | null>(null);
   const [labOpen, setLabOpen] = useState<{ id: string; n: number } | null>(null);
-  const [navFold, setNavFold] = useState<NavFold>({ pinned: new Set(), folded: new Set() });
+  const [focus, setFocus] = useState<Focus | null>(null);
+  const [history, setHistory] = useState<readonly Visit[]>([]);
+  const [list, setList] = useState<DeskList>();
+  const [expanded, setExpanded] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [control, setControl] = useState<{action: "pause" | "halt"; version: string; ticket:number}>();
+  const nextControl = useRef(0);
+  const scope = useRef("");
+  const [receivedAt, setReceivedAt] = useState<string>();
   const pageScroll = useRef<ScrollView>(null);
-  useEffect(() => { pageScroll.current?.scrollTo({ y: 0, animated: false }); }, [page]);
+  const scrollY = useRef(0), restoreY = useRef<number | null>(null);
+  function position(y: number) {
+    scrollY.current = y;
+    restoreY.current = y > 0 ? y : null;
+    pageScroll.current?.scrollTo({y, animated: false});
+  }
   const [ownerAction, setOwnerAction] = useState<
       { type: "approve"; candidate: Candidate; expectedVersion?: string } | { type: "enable" } | null
     >(null),
@@ -366,18 +346,37 @@ function Dashboard({
   const update = useDesktopUpdate();
   const { width } = useWindowDimensions();
   const compact = width < 1180;
+  const connected = link === "변경 구독";
+  const approvalReady = connected && data != null && data.automation?.workerDelayed !== true;
   useEffect(() => {
     let alive = true;
     watcher.current = watch(
       session,
       (snapshot) => {
         if (alive) {
+          const next = snapshot.mode + "/" + (snapshot.canManageStrategy === true);
+          if (scope.current && scope.current !== next) {
+            setFocus(null); setHistory([]); setList(undefined); setLegacyId(undefined); setControl(undefined);
+            setPage("운용 데스크"); setExpanded(false); setOpenedStrategy(false); setLabOpen(null);
+            setOwnerAction(null); setVerification(""); setTimes(null); setNotice("");
+            setEvaluationFilter({}); setAxTab("chat"); setOpenedChatReport(""); setPreview(false);
+            position(0);
+          }
+          scope.current = next;
+          if (snapshot.automation?.workerDelayed) { setOwnerAction(null); setVerification(""); }
+          setReceivedAt(new Date().toISOString());
           setData(snapshot);
           setRefreshing(false);
           setError("");
         }
       },
-      setLink,
+      (state) => {
+        if (!alive) return;
+        setLink(state);
+        if (state !== "변경 구독") {
+          setOwnerAction(null); setVerification("");
+        }
+      },
       (e) => {
         if (!alive) return;
         setRefreshing(false);
@@ -403,35 +402,91 @@ function Dashboard({
     setRefreshing(true);
     void watcher.current.refresh();
   }
-  function change(to: Page, filter?: EvaluationFilter) {
-    if (to === "AI 판단 평가") setEvaluationFilter(filter ?? {});
+  function change(to: Page, filter?: EvaluationFilter, target?: Focus, previous?: Visit) {
+    if (ownerPages.has(to) && data?.canManageStrategy !== true) return;
+    if (!previous) {
+      const visit = {page, focus, list, legacyId, y: scrollY.current, expanded, evaluation: evaluationFilter, axTab, preview};
+      setHistory(items => remember(items, visit, to));
+    }
+    const next = previous ? previous.focus : target ?? (filter?.market && filter.day ? {market:filter.market, day:filter.day} : null);
+    setFocus(next ? selectFocus(focus, next) : null);
+    setList(previous?.list);
+    setLegacyId(previous?.legacyId);
+    setExpanded(previous?.expanded ?? false);
+    setPreview(previous?.preview ?? false);
+    if (previous) setAxTab(previous.axTab);
+    if (to === "AI 판단 평가") setEvaluationFilter(previous?.evaluation ?? filter ?? (next ? {market:next.market, day:next.day} : {}));
     if (to === "공지사항") void update.check();
     if (to === "전략 설정") setOpenedStrategy(true);
     setPage(to);
-    setNavFold((fold) => visitGroup(fold, groupOfPage(to)));
-    setSelected("");
+    position(previous?.y ?? 0);
+    setControl(undefined);
     setOwnerAction(null);
     setVerification("");
     setNotice("");
     setError("");
   }
+  function back() {
+    const previous = history[history.length - 1];
+    if (!previous) return;
+    setHistory(history.slice(0, -1));
+    change(previous.page, undefined, undefined, previous);
+  }
+  function choose(f: Focus) {
+    setOwnerAction(null);
+    setVerification("");
+    if (page === "시장·후보" && f.symbol && (f.symbol !== focus?.symbol || f.market !== focus.market)) position(0);
+    setFocus(previous => selectFocus(previous, f));
+    setLegacyId(undefined);
+  }
+  function clearSelection() {
+    setOwnerAction(null);
+    setVerification("");
+    setFocus(null);
+    setLegacyId(undefined);
+    setEvaluationFilter({});
+    setPreview(false);
+  }
+  function open(to: Page, f?: Focus, report = false) {
+    change(to, undefined, f);
+    if (to === "AX·보고서") {
+      setAxTab(f && data?.canManageStrategy === true && data.mode !== "live" ? "graph" : "chat");
+      setPreview(report);
+    }
+  }
+  function viewOrder(o: Order) {
+    if (!data) return;
+    const target = orderFocus(data, o);
+    open("거래 일지", target ?? undefined);
+    if (!target) setLegacyId(o.id);
+  }
+  function review(action: "pause" | "halt") {
+    if (data?.canManageStrategy !== true || !data.settingsVersion || data.halted) return;
+    change("운영·계좌");
+    setControl({ action, version: data.settingsVersion, ticket:++nextControl.current });
+  }
+  useEffect(() => {
+    if (data?.canManageStrategy !== true && ownerPages.has(page)) change("운용 데스크");
+  }, [data?.canManageStrategy, page]);
   function failure(e: unknown) {
     if (e instanceof HttpError && e.status === 401) logout(e.message);
     else setError(e instanceof Error ? e.message : "요청 실패");
   }
   async function mutate(path: string, payload: unknown, message: string) {
     if (busy) return;
+    const started = scope.current;
     setBusy(true);
     setError("");
     setNotice("");
     try {
       const response = await request<{started?: boolean} | undefined>(session.base, path, session.token, payload);
+      if (started !== scope.current) return;
       if (path === "/api/report") setArchiveRevision((v) => v + 1);
       setNotice(path === "/api/strategy/US/power" && !response?.started ?
         "이미 조회 중이거나 KIS 연결 대기 중입니다. 1분 후 다시 시도하세요." : message);
       watcher.current?.refresh();
     } catch (e) {
-      failure(e);
+      if (started === scope.current) failure(e);
     } finally {
       setBusy(false);
       setVerification("");
@@ -455,13 +510,16 @@ function Dashboard({
     );
   }
   function openApproval(candidate: Candidate) {
+    if (!approvalReady || data?.canManageStrategy !== true) return;
+    if (candidate.market !== "KR" && candidate.market !== "US") return;
+    setFocus({market:candidate.market,day:candidate.tradingDate,symbol:candidate.symbol,name:candidate.name,candidateId:candidate.id});
     setVerification("");
     setOwnerAction({ type: "approve", candidate: { ...candidate }, expectedVersion: data?.settingsVersion });
     setNotice("");
     setError("");
   }
   function verifyOwnerAction() {
-    if (!ownerAction || !verification || data?.mode !== "live") return;
+    if (!ownerAction || !verification || data?.mode !== "live" || !data.canManageStrategy || !approvalReady) return;
     if (ownerAction.type === "enable") {
       void mutate(
         "/api/live-enable",
@@ -473,7 +531,7 @@ function Dashboard({
     const candidate = ownerAction.candidate;
     const current = data.candidates.find((x) => x.id === candidate.id);
     if (
-      !current ||
+      !current || page !== "시장·후보" || !matchesReview(focus, candidate) ||
       !data.liveEnabled ||
       current.symbol !== candidate.symbol ||
       current.market !== candidate.market ||
@@ -493,8 +551,47 @@ function Dashboard({
       candidate.symbol + " 주문 조건을 승인했습니다.",
     );
   }
-  const selectedOrder = data?.orders.find((x) => x.id === selected);
-  const selectedHolding = data?.holdings.find((x) => x.symbol === selected);
+  const owner = data?.canManageStrategy === true;
+  const graph = owner && data?.mode !== "live";
+  const showLedger = page === "거래 일지" || page === "보유 자산" || page === "포트폴리오";
+  const ledger = data && showLedger ? selectedLedger(data, focus, legacyId) : null;
+  const selectedOrder = ledger?.order;
+  const balance = ledger?.row?.balance ?? (data && selectedOrder ? orderBalance(data, selectedOrder) : null);
+  const ledgerPanel = data && ledger && (focus?.symbol || legacyId) && (
+    <Box title={(focus?.name || selectedOrder?.name || focus?.symbol || selectedOrder?.symbol || "기록") + " · " + (focus?.orderId || legacyId ? "주문과 잔고" : "선택한 자산")}>
+      <View style={[s.duo, compact && s.stacked]}>
+        {selectedOrder ? <View style={s.flex}>
+          <Text style={s.mode}>{[ledger.row?.origin, selectedOrder.side === "buy" ? "매수" : "매도", execution(selectedOrder).status].filter(Boolean).join(" · ")}</Text>
+          <Row left="주문 번호" sub={time(selectedOrder.updatedAt)} right={selectedOrder.id} />
+          <Row left="주문 가격" right={number(selectedOrder.price) + (selectedOrder.market === "US" ? " USD" : selectedOrder.market === "KR" ? "원" : "")} />
+          <Row left="주문 수량" right={number(selectedOrder.quantity) + "주"} />
+          <Row left="체결 수량" right={balance?.observedFilled == null ? "확인 전" : number(balance.observedFilled) + "주"} />
+          <Row left="미체결 수량" sub="취소된 수량 포함" right={balance?.observedFilled == null ? "확인 전" : number(selectedOrder.quantity - balance.observedFilled) + "주"} />
+          {selectedOrder.side === "sell" && <Row left="비용 전 실현손익" right={balance?.observedFilled && selectedOrder.realizedGross != null ?
+            number(selectedOrder.realizedGross) + (selectedOrder.market === "US" ? " USD" : selectedOrder.market === "KR" ? " KRW" : "") : "—"} />}
+        </View> : (focus?.orderId || legacyId) ? <Text style={[s.note,s.flex]}>선택한 주문이 조회 범위에 없거나 식별 정보가 달라 연결을 확인할 수 없습니다.</Text> : null}
+        <View style={s.flex}>
+          <Text style={s.mode}>{balance?.status || "최근 계좌 잔고"}</Text>
+          <Row left="잔고 조회" right={time(balance ? balance.asOf ?? undefined : data.asOf)} />
+          <Row left="보유 수량" right={number(balance ? balance.quantity : ledger.holding?.quantity) + "주"} />
+          <Row left="원화 평가액" right={money(balance ? balance.valueKrw : ledger.holding?.valueKrw)} />
+          <Text style={s.note}>{balance?.detail || "잔고만으로 개별 주문의 체결이나 반영을 확정할 수 없습니다."}</Text>
+        </View>
+      </View>
+      {focus?.symbol && <View style={s.chips}>
+        <Button secondary onPress={() => open("시장·후보", focus)}>종목 분석</Button>
+        {page !== "보유 자산" && <Button secondary onPress={() => open("보유 자산", focus)}>보유 자산</Button>}
+        {selectedOrder && page !== "거래 일지" && <Button secondary onPress={() => open("거래 일지", focus)}>주문·체결 보기</Button>}
+        {graph && <Button secondary onPress={() => open("AX·보고서", focus)}>AX에 질문</Button>}
+        {graph && <Button secondary onPress={() => open("AX·보고서", focus, true)}>보고서 미리보기</Button>}
+      </View>}
+      {graph && focus?.decisionRef && <DecisionTrace session={session} onExpired={logout} decision={focus.decisionRef} asOf={focus.asOf} />}
+      {page === "거래 일지" && selectedOrder && data.journal?.filter(j => j.orderId === selectedOrder.id)
+        .map(j => <Row key={j.id} left={j.event} sub={j.detail} right={time(j.asOf)} />)}
+      {page === "거래 일지" && selectedOrder && owner &&
+        <LineageBox key={selectedOrder.id} session={session} start={"order:" + selectedOrder.id} onExpired={() => logout()} inline />}
+    </Box>
+  );
   const latestOrder = data?.orders[0];
   const homeValue = data?.homeValue ?? { krw: data?.navKrw ?? null, basis: data?.navKrw == null ? null : "nav" };
   const tableOrders = (limit = 1000) => (
@@ -505,10 +602,7 @@ function Dashboard({
             accessibilityRole="button"
             accessibilityLabel={o.symbol + " 주문 상세"}
             key={o.id}
-            onPress={() => {
-              setPage("거래 일지");
-              setSelected(o.id);
-            }}
+            onPress={() => viewOrder(o)}
           >
             <Row
               left={
@@ -522,11 +616,11 @@ function Dashboard({
                   o.source === "adopted" ? (o.strategyName || "채택 전략") + " 주문 " : o.source === "preopen" ? "장전 AI 주문 " : "주문 ") +
                 number(o.quantity) +
                 "주 · 체결 " +
-                number(o.filled) +
+                (o.receipt === true && execution(o).tone !== "warn" ? number(o.filled) : "—") +
                 "주"
               }
-              right={orderStates[o.status] || o.status}
-              accent
+              right={execution(o).status}
+              accent={execution(o).tone === "mint"}
             />
           </Pressable>
         ))
@@ -547,14 +641,19 @@ function Dashboard({
   }));
   const hasPerformance =
     performance.filter((point) => point.valueKrw != null).length >= 2;
-  const home = data && (
+  const powerAction = data?.mode === "paper" && owner ? {
+    busy: busy || link !== "변경 구독",
+    onCheck: () => { void mutate("/api/strategy/US/power", {}, "미국 후보의 KIS 매수 가능 수량을 조회합니다."); },
+  } : undefined;
+  const home = data && page === "운용 데스크" && (
     <>
+      <UnifiedDesk data={data} session={session} focus={focus} onFocus={choose} onOpen={open} onExpired={logout}
+        compact={compact} list={list} onList={setList} />
+      <Button secondary onPress={() => setExpanded(!expanded)}>{expanded ? "상세 내역 접기" : "자동운용 상세 · 계좌 요약 보기"}</Button>
+      {expanded && <>
       <AutomationStatus status={data.automation}
         onEvaluation={data.canManageStrategy === true ? (market, day) => change("AI 판단 평가", {market, day}) : undefined}
-        powerAction={data.mode === "paper" && data.canManageStrategy === true ? {
-          busy,
-          onCheck: () => { void mutate("/api/strategy/US/power", {}, "미국 후보의 KIS 매수 가능 수량을 조회합니다."); },
-        } : undefined} />
+        powerAction={powerAction} />
       {data.canManageStrategy === true && data.mode !== "live" && <DecisionTrace session={session} onExpired={logout} />}
       <View style={[s.duo, compact && s.stacked]}>
         <View style={[s.feature, s.flex]}>
@@ -580,19 +679,15 @@ function Dashboard({
           <Text style={s.lightBody}>
             {latestOrder
               ? (latestOrder.side.toLowerCase() === "buy" ? "매수 · " : "매도 · ") +
-                (orderStates[latestOrder.status] || latestOrder.status) +
-                " · 체결 " +
-                number(latestOrder.filled) +
+                execution(latestOrder).status + " · 체결 " +
+                (latestOrder.receipt && execution(latestOrder).tone !== "warn" ? number(latestOrder.filled) : "—") +
                 " / " +
                 number(latestOrder.quantity) +
                 "주"
               : "서버가 기록한 주문이 여기에 표시됩니다."}
           </Text>
           <Button
-            onPress={() => {
-              change("거래 일지");
-              if (latestOrder) setSelected(latestOrder.id);
-            }}
+            onPress={() => latestOrder ? viewOrder(latestOrder) : change("거래 일지")}
           >
             주문 추적
           </Button>
@@ -625,44 +720,32 @@ function Dashboard({
           </Box>
         </View>
       </View>
+      </>}
     </>
   );
+  const activeGroup = groupOfPage(page);
+  const routes = menuGroups.map(([group, items]) => ({
+    group, visible:items.filter((item) => !ownerPages.has(item) || data?.canManageStrategy === true),
+  })).filter(item => item.visible.length > 0);
+  const tabs = routes.find(r => r.group === activeGroup)?.visible ?? [];
   return (
-    <View style={s.frame}>
+    <ApprovalGate ready={approvalReady}>
+    <View style={s.frame} key={scope.current}>
       <View style={[s.rail, compact && s.narrowRail]}>
-        <Text style={s.brand}>운용 데스크</Text>
+        <Text style={s.brand}>KIS AI Trading</Text>
         <ScrollView style={s.navScroll} contentContainerStyle={s.navList}>
-          {menuGroups.map(([group, items]) => {
-            const shown = items.filter((item) => !ownerPages.has(item) || data?.canManageStrategy === true);
-            const current = groupOfPage(page);
-            return shown.length === 0 ? null : (
-              <NavGroup
-                key={group}
-                title={group}
-                open={groupOpen(navFold, group, current)}
-                here={current === group}
-                pinned={navFold.pinned.has(group)}
-                onToggle={() => setNavFold((fold) => toggleGroup(fold, group, current))}
-              >
-                {(visible) => shown.map((item) => (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={item}
-                    accessibilityState={{ selected: page === item }}
-                    key={item}
-                    focusable={visible}
-                    onFocus={() => setFocusedMenu(item)}
-                    onBlur={() => setFocusedMenu(current => current === item ? null : current)}
-                    onPress={() => change(item)}
-                    onAccessibilityTap={() => change(item)}
-                    style={[s.navButton, page === item && s.activeNav, focusedMenu === item && s.focusedNav]}
-                  >
-                    <Text style={[s.navText, page === item && s.activeNavText]}>
-                      {item}
-                    </Text>
-                  </Pressable>
-                ))}
-              </NavGroup>
+          {routes.map(({group, visible}) => {
+            const item = visible[0], active = activeGroup === group;
+            return (
+              <Pressable accessibilityRole="button" accessibilityLabel={group}
+                accessibilityState={{selected:active}} key={group}
+                onFocus={() => setFocusedMenu(item)}
+                onBlur={() => setFocusedMenu(current => current === item ? null : current)}
+                onPress={() => change(item)}
+                onAccessibilityTap={() => change(item)}
+                style={[s.navButton,active && s.activeNav,focusedMenu === item && s.focusedNav]}>
+                <Text style={[s.navText,active && s.activeNavText]}>{group}</Text>
+              </Pressable>
             );
           })}
         </ScrollView>
@@ -695,19 +778,47 @@ function Dashboard({
       </View>
       <View style={s.content}>
         <View style={s.topbar}>
-          <Text style={s.mode}>{data ? modes[data.mode] : "계좌 확인 중"}</Text>
-          {data ? <TapeStrip tape={data.tape} /> : <View style={s.flex} />}
-          <Text style={s.stamp}>{time(data?.asOf)}</Text>
+          <View style={[s.inlineRow,s.flex]}>
+            <Text style={s.mode}>{data ? modes[data.mode] : "계좌 확인 중"}</Text>
+            <View style={s.flex}>
+              <Text style={approvalReady && !data?.halted ? s.navText : s.error}>
+                {!connected ? link + " · 승인 대기" : data?.automation?.workerDelayed ? "운용 지연 · 승인 대기" : data?.automation?.permission || "주문 상태 확인 중"}
+              </Text>
+              <Text style={s.stamp}>{connected ? data?.automation?.heartbeat || "최근 계좌 조회 " + time(data?.asOf) : "마지막 수신 " + time(receivedAt)}</Text>
+            </View>
+          </View>
+          {data && owner && !data.halted ? <View style={s.chips}>
+            {data.running && <Button secondary disabled={!data.settingsVersion} onPress={() => review("pause")}>일시 정지</Button>}
+            <Button secondary disabled={!data.settingsVersion} onPress={() => review("halt")}>비상 정지</Button>
+          </View> : <Button secondary onPress={() => change("운영·계좌")}>운영·계좌</Button>}
         </View>
+        {data?.tape && <View style={s.ticker}><TapeStrip tape={data.tape} /><Text style={s.stamp}>계좌 {time(data.asOf)}</Text></View>}
         <ScrollView
-          ref={pageScroll}
+          ref={pageScroll} scrollEventThrottle={64}
+          onScroll={e => { scrollY.current = Math.max(0,e.nativeEvent.contentOffset.y); }}
+          onContentSizeChange={(_, height) => {
+            const y = restoreY.current;
+            if (y !== null && height > y) {
+              pageScroll.current?.scrollTo({y, animated:false});
+              restoreY.current = null;
+            }
+          }}
           contentContainerStyle={[s.main, compact && s.compactMain]}
           keyboardShouldPersistTaps="handled"
         >
-          {page === "시장·후보" && data && <MarketQuotes tape={data.tape} />}
-          <Text accessibilityRole="header" style={s.heading}>
-            {page}
-          </Text>
+          {tabs.length > 1 && <View style={s.chips}>{tabs.map(tab => (
+            <Button key={tab} selected={tab === page} secondary={tab !== page}
+              onPress={() => open(tab, ["포트폴리오","보유 자산"].includes(tab) ? focus ?? undefined : undefined)}>{tab}</Button>
+          ))}</View>}
+          <View style={s.chips}>
+            <Text accessibilityRole="header" style={s.heading}>{page}</Text>
+            {history.length > 0 && <Button secondary onPress={back}>이전 화면</Button>}
+            {(focus || legacyId) && page !== "운용 데스크" && page !== "운영 점검" && <>
+              <Text style={s.mode}>{focus ? [market(focus.market),focus.day,focus.symbol,focus.origin].filter(Boolean).join(" · ") : legacyId}</Text>
+              <Button secondary onPress={clearSelection}>선택 해제</Button>
+            </>}
+          </View>
+          {page === "시장·후보" && data && !focus?.symbol && <MarketQuotes tape={data.tape} />}
           {notice ? (
             <Text accessibilityLiveRegion="polite" style={s.notice}>
               {notice}
@@ -738,6 +849,11 @@ function Dashboard({
                 </Text>
               ) : null}
               {page === "운용 데스크" && home}
+              {page === "운영 점검" && data.canManageStrategy === true && (
+                <UnifiedDesk data={data} session={session} focus={focus} onFocus={choose} onOpen={open}
+                  onExpired={logout} compact={compact} checksOnly powerAction={powerAction} />
+              )}
+              {ledgerPanel}
               {data.canManageStrategy === true && page === "AI 판단 평가" && (
                 <EvaluationView key={[data.mode, evaluationFilter.market, evaluationFilter.day].join("/")}
                   session={session} mode={data.mode} onExpired={logout} initial={evaluationFilter} />
@@ -761,7 +877,7 @@ function Dashboard({
               )}
               {openedStrategy && data.canManageStrategy === true && (
                 <View style={page === "전략 설정" ? undefined : {display: "none"}}>
-                  <StrategySettings session={session} onExpired={logout} active={page === "전략 설정"} fixture={data.mode === "fixture"} />
+                  <StrategySettings target={page === "전략 설정" ? focus?.market : undefined} session={session} onExpired={logout} active={page === "전략 설정"} fixture={data.mode === "fixture"} />
                 </View>
               )}
               {page === "포트폴리오" && (
@@ -812,7 +928,11 @@ function Dashboard({
                         <Pressable
                           key={h.market + h.symbol}
                           accessibilityRole="button"
-                          onPress={() => setSelected(h.symbol)}
+                          onPress={() => {
+                            const item = holdingFocus(data, h);
+                            if (item) { choose(item); position(0); }
+                            else setNotice("이 종목의 시장 거래일을 확인할 수 없습니다.");
+                          }}
                         >
                           <Row
                             left={h.name}
@@ -837,18 +957,6 @@ function Dashboard({
                     )}
                     <Row left="현금 · 원화 환산" right={money(data.cashKrw)} />
                   </Box>
-                  {selectedHolding && (
-                    <Box title={selectedHolding.name}>
-                      <Row
-                        left="평가 금액"
-                        right={money(selectedHolding.valueKrw)}
-                      />
-                      <Row
-                        left="수량"
-                        right={number(selectedHolding.quantity) + "주"}
-                      />
-                    </Box>
-                  )}
                 </>
               )}
               {page === "보유 자산" && (
@@ -859,8 +967,9 @@ function Dashboard({
               )}
               {page === "시장·후보" && (
                 <>
-                  <MarketView data={data} session={session} busy={busy} onApprove={openApproval} onExpired={logout} />
-                  <MarketOverview session={session} onExpired={logout} />
+                  <MarketView data={data} session={session} busy={busy || !approvalReady || !owner} onApprove={openApproval} onExpired={logout}
+                    focus={focus} onFocus={choose} onOpen={open} />
+                  {!focus?.symbol && <MarketOverview session={session} onExpired={logout} />}
                 </>
               )}
               {page === "거래 일지" && (
@@ -869,54 +978,6 @@ function Dashboard({
                     {data.canManageStrategy === true && <Button secondary onPress={() => change("AI 판단 평가")}>AI 판단 평가 보기</Button>}
                     {tableOrders()}
                   </Box>
-                  {selectedOrder && (
-                    <Box title={selectedOrder.symbol + " · 주문 상세"}>
-                      {selectedOrder.side === "sell" && (
-                        <Row
-                          left="비용 전 실현손익"
-                          right={
-                            selectedOrder.realizedGross == null
-                              ? "—"
-                              : number(selectedOrder.realizedGross) +
-                                " " +
-                                (selectedOrder.market === "US" ? "USD" : "KRW")
-                          }
-                        />
-                      )}
-                      <Row left="서버 주문 번호" right={selectedOrder.id} />
-                      <Row
-                        left="주문 가격"
-                        right={number(selectedOrder.price)}
-                      />
-                      <Row
-                        left="체결 수량"
-                        right={number(selectedOrder.filled) + "주"}
-                      />
-                      <Row
-                        left="남은 수량"
-                        right={
-                          number(
-                            selectedOrder.quantity - selectedOrder.filled,
-                          ) + "주"
-                        }
-                      />
-                      {data.journal
-                        ?.filter((j) => j.orderId === selectedOrder.id)
-                        .map((j) => (
-                          <Row
-                            key={j.id}
-                            left={j.event}
-                            sub={j.detail}
-                            right={time(j.asOf)}
-                          />
-                        ))}
-                    </Box>
-                  )}
-                  {selectedOrder && data.canManageStrategy && (
-                    <Box title="경위">
-                      <LineageBox session={session} start={"order:" + selectedOrder.id} onExpired={() => logout()} inline />
-                    </Box>
-                  )}
                 </>
               )}
               {page === "AX·보고서" && (
@@ -926,7 +987,8 @@ function Dashboard({
                     <Button secondary={axTab!=="reports"} selected={axTab==="reports"} onPress={()=>{setOpenedChatReport("");setAxTab("reports");}}>보고서</Button>
                     {data.canManageStrategy===true&&data.mode!=="live"&&<Button secondary={axTab!=="graph"} selected={axTab==="graph"} onPress={()=>setAxTab("graph")}>근거 추적 · 미리보기</Button>}
                   </View>
-                  {axTab==="graph"&&data.canManageStrategy===true&&data.mode!=="live" ? <GraphRead session={session} onExpired={logout}/> :
+                  {axTab==="graph"&&data.canManageStrategy===true&&data.mode!=="live" ? <GraphRead session={session} onExpired={logout}
+                    draft={focus ? inquiry(focus) : undefined} preview={preview} onRelease={clearSelection}/> :
                     axTab!=="reports" ? <ChatView session={session} owner={data.canManageStrategy===true} onOpenReport={id=>{setOpenedChatReport(id);setAxTab("reports");}} /> : <>
                   {data.dailySchedule && (
                     <Box title="정기 발행 일정">
@@ -964,6 +1026,9 @@ function Dashboard({
               )}
               {page === "운영·계좌" && (
                 <>
+                  <OrderControls key={control?.ticket ?? "normal"}
+                    data={data} session={session} initial={control}
+                    onDone={(message) => { setControl(undefined); setNotice(message); watcher.current?.refresh(); }} onFailure={failure} />
                   <Box title="연결 상태">
                     <Row left="선택 환경" right={modes[data.mode]} />
                     <Row left="홈 서버" right={session.base} />
@@ -999,7 +1064,7 @@ function Dashboard({
                     <Row left="AX로 만든 보고서 일정" sub="AX 대화에서 추가·삭제"
                       right={data.reportPlans?.map((p) => p.text).join(" / ") || "없음"} />
                   </Box>
-                  {data.mode === "live" && (
+                  {data.mode === "live" && owner && (
                     <Box title="실전 거래 권한">
                       <Row
                         left="오너 활성화"
@@ -1008,7 +1073,7 @@ function Dashboard({
                       {!data.liveEnabled && (
                         <Button
                           secondary
-                          disabled={busy}
+                          disabled={busy || !approvalReady}
                           onPress={() => {
                             setVerification("");
                             setOwnerAction({ type: "enable" });
@@ -1019,11 +1084,9 @@ function Dashboard({
                       )}
                     </Box>
                   )}
-                  <OrderControls data={data} session={session}
-                    onDone={(message) => { setNotice(message); watcher.current?.refresh(); }} onFailure={failure} />
                 </>
               )}
-              {ownerAction && data.mode === "live" && (
+              {ownerAction && data.mode === "live" && owner && approvalReady && (
                 <Box
                   title={
                     ownerAction.type === "enable"
@@ -1108,10 +1171,12 @@ function Dashboard({
         </ScrollView>
       </View>
       {data && <AxDock session={session} owner={data.canManageStrategy === true} hidden={page === "AX·보고서" || page === "공지사항"}
-        context={() => ({ page: pageKey[page] ?? "home", title: page })}
+        context={() => ({ page: pageKey[page] ?? "home", title: page, ...(page === "시장·후보" && focus?.symbol ?
+          {market:focus.market, symbol:focus.symbol, name:focus.name ?? focus.symbol} : {}) })}
         onNavigate={(to) => { if ((menus as readonly string[]).includes(to)) change(to as Page); }}
         onOpenReport={(id) => { setOpenedChatReport(id); setAxTab("reports"); change("AX·보고서"); }} />}
     </View>
+    </ApprovalGate>
   );
 }
 export default function App() {
@@ -1194,7 +1259,7 @@ const s = StyleSheet.create({
   railStatus: { color: theme.muted, fontSize: 12 },
   content: { flex: 1, minWidth: 0 },
   topbar: {
-    paddingVertical: 10,
+    paddingVertical: 6,
     paddingHorizontal: 22,
     borderBottomWidth: 1,
     borderColor: theme.border,
@@ -1203,7 +1268,8 @@ const s = StyleSheet.create({
     alignItems: "center",
     gap: 6,
   },
-  mode: { fontSize: 13, color: theme.mint, fontWeight: "700", flexShrink: 0 },
+  ticker: {flexDirection: "row", alignItems:"center",paddingHorizontal:18,gap:10,backgroundColor:theme.nav},
+  mode: { fontSize: 13, color: theme.mint, fontWeight: "700", flexShrink: 1, alignSelf:"center" },
   stamp: { fontSize: 12, color: theme.muted, flexShrink: 0 },
   main: { paddingHorizontal: 22, paddingVertical: 16, gap: 14 },
   heading: { color: theme.text, fontSize: 31, fontWeight: "700", marginBottom: 3 },
@@ -1255,7 +1321,7 @@ const s = StyleSheet.create({
   positive: { color: theme.mint },
   note: { color: theme.muted, fontSize: 13, lineHeight: 20 },
   noteLight: { color: theme.muted, fontSize: 12 },
-  inlineRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  inlineRow: { flexDirection: "row", alignItems: "center", gap: 16 },
   column: { gap: 14 },
   loss: { color: theme.down, fontSize: 18, fontWeight: "700", marginVertical: 5 },
   warn: {
@@ -1271,7 +1337,7 @@ const s = StyleSheet.create({
     borderRadius: 4,
   },
   loading: { gap: 12, alignItems: "flex-start", padding: 20 },
-  chips: { flexDirection: "row", gap: 8, flexWrap: "wrap", marginVertical: 5 },
+  chips: { flexDirection: "row", gap: 8, flexWrap: "wrap", marginVertical: 3, alignItems:"center" },
   answer: { padding: 12, backgroundColor: theme.assistantMessage, borderRadius: 4, gap: 8 },
   answerText: { fontSize: 15, color: theme.text, lineHeight: 24 },
   plot: { height: 76, marginTop: 7, overflow: "hidden" },

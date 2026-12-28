@@ -4,6 +4,7 @@ import { StyleSheet, Text, TextInput, View } from "react-native";
 import { Box, Button } from "./controls";
 import { HttpError, request, type Session } from "./connection";
 import { MarketSignals } from "./MarketSignals";
+import { useApprovalReady, approvalWait } from "./ApprovalGate";
 import { checksText, decisionText, evidenceText, intentLine, routerOwns, gradeText, money, num, outcomeParts, rejectReasons, signed, tabs, type Signal } from "./signals-text";
 
 // 시그널, matching web/signals.js: 시장 신호 and 신호 성적표 first, then proposals from strategies switched on. Adopting creates an order candidate; rejecting records a reason.
@@ -13,6 +14,7 @@ const tone = (v: number | null | undefined) => (v == null || v === 0 ? theme.tex
 const expiry = (t: string) => new Date(t).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 
 export function SignalsView({ session, onExpired, onChart }: { session: Session; onExpired: () => void; onChart: () => void }) {
+  const ready = useApprovalReady();
   const [tab, setTab] = useState<Tab>("market");
   const strategyTab = tab !== "market" && tab !== "score";
   const [market, setMarket] = useState<"" | "KR" | "US">("");
@@ -37,7 +39,12 @@ export function SignalsView({ session, onExpired, onChart }: { session: Session;
   }, [call, tab, market]);
   useEffect(() => { setData(null); void load(); }, [load]);
 
-  async function decide(id: string, body: object, done: (r: { tradingDate: string }) => string) {
+  async function decide(id: string, body: {decision: "adopt" | "reject"; quantity?: number; price?: number; reason?: string}, done: (r: { tradingDate: string }) => string) {
+    if (body.decision === "adopt" && !ready) {
+      setNotice("");
+      setError(approvalWait);
+      return;
+    }
     setBusy(true); setError(""); setNotice("");
     try {
       const r = await call<{ tradingDate: string }>("/api/signals/" + id, body);

@@ -9,7 +9,7 @@ import { formatFeedStatus, marketTape } from './market-tape.ts';
 import { readMandate } from './mandate.ts';
 import { readFileSync } from 'node:fs';
 const release = JSON.parse(readFileSync(new URL('../web/releases.json', import.meta.url), 'utf8')) as {
-  version:string; notices:{version:string; date:string; title:string; changes:string[]}[];
+  version:string; notices:{version:string; date:string; title:string; changes:string[]; summary?:string; tags?:string[]; changeTags?:string[]}[];
 };
 export async function snapshot() {
   const s = await transaction(async (c) => {
@@ -28,12 +28,17 @@ export async function snapshot() {
     );
     const history = series.map((v, i) => ({ ...v, returnPct: returns[i] })).slice(-365);
     const orders = await q(
-      `SELECT o.id,o.symbol,o.side,o.market,o.quantity,o.filled,o.price::float8,o.filled_amount::float8 AS "filledAmount",
+      `SELECT o.id,o.symbol,o.side,o.market,o.exchange,o.quantity,o.filled,o.price::float8,o.filled_amount::float8 AS "filledAmount",
         (CASE WHEN o.side='sell' AND o.filled>0 THEN o.filled_amount-o.filled*o.cost_basis END)::float8 AS "realizedGross",
         coalesce(c.name,i.name) AS name,c.origin,c.source,s.name AS "strategyName",
         CASE WHEN c.origin='strategy' AND o.owner_approved_at IS NULL THEN 'autonomous' ELSE 'directed' END AS "orderClass",
-        o.status,o.created_at AS "createdAt"
-        FROM orders o LEFT JOIN candidates c ON c.id=o.candidate_id LEFT JOIN strategies s ON s.id=c.strategy_id
+        c.id AS "candidateId",o.trading_date::text AS "tradingDate",
+        nullif(trim(o.broker_id),'') IS NOT NULL AS receipt,
+        o.status,o.created_at AS "createdAt",o.updated_at AS "updatedAt"
+        FROM orders o LEFT JOIN candidates c ON c.id=o.candidate_id
+          AND (c.market,c.trading_date,c.exchange,c.symbol,c.side)=(o.market,o.trading_date,o.exchange,o.symbol,o.side)
+          AND (c.quantity=0 OR c.quantity=o.quantity) AND (c.price IS NULL OR c.price=o.price)
+        LEFT JOIN strategies s ON s.id=c.strategy_id
         LEFT JOIN instruments i ON i.market=o.market AND i.symbol=o.symbol
         ORDER BY o.created_at DESC LIMIT 200`,
     );

@@ -1,4 +1,5 @@
 import { theme } from "./theme";
+import {useApprovalReady,approvalWait} from "./ApprovalGate";
 import React,{useCallback,useEffect,useRef,useState} from "react";
 import {Image,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
 import {planeDisabled,planeEnabled} from "./icons";
@@ -56,6 +57,7 @@ function CitationPanel({session,id}:{session:Session;id:string}){
 /** compact: the floating AX panel (no thread list, newest thread). context: what is on screen, sent with each question. */
 export function ChatView({session,owner,onOpenReport,compact=false,context}:{session:Session;owner:boolean;onOpenReport:(id:string)=>void;
   compact?:boolean;context?:()=>Record<string,string>|undefined}) {
+  const ready=useApprovalReady();
   const [selected,setSelected]=useState<Record<string,number[]>>({});
   const [passwords,setPasswords]=useState<Record<string,string>>({});
   const [threads,setThreads]=useState<Thread[]>([]),[listNext,setListNext]=useState<string|null>(null);
@@ -143,6 +145,7 @@ export function ChatView({session,owner,onOpenReport,compact=false,context}:{ses
     }
   }
   async function act(id:string,operation:"confirm"|"cancel"){
+    if(operation==="confirm"&&!ready){setError(approvalWait);return;}
     if(!owner || lock.current)return;
     const action=turns.find(t=>t.id===id)?.action;
     const password=passwords[id]??"";

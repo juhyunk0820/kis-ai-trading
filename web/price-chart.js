@@ -8,7 +8,7 @@
  * - one canvas chart for the whole history: drag, wheel, pinch and kinetic scrolling never redraw from scratch;
  * - older pages load before the left edge is reached and are prepended without moving the view;
  * - the price axis eases toward the visible range instead of jumping on every pan or zoom;
- * - an interval change keeps the same time window and cross-fades instead of clearing the chart;
+ * - an interval change keeps the visible time window when possible and never labels old bars with the new interval;
  * - refreshes update only the newest bars.
  */
 const priceChart = (() => {
@@ -104,6 +104,8 @@ const priceChart = (() => {
     const number=new Intl.NumberFormat("ko-KR",{maximumFractionDigits:market==="US"?2:0,minimumFractionDigits:market==="US"?2:0});
     let interval=options.interval&&intervals[options.interval]?options.interval:"1d";
     let bars=[], cursor=null, loadingOlder=false, error="", page=null, generation=0, disposed=false, timer=0, olderTimer=0, visible=true, failures=0, refreshSeq=0;
+    let switching=false, badgeTimer=0;
+    const events=new AbortController();
     let times=[], byTime=new Map(), kbd=null; // kbd: the keyboard cursor's bar time (bar.at), kept across history loads
 
     host.classList.add("price-chart");
@@ -150,20 +152,19 @@ const priceChart = (() => {
     const ma60=chart.addSeries(LW.LineSeries,{color:palette.ma60,lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
     const volume=chart.addSeries(LW.HistogramSeries,{priceFormat:{type:"custom",minMove:1,formatter:v=>compact.format(v)},priceLineVisible:false,lastValueVisible:false},1);
     volume.priceScale().applyOptions({autoScale:false,scaleMargins:{top:.12,bottom:0},borderVisible:false,minimumWidth:72});
-    const resizePanes=()=>{const panes=chart.panes(),h=canvasHost.clientHeight;if(panes[1]&&h>0)panes[1].setHeight(Math.round(h*.2));};
+    const resizePanes=()=>{if(disposed)return;const panes=chart.panes(),h=canvasHost.clientHeight;if(panes[1]&&h>0)panes[1].setHeight(Math.round(h*.2));};
     resizePanes();
 
     const priceEase=easer(r=>candles.priceScale().setVisibleRange(r));
     const volumeEase=easer(r=>volume.priceScale().setVisibleRange(r));
 
     function status(extra) {
-      options.onStatus?.({interval,loading:!page&&!error,older:loadingOlder,error,source:page?.source??"",notice:page?.notice??"",
+      options.onStatus?.({interval,loading:switching||(!error&&(!page||(!bars.length&&pending(page)))),older:loadingOlder,error,source:page?.source??"",notice:page?.notice??"",
         count:bars.length,hasCloses:bars.some(b=>!complete(b)),...extra});
     }
     function paint(keepView=true) {
       times=bars.map(b=>timeOf(b.at,interval,market));
       byTime=new Map(bars.map((b,i)=>[keyOf(times[i]),b]));
-      const up=b=>b.close>=b.open;
       candles.setData(bars.map((b,i)=>complete(b)?{time:times[i],open:b.open,high:b.high,low:b.low,close:b.close}:{time:times[i]}));
       closes.setData(bars.map((b,i)=>complete(b)?{time:times[i]}:{time:times[i],value:b.close}));
       const a20=average(bars,20),a60=average(bars,60);
@@ -198,42 +199,45 @@ const priceChart = (() => {
         ...(a20!=null?[cell("MA20",number.format(Math.round(a20*100)/100),"pc-ma20")]:[]),
         ...(a60!=null?[cell("MA60",number.format(Math.round(a60*100)/100),"pc-ma60")]:[]));
     }
-    chart.subscribeCrosshairMove(p=>{if(kbd==null||p?.time!=null)showLegend(p);});
+    chart.subscribeCrosshairMove(p=>{if(!disposed&&!switching&&(kbd==null||p?.time!=null))showLegend(p);});
     chart.timeScale().subscribeVisibleLogicalRangeChange(r=>{
-      if(!r)return;
+      if(!r||disposed||switching)return;
       fit();
       latest.hidden=chart.timeScale().scrollPosition()>-3;
       if(r.from<40)void older();
     });
 
-    async function read(before, ticket) {
+    async function read(before) {
       const result=await options.load(interval,before);
-      if(ticket!==generation||disposed)throw Object.assign(new Error("stale"),{stale:true});
+      if((result.interval&&result.interval!==interval)||(result.market&&result.market!==market)||
+         (result.symbol&&options.symbol&&result.symbol!==options.symbol))
+        throw new Error("선택한 종목과 주기에 맞는 차트가 아닙니다.");
       return result;
     }
     /** A page the server is still fetching from KIS: empty, with a retry hint. It does not mean history ended. */
     const pending=result=>!!result.refreshAfterMs&&!(result.bars?.length);
     let retryOlder=0;
     async function older() {
-      if(disposed||loadingOlder||!cursor||!bars.length)return;
+      if(disposed||!visible||switching||loadingOlder||!cursor||!bars.length)return;
       clearTimeout(olderTimer);
       loadingOlder=true;badge.textContent="이전 봉 불러오는 중";badge.hidden=false;status();
       const ticket=generation;
       try{
-        const result=await read(cursor,ticket);
+        const result=await read(cursor);
+        if(ticket!==generation)return;
         if(pending(result)){retryOlder=result.refreshAfterMs;return;}
         cursor=result.nextBefore&&result.nextBefore!==cursor?result.nextBefore:null;
         const before=bars.length;
         bars=merge(bars,result.bars??[]);
         if(bars.length>before)paint(true);
         error="";
-      }catch(e){if(!e.stale)error=e instanceof Error?e.message:"이전 봉을 불러오지 못했습니다.";}
+      }catch(e){if(ticket===generation)error=e instanceof Error?e.message:"이전 봉을 불러오지 못했습니다.";}
       finally{
         if(ticket===generation&&!disposed){
           loadingOlder=false;badge.hidden=!cursor?false:true;
           if(retryOlder){const wait=retryOlder;retryOlder=0;badge.hidden=false;olderTimer=setTimeout(()=>void older(),Math.max(1000,wait));status();return;}
           chart.applyOptions({timeScale:{fixLeftEdge:!cursor}});
-          if(!cursor){badge.textContent="처음 봉까지 표시했습니다";setTimeout(()=>{if(!loadingOlder)badge.hidden=true;},1600);}
+          if(!cursor){badge.textContent="처음 봉까지 표시했습니다";badgeTimer=setTimeout(()=>{if(!loadingOlder)badge.hidden=true;},1600);}
           status();
           // Keep loading while the left edge is still near (fast flings, wide zoom).
           const r=chart.timeScale().getVisibleLogicalRange();
@@ -243,12 +247,13 @@ const priceChart = (() => {
     }
     /** Latest page, merged into the bars already shown; tail changes use update() so the view keeps its place. */
     async function refresh() {
+      if(disposed||switching||!visible)return;
       clearTimeout(timer);
       const ticket=generation, seq=++refreshSeq;
       try{
-        const result=await read(null,ticket);
+        const result=await read(null);
         // A newer refresh started while this one was in flight: its answer wins.
-        if(seq!==refreshSeq)return;
+        if(ticket!==generation||seq!==refreshSeq)return;
         page=result;failures=0;error="";
         const incoming=result.bars??[];
         const first=incoming[0]?.at;
@@ -274,7 +279,7 @@ const priceChart = (() => {
           const wasEmpty=!bars.length;
           bars=merge(bars,incoming);cursor??=result.nextBefore;chart.applyOptions({timeScale:{fixLeftEdge:!cursor&&!result.refreshAfterMs}});paint(!wasEmpty);
         }
-      }catch(e){if(!e.stale){error=e instanceof Error?e.message:"차트 데이터를 조회할 수 없습니다.";failures++;}}
+      }catch(e){if(ticket===generation&&seq===refreshSeq){error=e instanceof Error?e.message:"차트 데이터를 조회할 수 없습니다.";failures++;}}
       finally{if(ticket===generation&&seq===refreshSeq){status();schedule();}}
     }
     function schedule() {
@@ -286,42 +291,46 @@ const priceChart = (() => {
     }
     /** Switch interval, keeping the visible time window where the new interval has data. */
     async function select(next, first=false) {
-      if(!intervals[next])return;
+      if(disposed||!Object.hasOwn(intervals,next)||(!first&&next===interval&&!error))return;
       const ticket=++generation;
-      clearTimeout(timer);clearTimeout(olderTimer);retryOlder=0;
+      switching=true;
+      clearTimeout(timer);clearTimeout(olderTimer);clearTimeout(badgeTimer);retryOlder=0;
       const r=chart.timeScale().getVisibleLogicalRange();
       const span=r&&bars.length?{from:bars[Math.max(0,Math.ceil(r.from))]?.at,to:bars[Math.min(bars.length-1,Math.floor(r.to))]?.at}:null;
-      interval=next;error="";page=null;loadingOlder=false;
+      interval=next;error="";page=null;loadingOlder=false;cursor=null;kbd=null;failures=0;
+      priceEase.stop();volumeEase.stop();
+      badge.hidden=true;latest.hidden=true;
+      if(bars.length){bars=[];chart.clearCrosshairPosition();paint();}
       chart.applyOptions({timeScale:{timeVisible:!!minutes[interval]}});
       host.classList.add("pc-switching");status();
       try{
-        let result=await read(null,ticket), all=result.bars??[], c=result.nextBefore, pages=1;
+        // Paint the first page immediately. History is fetched only near the left edge.
+        const result=await read(null);
+        if(ticket!==generation)return;
         page=result;
-        // Fill back to the previous window's start (bounded), or at least ~240 bars so scrolling starts smooth.
-        while(c&&pages<8&&(all.length<240||(span?.from&&all[0]?.at>span.from))){
-          const more=await read(c,ticket);if(pending(more))break;
-          all=merge(all,more.bars??[]);c=more.nextBefore&&more.nextBefore!==c?more.nextBefore:null;pages++;
-        }
-        bars=all;cursor=c;failures=0;
+        bars=result.bars??[];cursor=result.nextBefore;
         chart.applyOptions({timeScale:{fixLeftEdge:!cursor&&!pending(result)}});
         paint(true);
+        if(!bars.length)return;
         const ts=chart.timeScale();
         const fromIndex=span?.from?bars.findIndex(b=>b.at>=span.from):-1, toIndex=span?.to?bars.findLastIndex(b=>b.at<=span.to):-1;
         // Same time window when it reads well; a window that would squeeze bars under ~4px keeps its end and the default spacing.
         const fitBars=Math.max(60,Math.round(canvasHost.clientWidth/9)), roomy=Math.max(fitBars,Math.round(canvasHost.clientWidth/4));
         if(!first&&fromIndex>=0&&toIndex-fromIndex>=24&&toIndex-fromIndex<=roomy)ts.setVisibleLogicalRange({from:fromIndex,to:toIndex});
         else if(!first&&toIndex>=fitBars)ts.setVisibleLogicalRange({from:toIndex-fitBars,to:toIndex});
-        else{const n=Math.min(bars.length,Math.max(60,Math.round(canvasHost.clientWidth/9)));ts.setVisibleLogicalRange({from:bars.length-n,to:bars.length-1+ts.options().rightOffset});}
+        else ts.setVisibleLogicalRange({from:bars.length-fitBars,to:bars.length-1+ts.options().rightOffset});
         fit(true);
-      }catch(e){if(!e.stale){
+      }catch(e){if(ticket===generation){
         error=e instanceof Error?e.message:"차트 데이터를 조회할 수 없습니다.";failures++;
         // The previous interval's bars must not mix with the new interval's on the retry.
         bars=[];cursor=null;page=null;paint(true);
       }}
       finally{
         if(ticket===generation){
-          requestAnimationFrame(()=>host.classList.remove("pc-switching"));
+          switching=false;
+          host.classList.remove("pc-switching");
           status();schedule();
+          if(cursor&&chart.timeScale().getVisibleLogicalRange()?.from<40)void older();
         }
       }
     }
@@ -336,8 +345,9 @@ const priceChart = (() => {
       chart.setCrosshairPosition(bars[k].close,times[k],candles);
       showLegend({time:times[k]});
     }
-    host.addEventListener("blur",()=>{kbd=null;legend.setAttribute("aria-live","off");chart.clearCrosshairPosition();showLegend(null);});
+    host.addEventListener("blur",()=>{kbd=null;legend.setAttribute("aria-live","off");chart.clearCrosshairPosition();showLegend(null);},{signal:events.signal});
     host.addEventListener("keydown",e=>{
+      if(switching||!bars.length)return;
       const ts=chart.timeScale();
       if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
         e.preventDefault();
@@ -349,7 +359,7 @@ const priceChart = (() => {
       else if(e.key==="Escape"&&kbd!=null){kbd=null;chart.clearCrosshairPosition();showLegend(null);}
       else if(e.key==="+"||e.key==="="||e.key==="-"){e.preventDefault();const s=ts.options().barSpacing;ts.applyOptions({barSpacing:Math.max(1.2,Math.min(40,s*(e.key==="-"?0.8:1.25)))});}
       else if(e.key==="End"||e.key==="Home"){e.preventDefault();if(e.key==="End")ts.scrollToRealTime();else ts.scrollToPosition(-bars.length,true);}
-    });
+    },{signal:events.signal});
     const resize=new ResizeObserver(resizePanes);resize.observe(canvasHost);
     void select(interval,true);
     return {
@@ -357,7 +367,13 @@ const priceChart = (() => {
       refresh,
       interval:()=>interval,
       active(value){const was=visible;visible=value;if(value&&!was&&(page||error))void refresh();else if(!value)clearTimeout(timer);},
-      dispose(){disposed=true;++generation;clearTimeout(timer);clearTimeout(olderTimer);priceEase.stop();volumeEase.stop();resize.disconnect();chart.remove();host.replaceChildren();},
+      dispose(){
+        if(disposed)return;
+        disposed=true;++generation;events.abort();
+        clearTimeout(timer);clearTimeout(olderTimer);clearTimeout(badgeTimer);
+        priceEase.stop();volumeEase.stop();resize.disconnect();chart.remove();
+        host.classList.remove("pc-switching");host.replaceChildren();
+      },
     };
   }
   return {intervals,minutes,create,timeOf,merge,average,window:window_,label};

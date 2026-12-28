@@ -60,10 +60,11 @@ const ontologyView = (() => {
   function identity(l){
     return l?fields({'상장명':l.name,'발행사':l.issuer?.name,'업종':l.sector?.name,'별칭':l.aliases?.join(', ')||'없음'}):text('해당 시점의 종목 연결을 확인할 수 없습니다.');
   }
-  function detail(d,q){
+  function detail(d,q,parent){
     const p=d.power,b=p?.basket,e=d.execution,o=d.outcome,u=d.market==='US'?' USD':' 원';
     const when=q.outcomeAsOf?time(q.outcomeAsOf).slice(0,19).replace(' ','T'):'';
-    return bar(back()+'<strong>'+esc([d.day,label(d.market),d.name||d.symbol||'시장 전체',label(d.kind),d.kind==='market_hold'?label(d.side):null].filter(Boolean).join(' · '))+'</strong>')+
+    return bar((parent?back():'')+'<strong>'+esc([d.day,label(d.market),d.name||d.symbol||'시장 전체',label(d.kind),d.kind==='market_hold'?label(d.side):null].filter(Boolean).join(' · '))+'</strong>')+
+      bar('<span>결과 기준 '+esc(time(d.outcomeAsOf))+'</span><strong id="ontoNewer" role="status"></strong>'+button('now','최신으로'))+
       bar(button('ask','이 판단에 질문',route(d.market,d.symbol||'',d.day)+' data-oref="'+esc(q.ref)+'" data-at="'+esc(d.outcomeAsOf||q.outcomeAsOf||'')+'"'))+
       '<blockquote>'+esc(d.reason||'기록된 근거를 확인할 수 없습니다.')+'</blockquote>'+
       fields({'판단 시각':time(d.decidedAt),'자료 기준':time(d.marketCutoff)+(d.cutoffExact?'':' · 추정'),'모델':d.model,'전략':d.strategy,'프롬프트':d.prompt,'전달 검증':label(d.delivery)})+
@@ -73,7 +74,7 @@ const ontologyView = (() => {
         '제안 수량':shares(d.proposed),'지정가':val(d.price,u),'검사 후':shares(d.allowed),'제한 사유':d.blocked?label(d.blocked):'기록 없음'})+
        (b?fields({'공동 예산':val(b.budgetUsd,' USD'),'적용 환율':val(b.exchangeRate,' 원'),'원화':val(b.cashKrw,' 원'),'달러':val(b.cashUsd,' USD'),'조회 시각':time(b.checkedAt)}):'')):'')+
       section('모델에 전달된 자료',text('전달 여부와 실제 인용은 별개입니다. 문서별 인용 여부는 확인되지 않습니다.')+docs(d.documents,true))+
-      bar('<label>결과 기준 시각 · KST<input id="ontoAsOf" type="datetime-local" step="1" value="'+esc(when)+'"></label>'+button('asof','시점 조회')+button('now','현재까지'))+
+      bar('<label>결과 기준 시각 · KST<input id="ontoAsOf" type="datetime-local" required step="1" value="'+esc(when)+'"></label>'+button('asof','시점 조회'))+
       section('주문 검사와 체결',text('결과 기준 '+time(d.outcomeAsOf))+fields({'주문 상태':label(e.status),'주문 수량':shares(e.quantity),
         [e.receipt===false?'관측 수량 · 접수 미확인':'누적 체결']:shares(e.filled),
         '마지막 관측':time(e.observedAt),'오너 지시':e.directed?'확인':'기록 없음'})+
@@ -99,45 +100,114 @@ const ontologyView = (() => {
     listing:['현재 종목 정보',d=>identity(d.listing)+section('최근 연결 자료',docs(d.editions,false))],
     edition:['문서 판본',edition],'ontology-health':['판단 기록 점검',health]
   };
-  async function show(view,query={},parent=null) {
-    if(!enabled(snapshot))return;
-    const ctx={kind:'ontology',view,query,parent},gen=epoch,[title,render]=pages[view];
-    const display=html=>dialog(title,'<div class="onto">'+html+'</div>',ctx);
-    const current=()=>dialogContext===ctx&&epoch===gen&&enabled(snapshot)&&byId('detail').open;
-    display(text('기록을 조회하고 있습니다…'));
-    byId('detail').scrollTop=0;
+  const decisionKey = /^decision:plan-(KR|US)-(\d{4}-\d{2}-\d{2}):(S[1-9]\d{0,6}|market-buy|market-sell)$/;
+  const validTime = at => typeof at==='string' && /(Z|[+-]\d\d:\d\d)$/.test(at) && Number.isFinite(Date.parse(at));
+  const current = ctx => dialogContext===ctx && epoch===ctx.gen && enabled(snapshot) &&
+    snapshot.mode===ctx.mode && byId('detail').open;
+  const display = (ctx,html) => dialog(pages[ctx.view][0],'<div class="onto">'+html+'</div>',ctx);
+  function failure(ctx,status){
+    ctx.anchor=null;
+    ctx.checkedAt=null;
+    const message={
+      400:'판단 참조와 결과 기준 시각을 확인하세요.',
+      401:'로그인 세션이 만료되었습니다. 다시 로그인하세요.',
+      403:'열람 권한이 없거나 자료 제공이 철회되었습니다.',
+      404:'해당 시점의 근거를 확인할 수 없습니다.',
+      409:'요청한 회차와 원본이 일치하지 않습니다. 해당 판단을 다시 선택하세요.',
+      503:'판단 근거 연결이 지연되고 있습니다. 잠시 후 다시 조회하세요.'
+    }[status] || '기록을 조회하지 못했습니다. 연결 상태를 확인하세요.';
+    const privateError=status===401||status===403;
+    ctx.retry=!privateError && ![400,404,409].includes(status);
+    display(ctx,text(message)+(!privateError && ctx.parent?back():'')+(ctx.retry?button('retry','다시 조회'):''));
+  }
+  // Validate the server's decision and cutoff before allowing a handoff to AX.
+  // A missing or stale reference must never fall back to the latest decision.
+  async function load(ctx,verify=false){
+    const {view,query}=ctx;
+    const key=view==='decision' && decisionKey.exec(query.ref);
+    if(view==='decision' && (!key || (query.outcomeAsOf!=null && !validTime(query.outcomeAsOf))))return failure(ctx,400);
     try{
       const params=new URLSearchParams(Object.entries(query).filter(([,x])=>x!=null&&x!==''));
       const data=await request('/api/semantic/'+view+(params.size?'?'+params:''));
-      if(!current())return;
+      if(!current(ctx))return;
+      if(view==='decision'){
+        if(data.ref!==query.ref || data.market!==key[1] || data.day!==key[2] || !validTime(data.outcomeAsOf) ||
+          (query.outcomeAsOf && Date.parse(query.outcomeAsOf)!==Date.parse(data.outcomeAsOf)) ||
+          data.delivery==='mismatch')return failure(ctx,409);
+        if(data.delivery==='restricted' || (verify && ctx.verified && data.delivery!=='verified'))return failure(ctx,403);
+        ctx.verified=data.delivery==='verified';
+        ctx.query={...query,outcomeAsOf:data.outcomeAsOf};
+        if(!verify)ctx.anchor={market:data.market,day:data.day,symbol:data.symbol||'',side:data.side,
+          candidateId:data.candidateId,order:data.execution.order,unlinked:data.execution.status==='unlinked'};
+      }
+      if(view==='edition' && data.ref!==query.ref)return failure(ctx,409);
       if(view==='decisions')ctx.query={...query,day:data.day};
-      display(render(data,ctx.query));
+      if(view==='decision'||view==='edition')ctx.checkedAt=Date.now();
+      if(verify)return;
+      display(ctx,pages[view][1](data,ctx.query,ctx.parent));
+      if(ctx.anchor)notifyLater(ctx,snapshot);
     }catch(err){
-      if(current())display((parent?back():'')+text(err.message)+button('retry','다시 조회')+
-        (view==='decisions'?button('open','최근 기록',route(query.market)):''));
+      if(current(ctx))failure(ctx,err.status);
     }
   }
+  function notifyLater(ctx,s){
+    const a=ctx.anchor;
+    if(!a?.candidateId || a.unlinked)return;
+    const o=s.orders?.find(x=>x.market===a.market && x.tradingDate===a.day && x.symbol===a.symbol &&
+      x.side===a.side && x.origin==='strategy' && x.source==='preopen' && x.candidateId===a.candidateId &&
+      (!a.order || 'order:'+x.id===a.order));
+    const at=Date.parse(o?.updatedAt);
+    if(!(at>(ctx.newest ?? Date.parse(ctx.query.outcomeAsOf))))return;
+    ctx.newest=at;
+    byId('ontoNewer').textContent='이후 주문 기록 있음 · '+time(o.updatedAt);
+  }
+  // News permissions can change without a new fill. Recheck only the displayed
+  // revision on a regular snapshot, never on every quote or at a later cutoff.
+  async function received(s){
+    const ctx=dialogContext;
+    if(ctx?.kind!=='ontology' || !byId('detail').open)return;
+    if(!enabled(s) || ctx.mode!==s.mode || ctx.gen!==epoch){
+      dialogContext=null;
+      byId('dialogBody').replaceChildren();
+      byId('detail').close();
+      return;
+    }
+    if(ctx.anchor)notifyLater(ctx,s);
+    if(ctx.checkedAt!=null && Date.now()-ctx.checkedAt>=30000){
+      ctx.checkedAt=null;
+      await load(ctx,true);
+    }
+  }
+  async function show(view,query={},parent=null) {
+    if(!enabled(snapshot))return;
+    const ctx={kind:'ontology',view,query,parent,gen:epoch,mode:snapshot.mode};
+    display(ctx,text('기록을 조회하고 있습니다…'));
+    byId('detail').scrollTop=0;
+    return load(ctx);
+  }
+  const decision=(ref,asOf)=>show('decision',{ref,outcomeAsOf:asOf});
   const open=({market='KR',symbol='',day=''}={})=>show('decisions',{market,symbol,day});
   document.addEventListener('click',e=>{
     const a=e.target.closest('[data-onto]');
     if(!a||!enabled(snapshot))return;
     const {onto,om:market,os:symbol,od:day,oref:ref}=a.dataset;
     if(onto==='open')return open({market,symbol,day});
-    if(onto==='evaluated'&&ref&&a.dataset.at)return show('decision',{ref,outcomeAsOf:a.dataset.at});
+    if(onto==='evaluated'&&ref&&a.dataset.at)return decision(ref,a.dataset.at);
     if(onto==='listing')return show('listing',{market,symbol});
     if(onto==='health')return show('ontology-health');
     const c=dialogContext;
-    if(c?.kind!=='ontology'||!byId('detail').open)return;
+    if(c?.kind!=='ontology'||!current(c))return;
     const q=c.query;
-    if(onto==='ask'&&c.view==='decision'&&q.ref===ref){
+    if(onto==='ask'&&c.view==='decision'&&c.anchor&&q.ref===ref){
+      const {market,symbol,day}=c.anchor;
       byId('detail').close();
-      return chatView.askDecision({market,symbol,day,decision:ref,asOf:a.dataset.at});
+      return chatView.askDecision({market,symbol,day,decision:ref,asOf:q.outcomeAsOf});
     }
-    if(onto==='retry')return show(c.view,q,c.parent);
+    if(onto==='retry'&&c.retry)return show(c.view,q,c.parent);
     if(onto==='back'&&c.parent)return show(c.parent.view,c.parent.query,c.parent.parent);
     if(onto==='pick')return show('decision',{ref},c);
     if(onto==='edition')return show('edition',{ref,decision:c.view==='decision'?q.ref:null},c);
-    if(onto==='asof'||onto==='now'){
+    if((onto==='asof'||onto==='now')&&c.anchor){
       const el=byId('ontoAsOf');
       if(onto==='asof'&&!el.reportValidity())return;
       const at=onto==='asof'&&el.value?new Date(el.value+'+09:00'):null;
@@ -149,7 +219,7 @@ const ontologyView = (() => {
       day:onto==='latest'?'':byId('ontoDate').value,symbol:byId('ontoSymbol').value.trim().toUpperCase(),stage:byId('ontoStage').value});
   });
   return {
-    open,
+    open,decision,received,
     home:s=>enabled(s)?bar('<strong>판단 추적</strong><span>후보 선별부터 주문·체결과 성과까지</span>'+button('open','국내',route('KR'))+button('open','미국',route('US'))):'',
     stock:(s,m,sym)=>enabled(s)?quick(m,sym)+button('listing','종목 연결 자료',route(m,sym)):'',
     evaluation:(r,asOf)=>!enabled(snapshot)?'':snapshot.mode==='paper'&&r.decisionRef&&asOf?

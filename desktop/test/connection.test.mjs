@@ -91,7 +91,7 @@ test("authenticates websocket in first message and coalesces snapshot reloads", 
   let socket;
   const sent = [],
     calls = [],
-    updates = [];
+    updates = [], states = [];
   class Socket {
     constructor(url) {
       this.url = url;
@@ -120,7 +120,7 @@ test("authenticates websocket in first message and coalesces snapshot reloads", 
   const stream = watch(
     { base: "https://home.example", token: "only-in-header" },
     (s) => updates.push(s),
-    () => {},
+    (value) => states.push(value),
     (e) => assert.fail(e.message),
   );
   try {
@@ -134,9 +134,17 @@ test("authenticates websocket in first message and coalesces snapshot reloads", 
     calls[0].resolve(Response.json({ asOf: 1 }));
     await new Promise((r) => setImmediate(r));
     assert.equal(calls.length, 2);
+    assert.deepEqual(states, ["연결 중"]);
     calls[1].resolve(Response.json({ asOf: 2 }));
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(updates, [{ asOf: 1 }, { asOf: 2 }]);
+    assert.equal(states.at(-1), "변경 구독");
+    socket.onmessage({data:JSON.stringify({type:"changed"})});
+    socket.close();
+    assert.equal(states.at(-1), "재접속 중");
+    calls[2].resolve(Response.json({asOf:3}));
+    await new Promise(r=>setImmediate(r));
+    assert.equal(states.at(-1), "재접속 중");
   } finally {
     stream.close();
   }

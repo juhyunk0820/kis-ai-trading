@@ -41,17 +41,18 @@ export function GraphComparison(access:Access){
   </Box>;
 }
 
-export function GraphRead(props:Access&{anchor?:Anchor}){
+type GraphProps=Access&{anchor?:Anchor;draft?:import('./graph-text').DeskDraft;preview?:boolean;onRelease?:()=>void};
+export function GraphRead(props:GraphProps){
   const {session,anchor}=props;
   const previous=useRef({token:session.token,rev:0});
   if(previous.current.token!==session.token)previous.current={token:session.token,rev:previous.current.rev+1};
-  return <GraphForm key={JSON.stringify([session.base,previous.current.rev,anchor])} {...props}/>;
+  return <GraphForm key={JSON.stringify([session.base,previous.current.rev,anchor,props.draft,props.preview])} {...props}/>;
 }
 
-function GraphForm({session,onExpired,anchor}:Access&{anchor?:Anchor}){
+function GraphForm({session,onExpired,anchor,draft,onRelease,preview:initialPreview}:GraphProps){
   const {cap,error,reload}=useAvailability({session,onExpired});
-  const [form,edit]=useState<Inputs>({market:anchor?.market??'KR',kind:'graph',day:'',symbol:'',asOf:'',
-    question:anchor?'이 판단의 근거와 주문 체결 결과를 알려줘.':'',useModel:false,semantic:false});
+  const [form,edit]=useState<Inputs>({market:anchor?.market??draft?.market??'KR',kind:draft&&initialPreview?'trade_review':'graph',day:'',symbol:'',asOf:'',
+    question:anchor||draft?'선택한 기록의 판단 근거와 주문 접수 및 누적 체결 결과를 알려줘.':'',useModel:false,semantic:false});
   const [result,show]=useState<Result>(),[detail,inspect]=useState<Fact>();
   const [choices,suggest]=useState<string[]>([]),[notice,notify]=useState(''),[busy,loading]=useState(false);
   const generation=useRef(0),active=useRef(false),ticket=useRef<Ticket|undefined>(undefined);
@@ -78,7 +79,7 @@ function GraphForm({session,onExpired,anchor}:Access&{anchor?:Anchor}){
     active.current=true;loading(true);inspect(undefined);notify('');suggest([]);
     if(!factId)show(undefined);
     try{
-      const job=factId?result?.ticket:ticket.current??graphRequest(form,cap,makeId(),anchor);
+      const job=factId?result?.ticket:ticket.current??graphRequest(form,cap,makeId(),anchor,draft);
       if(!job||factId&&!result)return;
       ticket.current=job;
       const body=factId?{...job.body,recheck:true}:job.body;
@@ -113,14 +114,17 @@ function GraphForm({session,onExpired,anchor}:Access&{anchor?:Anchor}){
     <Text style={s.note}>{label}</Text><TextInput style={s.input} accessibilityLabel={label}
       placeholderTextColor={theme.muted} value={form[key]} maxLength={max} placeholder={hint} onChangeText={v=>change({[key]:v})}/>
   </View>;
-  const semantic=cap.embedding&&!anchor&&!form.symbol.trim()&&!!form.question.trim();
+  const semantic=cap.embedding&&!anchor&&!draft&&!form.symbol.trim()&&!!form.question.trim();
   return <View style={s.stack}>
     <Box title={anchor?'이 판단에 질문':'근거 추적 · 오너 전용'}>
-      {!anchor&&<View style={s.row}>{formats.map(([key,name])=>
+      {!anchor&&<View style={s.row}>{formats.filter(([key])=>!draft||key==='graph'||key==='trade_review').map(([key,name])=>
         <Button key={key} secondary={form.kind!==key} selected={form.kind===key} disabled={key==='graph'?!cap.read:!cap.preview}
-          onPress={()=>change({kind:key,useModel:false,semantic:false,question:'',symbol:''})}>{key==='graph'?name:name+' 미리보기'}</Button>)}</View>}
+          onPress={()=>change({kind:key,useModel:false,semantic:false,question:draft?form.question:'',symbol:''})}>{key==='graph'?name:name+' 미리보기'}</Button>)}</View>}
       <Text style={s.note}>{preview?'미발행 · 보관함과 Lab에 게시하지 않습니다.':'읽기 전용 · 주문과 설정 변경을 실행하지 않습니다.'}</Text>
-      {anchor?<Text style={s.accent}>{anchor.day} · {anchor.market} · {when(anchor.asOf)}</Text>:<>
+      {anchor?<Text style={s.accent}>{anchor.day} · {anchor.market} · {when(anchor.asOf)}</Text>:draft?<View style={s.row}>
+        <Text selectable style={s.accent}>{[draft.day,draft.market,draft.symbol,draft.decision,draft.asOf?when(draft.asOf):'최신 관측'].filter(Boolean).join(' · ')}</Text>
+        {onRelease&&<Button secondary onPress={onRelease}>연결 해제</Button>}
+      </View>:<>
         <View style={s.row}>{(['KR','US'] as const).map(m=><Button key={m} selected={form.market===m}
           secondary={form.market!==m} onPress={()=>change({market:m,symbol:'',day:''})}>{m==='KR'?'국내':'미국'}</Button>)}
           <Text style={s.note}>입력을 비우면 현재 시각과 현지 날짜를 사용합니다.</Text>
@@ -145,7 +149,7 @@ function GraphForm({session,onExpired,anchor}:Access&{anchor?:Anchor}){
           {busy?'근거 확인 중…':preview?'미리보기 열기':'근거 조회'}</Button>
         {!!result&&<Button secondary onPress={clear}>결과 닫기</Button>}
         {!!notice&&<Text style={s.warn} accessibilityRole="alert">{notice}</Text>}
-        {!anchor&&choices.map(code=><Button key={code} secondary onPress={()=>change({symbol:code})}>{code+' 선택'}</Button>)}
+        {!anchor&&!draft&&choices.map(code=><Button key={code} secondary onPress={()=>change({symbol:code})}>{code+' 선택'}</Button>)}
       </View>
     </Box>
     {result&&<Box title={result.reply.day+' · '+(result.reply.market==='KR'?'국내':'미국')+(result.reply.preview?' · 미발행':' · 조회 결과')}>

@@ -118,13 +118,14 @@ export function ReleaseNotices({ server, update, busy }: {
     {notices.map(n => <View key={n.version} style={s.release}>
       <View style={s.row}>
         <Text selectable style={s.version}>v{n.version}</Text>
-        <Text style={s.meta}>{releaseKind(n.version)}</Text>
+        <Text style={s.meta}>{n.tags?.join(" · ") || releaseKind(n.version)}</Text>
         {n.version === installed.version && <Text style={s.installed}>설치됨</Text>}
         <Text style={[s.meta, s.date]}>{n.date}</Text>
       </View>
       <Text accessibilityRole="header" selectable style={s.title}>{n.title}</Text>
+      {n.summary ? <Text selectable style={s.body}>{n.summary}</Text> : null}
       {n.changes.map((line, i) => <View key={i} style={s.change}>
-        <Text style={s.bullet}>•</Text><Text selectable style={[s.body, s.copy]}>{line}</Text>
+        <Text style={s.bullet}>{n.changeTags?.[i] ? "["+n.changeTags[i]+"]" : "•"}</Text><Text selectable style={[s.body, s.copy]}>{line}</Text>
       </View>)}
     </View>)}
   </View>;

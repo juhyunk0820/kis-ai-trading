@@ -167,7 +167,8 @@ export async function readAutomationStatus(c: pg.PoolClient, controls:Controls, 
   const day=scan&&scan.day===sessions.US.nextOpen?.slice(0,10)&&marketClock('US',now).phase==='post'
     ? scan.day : sessions.US.day;
   const review=state.find(s=>s.key==='plan-US-'+day)?.value?.powerReview;
-  return {permission,heartbeat,...(controls.mode==='paper'?{usBuyingPower:powerPanel(scan,day,review,now,{
+  const workerDelayed = controls.mode!=='fixture' && !!worker?.updatedAt && +now-+new Date(worker.updatedAt)>3*60_000;
+  return {permission,heartbeat,workerDelayed,...(controls.mode==='paper'?{usBuyingPower:powerPanel(scan,day,review,now,{
     cashKrw:balance?.cash?.KRW??null,cashUsd:balance?.cash?.USD??null,exchangeRate:balance?.exchangeRateUsdKrw??null,
   })}:{}),markets:markets.map(m => {
     const row = facts.rows.find(r=>r.market===m)!;

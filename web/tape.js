@@ -142,5 +142,47 @@ const tapeView = (() => {
     navigate("markets");
     marketView.show(el.dataset.tapeMarket, el.dataset.tapeSymbol);
   });
-  return { draw, section, renderSection };
+  // Only points actually observed on this trading day. A single snapshot
+  // cannot describe an intraday trend, and does not produce a chart.
+  const observations=new Map();
+  function indices(tape) {
+    const list=(tape?.items||[]).filter(item=>item.kind==="index");
+    if(!list.length)return note("주요 지수 수신 대기");
+    return list.map(item=>{
+      const day=item.sourceDay;
+      const series=observations.get(key(item));
+      const points=day && series?.day===day ? series.points : [];
+      const time=Date.parse(item.sourceTime || item.asOf);
+      if(day && Number.isFinite(item.price) && time>(points.at(-1)?.time??0)) {
+        points.push({time,value:item.price});
+        if(points.length>80)points.shift();
+        observations.set(key(item),{day,points});
+      }
+      let spark="";
+      if(points.length>=2) {
+        const values=points.map(p=>p.value), low=Math.min(...values), high=Math.max(...values);
+        const line=values.map((v,i)=>[64*i/(values.length-1),high===low?12:22-20*(v-low)/(high-low)].join(",")).join(" ");
+        spark='<svg viewBox="0 0 64 24" role="img" aria-label="오늘 수신한 최근 '+points.length+'건의 순서별 추이"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="'+line+'"/></svg>';
+      }
+      return '<div class="ds-index '+tone(item.changePct)+'" title="'+esc(details(item).join(" · "))+'">'+
+        '<span>'+esc(item.name)+'</span>'+spark+'<strong>'+esc(item.price==null?"—":price(item))+'</strong>'+
+        '<b>'+esc(change(item.changePct))+'</b><small>'+esc(status(item))+'</small></div>';
+    }).join("");
+  }
+  function reset() {
+    observations.clear();
+    // Logout removes both DOM trees. Do not reuse their cached markup on a
+    // new session with the same index and symbol keys.
+    const el=byId("tape"), r=el._ring;
+    el._tapeKeys=el._run="";
+    if(r){
+      if(r.first) r.watch?.unobserve(r.first);
+      r.first=null;
+      r.width=r.offset=0;
+      r.held=false;
+    }
+    byId("marketIndices")._markup="";
+    byId("marketStrip").open=false;
+  }
+  return { draw, section, renderSection, indices, reset };
 })();

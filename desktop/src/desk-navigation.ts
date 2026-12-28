@@ -1,4 +1,4 @@
-import { groups, ownerIds, selectFocus, type Focus } from "../../web/desk-core.js";
+import { groups, integratedTabs, ownerIds, selectFocus, type Focus } from "../../web/desk-core.js";
 import { deskRows } from "../../web/desk-model.js";
 import type { Candidate, Holding, Order, Snapshot } from "./connection";
 import type { EvaluationFilter } from "./evaluation-text";
@@ -20,12 +20,46 @@ export const menuGroups: ReadonlyArray<readonly [string, readonly Page[]]> = gro
 );
 export const groupOfPage = (page: Page) => menuGroups.find(([, items]) => items.includes(page))?.[0];
 
+// Extra destinations are alternate views of the same native page. Use the
+// shared visibility rules before mounting the page or accepting a deep link.
+const aliases = {
+  judgments: "AI 판단 평가", statements: "AI 판단 평가", aiPerformance: "AI 판단 평가",
+  compare: "포트폴리오", profitCalendar: "포트폴리오",
+  reports: "AX·보고서", evidence: "AX·보고서", preview: "AX·보고서",
+} as const satisfies Record<string, Page>;
+export type Destination = typeof pageKey[Page] | keyof typeof aliases;
+const titles: Partial<Record<Destination,string>> = {
+  judgments:"판단 추적", evaluations:"성과 집계", statements:"일별 명세", aiPerformance:"AI 성과",
+  portfolio:"성과 분석", compare:"종목 비교", profitCalendar:"손익 캘린더",
+  ax:"대화", reports:"보고서 보관함", evidence:"근거 추적", preview:"보고서 미리보기",
+};
+export function nativeTabs(owner:boolean, mode:string) {
+  return integratedTabs(owner,mode).map(([group,keys],index) => ({
+    group, index,
+    tabs:keys.flatMap(key => {
+      const page = byId.get(key) ?? aliases[key as keyof typeof aliases];
+      if (!page) return [];
+      const id = key as Destination;
+      return [{id,page,title:titles[id] ?? page}];
+    }),
+  })).filter(route => route.tabs.length > 0);
+}
+export function chatDestination(tab:Visit["axTab"], preview:boolean):Destination {
+  return tab === "reports" ? "reports" : tab === "graph" ? preview ? "preview" : "evidence" : "ax";
+}
+export const orderSources = ["전체","장전 AI","채택 전략","직접 시그널","AX 대화","기타"] as const;
+export type OrderSource = typeof orderSources[number];
+export function orderSource(order:Order):OrderSource {
+  return order.origin === "owner_chat" ? "AX 대화" : order.origin === "signal" ? "직접 시그널" :
+    order.source === "adopted" ? "채택 전략" : order.source === "preopen" ? "장전 AI" : "기타";
+}
+
 // This history is local to a signed-in dashboard. Never remember a password,
 // approval, graph response or an instruction to submit an order.
 export type Visit = {
   page: Page; focus: Focus | null; y: number; expanded: boolean;
   evaluation: EvaluationFilter; axTab: "chat" | "reports" | "graph"; preview: boolean;
-  legacyId?: string; list?: DeskList;
+  legacyId?: string; list?: DeskList; destination?: Destination; source?:OrderSource;
 };
 export function remember(history: readonly Visit[], current: Visit, next: Page, displayedRow?:Focus) {
   if (current.page === next) return history;

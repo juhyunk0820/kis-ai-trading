@@ -51,7 +51,7 @@ export function GraphRead(props:GraphProps){
 
 function GraphForm({session,onExpired,anchor,draft,onRelease,preview:initialPreview}:GraphProps){
   const {cap,error,reload}=useAvailability({session,onExpired});
-  const [form,edit]=useState<Inputs>({market:anchor?.market??draft?.market??'KR',kind:draft&&initialPreview?'trade_review':'graph',day:'',symbol:'',asOf:'',
+  const [form,edit]=useState<Inputs>({market:anchor?.market??draft?.market??'KR',kind:initialPreview?'trade_review':'graph',day:'',symbol:'',asOf:'',
     question:anchor||draft?'선택한 기록의 판단 근거와 주문 접수 및 누적 체결 결과를 알려줘.':'',useModel:false,semantic:false});
   const [result,show]=useState<Result>(),[detail,inspect]=useState<Fact>();
   const [choices,suggest]=useState<string[]>([]),[notice,notify]=useState(''),[busy,loading]=useState(false);
@@ -117,7 +117,8 @@ function GraphForm({session,onExpired,anchor,draft,onRelease,preview:initialPrev
   const semantic=cap.embedding&&!anchor&&!draft&&!form.symbol.trim()&&!!form.question.trim();
   return <View style={s.stack}>
     <Box title={anchor?'이 판단에 질문':'근거 추적 · 오너 전용'}>
-      {!anchor&&<View style={s.row}>{formats.filter(([key])=>!draft||key==='graph'||key==='trade_review').map(([key,name])=>
+      {!anchor&&initialPreview!==false&&<View style={s.row}>{formats.filter(([key])=>
+        (initialPreview!==true||key!=='graph')&&(!draft||key==='graph'||key==='trade_review')).map(([key,name])=>
         <Button key={key} secondary={form.kind!==key} selected={form.kind===key} disabled={key==='graph'?!cap.read:!cap.preview}
           onPress={()=>change({kind:key,useModel:false,semantic:false,question:draft?form.question:'',symbol:''})}>{key==='graph'?name:name+' 미리보기'}</Button>)}</View>}
       <Text style={s.note}>{preview?'미발행 · 보관함과 Lab에 게시하지 않습니다.':'읽기 전용 · 주문과 설정 변경을 실행하지 않습니다.'}</Text>

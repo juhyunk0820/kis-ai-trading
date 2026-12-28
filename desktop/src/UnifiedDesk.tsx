@@ -12,7 +12,8 @@ import {theme} from "./theme";
 
 type Context = {data:Snapshot;session:Session;focus:Focus|null;onOpen:DeskOpen;onExpired:()=>void};
 type Props = Context & {compact:boolean;onFocus:(f:Focus)=>void;powerAction?:{busy:boolean;onCheck:()=>void}} &
-  ({checksOnly:true}|{checksOnly?:false;list?:DeskList;onList:(v:DeskList)=>void;onRowOpen:DeskOpen});
+  ({checksOnly:true}|{checksOnly?:false;list?:DeskList;onList:(v:DeskList)=>void;onRowOpen:DeskOpen;
+    overview:React.ReactNode;summary:React.ReactNode;stackCards:boolean});
 type HomeProps = Extract<Props,{checksOnly?:false}>;
 const colors={mint:theme.mint,blue:"#a2c8ff",warn:theme.focus,muted:theme.muted};
 const marketName=(market:string)=>market==="KR"?"국내":"미국";
@@ -60,21 +61,34 @@ function Flow({market:m,ctx,list}:{market:DeskSession;ctx:HomeProps;list:DeskLis
   const step=selectedStep(m,list.step),f={market:m.market,day:m.day};
   const stepTarget=step?.key==="selection"?"전략 설정":step?.key==="model"?"AI 판단 평가":
     step?.key==="power"?"운영 점검":step?.key==="order"||step?.key==="fill"?"거래 일지":null;
+  const order=ctx.data.orders.find(o=>o.market===m.market&&o.tradingDate===m.day&&o.source==="preopen"&&o.origin!=="owner_chat"&&o.origin!=="signal");
+  const selectedOrder=order && deskRows(ctx.data,m.market,m.day).find(r=>r.orderId===order.id&&r.symbol===order.symbol);
   return <Box title="장전 AI 자동매매">
-    <Text style={s.note}>{m.phase} · AX 지시 제외</Text>
-    <View style={s.buttons}>{m.progress?.steps.map((v,i)=>
+    <View style={s.buttons}>
+      {ctx.data.automation?.markets.map(item=><Button key={item.market} selected={m===item} secondary={m!==item}
+        onPress={()=>ctx.onFocus({market:item.market,day:item.day})}>{marketName(item.market)}</Button>)}
+      <Text style={s.note}>{m.day} {m.market==="US"?"ET":"KST"} · {m.phase}</Text>
+    </View>
+    <View style={s.stages}>{m.progress?.steps.map((v,i)=>
       <Pressable key={v.key} accessibilityRole="button" accessibilityState={{selected:step===v}} onPress={()=>ctx.onList({...list,step:v.key})}
-        style={({pressed})=>[s.step,step===v&&s.selected,pressed&&s.pressed]}>
-        <Text style={s.note}>{i+1} · {v.label}</Text>
-        <Text style={[s.bold,ctx.compact&&s.compactStatus,{color:v.tone==="attention"?theme.danger:v.tone==="held"?theme.focus:
+        style={({pressed})=>[s.step,pressed&&s.pressed]}>
+        <Text style={[s.counter,step===v&&s.activeCounter]}>{i+1}</Text>
+        <Text style={s.stageName}>{v.label}</Text>
+        <Text style={[s.bold,s.compactStatus,{color:v.tone==="attention"?theme.danger:v.tone==="held"?theme.focus:
           v.tone==="waiting"?theme.muted:theme.mint}]}>{v.status}</Text>
       </Pressable>)}</View>
+    <View style={s.progress}>
     <Text style={s.bold}>{m.progress?.headline||m.decision}</Text>
     {step?<View style={s.buttons}>
       <Text selectable style={[s.body,s.fill]}>{step.label} · {step.detail||step.status}{step.at?" · "+time(step.at):""}</Text>
       {stepTarget&&ctx.data.canManageStrategy&&<Button secondary onPress={()=>ctx.onOpen(stepTarget,f)}>{stepTarget}</Button>}
     </View>:<Text style={s.body}>선정 {m.candidates}종목 · 접수 {m.accepted}건 · 매수 체결 {amount(m.buyShares)} · 매도 체결 {amount(m.sellShares)}</Text>}
-    <Text style={s.note}>{m.schedule}</Text>
+    </View>
+    <Text style={s.note}>AX 지시 제외 · {m.schedule}</Text>
+    <View style={s.buttons}>
+      {ctx.data.canManageStrategy===true&&<Button secondary onPress={()=>ctx.onOpen("AI 판단 평가",f)}>판단 근거 보기</Button>}
+      {selectedOrder&&<Button onPress={()=>ctx.onRowOpen("거래 일지",rowFocus(selectedOrder))}>최근 AI 주문 상세</Button>}
+    </View>
   </Box>;
 }
 
@@ -137,6 +151,7 @@ function Detail({ctx,row:r,marketView=false}:{ctx:Context;row:DeskRow;marketView
       {!marketView&&!!r.symbol&&<Button onPress={()=>onOpen("시장·후보",f)}>종목 분석</Button>}
       {r.orderId&&<Button secondary onPress={()=>onOpen("거래 일지",f)}>주문·체결 보기</Button>}
       {!!r.symbol&&<Button secondary onPress={()=>onOpen("보유 자산",f)}>보유 자산</Button>}
+      {!!r.symbol&&<Button secondary onPress={()=>onOpen("포트폴리오",f)}>종목 성과</Button>}
       {canReadPlan(data)&&<>
         <Button secondary onPress={()=>onOpen("AX·보고서",f)}>AX에 질문</Button>
         <Button secondary onPress={()=>onOpen("AX·보고서",f,true)}>보고서 미리보기</Button>
@@ -162,6 +177,7 @@ export function MarketAnalysis(ctx:Context & {focus:Focus;onFocus:(f:Focus)=>voi
         {items.map(v=><Button secondary key={v.key} onPress={()=>ctx.onFocus(rowFocus(v))}>
           {[v.origin,direction(v),v.status,v.orderId||v.candidateId].filter(Boolean).join(" · ")}</Button>)}
         <Button secondary onPress={()=>onOpen("보유 자산",stock)}>보유 자산</Button>
+        <Button secondary onPress={()=>onOpen("포트폴리오",stock)}>종목 성과</Button>
         {canReadPlan(data)&&<>
           <Button secondary onPress={()=>onOpen("AX·보고서",stock)}>AX에 질문</Button>
           <Button secondary onPress={()=>onOpen("AX·보고서",stock,true)}>보고서 미리보기</Button>
@@ -182,7 +198,6 @@ function DayDesk({ctx,market:m}:{ctx:HomeProps;market:DeskSession}){
     <Detail key={selected.key} ctx={{...ctx,onOpen:ctx.onRowOpen}} row={selected}/>
   </Box>:null;
   return <View style={s.stack}>
-    <Flow market={m} ctx={ctx} list={list}/>
     <View style={ctx.compact?s.stack:s.split}>
       <View style={ctx.compact?undefined:s.fill}>
         <Box title={"종목별 운용 현황 · "+visible.length}>
@@ -215,26 +230,33 @@ export function UnifiedDesk(ctx:Props){
   const {data,focus,checksOnly}=ctx;
   const active=activeMarket(data,focus);
   if(checksOnly)return <View style={s.stack}><Checks {...ctx}/></View>;
-  if(!active)return <Text style={s.note}>시장별 운용 기록을 기다리고 있습니다.</Text>;
   return <View style={s.stack}>
-    <View style={s.buttons}>
-      {data.automation?.markets.map(m=><Button key={m.market} selected={active===m} secondary={active!==m}
-        onPress={()=>ctx.onFocus({market:m.market,day:m.day})}>{marketName(m.market)+" · "+m.phase}</Button>)}
-      <Text style={s.note}>{active.day} {active.market==="US"?"ET":"KST"}</Text>
+    <View style={ctx.stackCards?s.stack:s.split}>
+      <View style={ctx.stackCards?undefined:s.fill}>{ctx.overview}</View>
+      <View style={ctx.stackCards?undefined:s.fill}>
+        {active?<Flow market={active} ctx={ctx} list={listForDay(active,ctx.list)}/>:
+          <Text style={s.note}>시장별 운용 기록을 기다리고 있습니다.</Text>}
+      </View>
     </View>
     <Checks {...ctx}/>
-    <DayDesk key={active.market+"/"+active.day} market={active} ctx={ctx}/>
+    {ctx.summary}
+    {active&&<DayDesk key={active.market+"/"+active.day} market={active} ctx={ctx}/>}
   </View>;
 }
 
 const s=StyleSheet.create({
-  stack:{gap:10},buttons:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},
+  stack:{gap:16},buttons:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},
   fill:{flex:1,minWidth:0},split:{flexDirection:"row",alignItems:"flex-start",gap:14},right:{width:"34%",minWidth:310},
   alert:{flexDirection:"row",alignItems:"center",gap:12,padding:14,borderWidth:1,borderColor:theme.focus,
     borderRadius:10,backgroundColor:theme.caution},
   line:{flexDirection:"row",alignItems:"center",gap:10,borderRadius:7,borderWidth:1,borderColor:theme.border,padding:11},
-  step:{minWidth:106,flex:1,padding:10,gap:6,borderWidth:1,borderRadius:7,borderColor:theme.border,backgroundColor:theme.field},
-  compactStatus:{fontSize:13,lineHeight:20},
+  stages:{flexDirection:"row",alignItems:"flex-start",flexWrap:"wrap",gap:6,paddingVertical:7},
+  step:{minWidth:62,flex:1,alignItems:"center",gap:5},
+  counter:{width:29,height:29,lineHeight:28,textAlign:"center",borderRadius:15,fontSize:14,fontWeight:"700",color:theme.mint,backgroundColor:theme.selected},
+  activeCounter:{color:theme.nav,backgroundColor:theme.mint},
+  stageName:{fontSize:13,color:theme.text,textAlign:"center",fontWeight:"600"},
+  compactStatus:{fontSize:12,lineHeight:17,textAlign:"center"},
+  progress:{backgroundColor:theme.panel2,borderRadius:10,padding:13,gap:8},
   selected:{backgroundColor:theme.selected,borderColor:theme.mint},pressed:{opacity:0.74},
   metric:{minWidth:110,flex:1,gap:3},price:{fontSize:24,color:theme.text,fontWeight:"700"},
   note:{fontSize:13,color:theme.muted},body:{fontSize:14,color:theme.text},bold:{fontSize:15,fontWeight:"700",color:theme.text}

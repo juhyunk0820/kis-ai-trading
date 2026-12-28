@@ -8,7 +8,7 @@ import { alertOptions, alertState, alertValue, pct, price, signalChip, staleNote
 // 관심종목·알림, matching web/watchlist.js. Alerts are checked after each close and arrive in the AX panel's 알림 tab; no orders.
 const tone = (v: number | null) => (v == null || v === 0 ? theme.text : v > 0 ? theme.up : theme.down);
 type Match = { symbol: string; name: string };
-export function Watchlist({ session, onExpired, onChart }: { session: Session; onExpired: () => void; onChart: () => void }) {
+export function Watchlist({ session, onExpired, onChart }: { session: Session; onExpired: () => void; onChart: (market:"KR"|"US",symbol:string,name:string) => void }) {
   const [market, setMarket] = useState<"KR" | "US">("KR");
   const [data, setData] = useState<WatchList | null>(null);
   const [term, setTerm] = useState("");
@@ -50,7 +50,7 @@ export function Watchlist({ session, onExpired, onChart }: { session: Session; o
       <View key={i.symbol} style={s.card}>
         <View style={s.split}>
           <Text style={s.title}>{i.name} <Text style={s.muted}>{i.symbol}{i.exchange ? " · " + i.exchange : ""}{i.held ? " · 보유 중" : ""}</Text></Text>
-          <View style={s.row}><Button secondary onPress={onChart}>차트</Button>
+          <View style={s.row}><Button secondary onPress={()=>onChart(market,i.symbol,i.name)}>차트</Button>
             <Button secondary onPress={() => void change({ action: "remove", market, symbol: i.symbol }, "관심종목에서 뺐습니다.")}>빼기</Button></View>
         </View>
         {i.note ? <Text style={s.muted}>{i.note}</Text> : null}

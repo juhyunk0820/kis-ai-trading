@@ -1,0 +1,123 @@
+.p-frame {background:var(--bg);margin:0}
+.pf {
+  --p-indigo:#85a4ff;--p-lilac:#c2a2fa;
+  container:performance / inline-size;
+  font-size:14px;line-height:1.5;color:var(--text);min-width:0;
+  font-variant-numeric:tabular-nums;
+}
+[data-theme="light"] .pf {--p-indigo:#385ecc;--p-lilac:#8546b1}
+.pf * {min-width:0}
+.pf .p-panel,.pf .p-stack {display:flex;flex-direction:column;gap:16px}
+.pf .p-panel {border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:clamp(14px,1.7cqw,24px)}
+.pf .p-row,.pf .p-btw,.pf .p-read,.pf .p-top,.pf form {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.pf .p-btw {justify-content:space-between}
+.pf h3 {font-size:18px;letter-spacing:-.03em;color:var(--text);margin:0;line-height:1.4}
+.pf label,.pf small,.pf time,.pf summary,.pf .p-kpi span,.pf .p-note {font-size:13px;color:var(--muted);margin:0}
+.pf label {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pf summary {cursor:pointer;padding:8px 0;font-weight:600}
+.pf button,.pf select,.pf input {
+  width:auto;max-width:100%;font:inherit;line-height:1.35;font-weight:600;margin:0;padding:8px 12px;
+  border:1px solid var(--line);color:var(--text);background:var(--surface-2);border-radius:9px;min-height:40px;
+  cursor:pointer;white-space:normal;
+}
+.pf button:hover:not(:disabled),.pf select:hover {border-color:var(--mint);color:var(--mint);background:var(--selected)}
+.pf :focus-visible {outline:2px solid var(--mint);outline-offset:2px}
+.pf button:disabled {opacity:.45;cursor:default}
+.pf .p-seg {display:flex;flex-wrap:wrap;gap:3px;background:var(--surface-2);border-radius:10px;padding:3px}
+.pf .p-seg button {padding:7px 10px;border:1px solid transparent;color:var(--muted);background:transparent;font-size:13px}
+.pf button.p-on,.pf .p-seg button.p-on {color:var(--mint);background:var(--selected);border-color:var(--mint)}
+.pf .p-seg button.p-on {background:var(--panel);color:var(--text);border-color:var(--line);box-shadow:0 2px 5px #001f3514}
+.pf select[data-p=pick] {font-size:19px;letter-spacing:-.04em;font-weight:700;background:var(--panel)}
+.pf .p-dates summary {list-style:none;background:var(--panel);color:var(--text);padding:10px 14px;border-radius:9px;border:1px solid var(--line)}
+.pf .p-dates[open] {width:100%}
+.pf form {padding:12px 0 0}
+.pf .p-pos {color:var(--up)}
+.pf .p-neg {color:var(--down)}
+.pf .p-duo,.pf .p-cal {display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:16px}
+.pf .p-cal {grid-template-columns:1.25fr 1fr;align-items:start}
+.pf .p-kpi {display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.pf .p-kpi strong {display:block;font-size:clamp(16px,1.65cqw,25px);letter-spacing:-.04em;overflow-wrap:anywhere}
+.pf .p-kpi strong:not(.p-pos,.p-neg) {color:var(--text)}
+.pf .p-chart {width:100%;margin:auto 0}
+.pf .p-chart svg {display:block;touch-action:pan-y;cursor:crosshair;overflow:visible;font-size:12px}
+.pf .p-chart text {fill:var(--muted);font-size:11px;font-weight:500}
+.pf .p-read {margin:12px 0 0;font-size:13px;gap:8px 18px}
+.pf .p-read span {display:inline-flex;align-items:center;gap:5px}
+.pf .p-blank {display:grid;place-items:center;min-height:158px;color:var(--muted);text-align:center}
+.pf .p-note {padding-top:12px;border-top:1px solid var(--line);margin-top:auto}
+.pf .p-mix {justify-content:space-between}
+.pf .p-ring {width:clamp(150px,16cqw,195px);position:relative;margin:auto}
+.pf .p-ring svg {display:block;width:100%}
+.pf .p-ring div {position:absolute;inset:12%;display:flex;justify-content:center;align-items:center;flex-direction:column;text-align:center;overflow-wrap:anywhere;font-size:14px}
+.pf .p-parts>div {display:grid;grid-template-columns:minmax(0,1fr) auto 48px;gap:8px;border-top:1px solid var(--line);padding:10px 0;align-items:center;font-size:13px}
+.pf .p-parts span:first-child {overflow-wrap:anywhere}
+.pf .p-parts b {text-align:right}
+.pf .p-swatch {display:inline-block;width:9px;height:9px;flex:none;border-radius:50%;margin-right:6px;background:var(--mint)}
+.pf .p-c1 {background:var(--p-indigo)}
+.pf .p-c2 {background:var(--gold)}
+.pf .p-c3 {background:var(--p-lilac)}
+.pf .p-c4 {background:var(--up)}
+.pf .p-c5 {background:var(--down)}
+.pf .p-scroll {overflow-x:auto;max-width:100%;scrollbar-width:thin}
+.pf table {width:100%;font-size:14px;text-align:right;border-collapse:collapse;white-space:nowrap}
+.pf td,.pf th {text-align:right;border:0;border-bottom:1px solid var(--line);padding:10px 8px;background:var(--panel);vertical-align:middle}
+.pf th {font-size:13px;font-weight:600;color:var(--muted);padding-block:0}
+.pf td:first-child,.pf th:first-child {text-align:left;position:sticky;left:0;padding-left:3px;z-index:1;max-width:200px}
+.pf td small {display:block;font-size:12px;color:var(--muted);font-weight:400}
+.pf table button {padding:4px 0;background:transparent;text-align:left;display:inline-flex;align-items:center;border:1px solid transparent;color:inherit}
+.pf tr:hover td,.pf tr.p-active td {background:var(--surface-2)}
+.pf .p-spark {display:inline-block;width:112px;height:30px;vertical-align:middle}
+.pf .p-months,.pf .p-days {display:grid;gap:5px;text-align:center;grid-template-columns:repeat(12,1fr)}
+.pf .p-days {grid-template-columns:repeat(7,1fr)}
+.pf .p-months button,.pf .p-days button {display:flex;flex-direction:column;gap:4px;padding:7px 2px;align-items:center;border-color:transparent;font-size:13px}
+.pf .p-days button {min-height:60px;justify-content:space-around}
+.pf .p-days b,.pf .p-months small {font-size:clamp(10px,1.15cqw,12px);letter-spacing:-.05em;overflow-wrap:anywhere}
+.pf .p-months button {background:transparent}
+.pf .p-months button.p-on {background:var(--selected);border-color:var(--mint)}
+.pf .p-cal .p-kpi {grid-template-columns:repeat(2,1fr)}
+.pf .p-method {display:block;padding-block:8px;color:var(--muted)}
+.pf .p-method[open] {padding-bottom:15px}
+@container performance (max-width:1100px) {
+ .pf .p-duo {grid-template-columns:1fr}
+ .pf .p-mix {display:grid;grid-template-columns:auto auto minmax(260px,1fr);align-items:center}
+ .pf .p-mix>.p-btw {display:grid}
+ .pf .p-kpi strong {font-size:19px}
+}
+@container performance (max-width:860px) {
+ .pf .p-cal {grid-template-columns:1fr}
+ .pf .p-months {grid-template-columns:repeat(6,1fr)}
+}
+@container performance (max-width:700px) {
+ .pf .p-mix {display:flex}
+ .pf .p-mix>.p-btw {display:flex;align-self:stretch}
+ .pf .p-parts {width:100%}
+ .pf .p-kpi {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .pf .p-kpi strong {font-size:clamp(16px,4cqw,21px)}
+ .pf .p-top {align-items:flex-start;flex-direction:column;width:100%}
+ .pf .p-top .p-seg {display:grid;width:100%;grid-template-columns:repeat(6,minmax(0,1fr))}
+ .pf .p-seg button {padding-inline:6px}
+ .pf .p-top .p-seg button {padding-inline:1px}
+ .pf th:nth-child(2),.pf td:nth-child(2):has(.p-spark) {display:none}
+ .pf .p-cal th:nth-child(2) {display:table-cell}
+ .pf td:first-child,.pf th:first-child {max-width:125px}
+ .pf .p-cal .p-list table {min-width:400px}
+ .pf button,.pf input,.pf select {min-height:44px}
+}
+@container performance (max-width:470px) {
+ .pf .p-days {gap:2px}
+ .pf .p-days b {font-size:10px}
+ .pf .p-days button {padding:3px 0}
+ .pf .p-seg button {font-size:12px}
+ .pf .p-list td {font-size:13px}
+ .pf .p-panel {padding:11px;gap:12px}
+ .pf .p-chart text {font-size:10px}
+ .pf .p-parts>div {font-size:12px}
+ .pf .p-days button {min-height:51px}
+ .pf .p-spark {width:75px}
+ .pf .p-months small {font-size:10px}
+}
+@container performance (max-width:340px) {
+ .pf .p-top .p-seg {grid-template-columns:repeat(3,1fr)}
+ .pf .p-seg {max-width:100%}
+ .pf .p-parts>div {grid-template-columns:1fr auto 44px}
+}

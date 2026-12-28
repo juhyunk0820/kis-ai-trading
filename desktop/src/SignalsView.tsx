@@ -13,7 +13,7 @@ type Data = { items: Signal[]; counts: Record<string, number>; note: string };
 const tone = (v: number | null | undefined) => (v == null || v === 0 ? theme.text : v > 0 ? theme.up : theme.down);
 const expiry = (t: string) => new Date(t).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 
-export function SignalsView({ session, onExpired, onChart }: { session: Session; onExpired: () => void; onChart: () => void }) {
+export function SignalsView({ session, onExpired, onChart }: { session: Session; onExpired: () => void; onChart: (market:"KR"|"US",symbol:string,name:string) => void }) {
   const ready = useApprovalReady();
   const [tab, setTab] = useState<Tab>("market");
   const strategyTab = tab !== "market" && tab !== "score";
@@ -95,7 +95,7 @@ export function SignalsView({ session, onExpired, onChart }: { session: Session;
               <Button secondary onPress={() => { setEditing(x.id); setRejecting(null); setQuantity(x.quantity ? String(x.quantity) : ""); setPrice(String(x.limitPrice)); }}>
                 {x.quantity ? "수량/가격 바꿔 채택" : "수량 정해 채택"}</Button>
               <Button secondary onPress={() => { setRejecting(x.id); setEditing(null); }}>거절</Button>
-              <Button secondary onPress={onChart}>차트 보기</Button>
+              <Button secondary onPress={()=>onChart(x.market,x.symbol,x.name)}>차트 보기</Button>
             </View>
           )
         ) : (

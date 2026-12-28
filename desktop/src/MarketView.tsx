@@ -108,11 +108,16 @@ function StockDetail({data,session,market,symbol,focus,onOpen,onFocus,onClose,on
   const currency=market==="KR"?"KRW":"USD";
   const levels=[...new Set([...(book?.asks||[]),...(book?.bids||[])].map(x=>x.level))].sort((a,b)=>a-b);
   return <Box title={detail?.name || symbol}>
-    <View style={styles.between}><Text style={styles.price}>{q?fmt(q.price)+" "+currency:"현재가 대기"}</Text><Button secondary onPress={onClose}>상세 닫기</Button></View>
+    <View style={styles.between}>
+      <Text style={styles.price}>{q?fmt(q.price)+" "+currency:"현재가 대기"}</Text>
+      <View style={styles.tabs}>
+        {focus?.market===market&&focus.symbol===symbol&&onOpen&&
+          <Button onPress={()=>onOpen("포트폴리오",focus)}>종목 성과</Button>}
+        <Button secondary onPress={onClose}>상세 닫기</Button>
+      </View>
+    </View>
     <Hint>{symbol} · {detail?.exchange || (market==="KR"?"국내":"미국")}{q?" · "+quoteTimes(q):""}</Hint>
     {detailError?<Hint>{detailError}</Hint>:null}
-    {focus?.market===market&&focus.symbol===symbol&&onOpen&&onFocus&&
-      <MarketAnalysis data={data} session={session} focus={focus} onOpen={onOpen} onFocus={onFocus} onExpired={onExpired}/>}
     <View onLayout={e=>setWide(e.nativeEvent.layout.width>=1050)} style={wide?styles.split:styles.stack}>
       <View style={wide?styles.flex:undefined}>
         <StockChart session={session} path={path} market={market} isOpen={isOpen} onExpired={onExpired}/>
@@ -126,6 +131,8 @@ function StockDetail({data,session,market,symbol,focus,onOpen,onFocus,onClose,on
     <Hint>{[bookError,book?.notice,book?.asOf?bookLabel(book)+" "+clock(book.asOf)+" · "+currency+" / 주":null].filter(Boolean).join(" · ") || "호가 조회 중"}</Hint>
       </View>
     </View>
+    {focus?.market===market&&focus.symbol===symbol&&onOpen&&onFocus&&
+      <MarketAnalysis data={data} session={session} focus={focus} onOpen={onOpen} onFocus={onFocus} onExpired={onExpired}/>}
     {data.canManageStrategy===true&&data.mode!=="live"&&<DecisionTrace session={session} onExpired={onExpired} market={market} symbol={symbol}/>}
     {sources?.news?.length ? <><Sub>관련 기사</Sub><Links items={sources.news} onError={setSourceError}/>
       <Links items={[{title:"SBHNews · 기사 제목 원문 · CC BY 4.0",url:"https://creativecommons.org/licenses/by/4.0/"}]} onError={setSourceError}/></>:null}
@@ -140,6 +147,7 @@ function StockDetail({data,session,market,symbol,focus,onOpen,onFocus,onClose,on
   </Box>;
 }
 export function MarketView({data,session,busy=false,onApprove,onExpired,focus,onFocus,onOpen}:Props) {
+  const [wide,setWide]=useState(false);
   const [localMarket,setMarket]=useState<Focus["market"]>("KR"),[localSymbol,setSymbol]=useState("");
   const market=focus?.market??localMarket;
   const day=data.automation?.markets.find(m=>m.market===market)?.day;
@@ -167,7 +175,8 @@ export function MarketView({data,session,busy=false,onApprove,onExpired,focus,on
       setResults(out.items);setPage(0);setMessage("검색 결과 "+out.items.length+"종목"+(out.items.length===30?" · 최대 30개":""));
     }catch(e){if(id!==requestId.current)return;if(e instanceof HttpError && e.status===401)onExpired();else setMessage(e instanceof Error?e.message:"검색 실패");}
   }
-  return <View style={styles.stack}>
+  const split=wide&&!!symbol;
+  return <View style={styles.stack} onLayout={event=>setWide(event.nativeEvent.layout.width>=860)}>
     <View style={styles.tabs}>{(["KR","US"] as const).map(m=><Button key={m} selected={m===market} secondary={m!==market}
       onPress={()=>{if(m!==market){clear();choose(m);}}}>{m==="KR"?"국내":"해외 · 미국"}</Button>)}</View>
     <View style={styles.tabs}><TextInput accessibilityLabel="종목명 또는 코드" placeholder="종목명 또는 코드" value={term} maxLength={80}
@@ -175,10 +184,15 @@ export function MarketView({data,session,busy=false,onApprove,onExpired,focus,on
       onSubmitEditing={()=>void search()} style={styles.input} placeholderTextColor={theme.muted}/>
       <Button onPress={()=>void search()}>검색</Button><Button secondary onPress={clear}>검색 해제</Button></View>
     {message?<Text style={styles.light} accessibilityLiveRegion="polite">{message}</Text>:null}
-    {symbol?<StockDetail key={market+"/"+symbol} data={data} session={session} market={market} symbol={symbol}
-      focus={focus} onFocus={onFocus} onOpen={onOpen} onClose={()=>choose(market)} onExpired={onExpired}/>:null}
+    <View style={split?styles.stockSplit:styles.stack}>
+    {symbol?<View style={split?styles.flex:undefined}>
+      <StockDetail key={market+"/"+symbol} data={data} session={session} market={market} symbol={symbol}
+        focus={focus} onFocus={onFocus} onOpen={onOpen} onClose={()=>choose(market)} onExpired={onExpired}/>
+    </View>:null}
+    <View style={[styles.stack,split&&styles.stockList]}>
     <Box title={(market==="KR"?"국내":"미국")+(results?" 종목 검색 결과":" 보유·후보·시세 종목")}>
-      {rows.slice(start,start+12).map(x=><Pressable key={x.symbol} accessibilityRole="button" onPress={()=>choose(market,x)} style={styles.stock}>
+      {rows.slice(start,start+12).map(x=><Pressable key={x.symbol} accessibilityRole="button" onPress={()=>choose(market,x)}
+        accessibilityState={{selected:x.symbol===symbol}} style={[styles.stock,x.symbol===symbol&&styles.selectedStock]}>
         <View style={styles.flex}><Text style={styles.link}>{x.name}</Text><Hint>{x.symbol}{x.quote?" · "+quoteTimes(x.quote):""}</Hint></View>
         <Text style={styles.value}>{x.quote?fmt(x.quote.price)+" "+x.quote.currency:"—"}</Text></Pressable>)}
       {!rows.length?<Hint>{results?"일치하는 종목이 없습니다.":"종목명 또는 코드를 검색해 상세 자료를 볼 수 있습니다."}</Hint>:null}
@@ -196,9 +210,13 @@ export function MarketView({data,session,busy=false,onApprove,onExpired,focus,on
         <Button secondary disabled={busy} onPress={()=>onApprove(c)}>실전 주문 조건 검토</Button>:null}</View>):<Hint>이 시장에 저장된 장전 판단이 없습니다.</Hint>}
       {candidates.length>count?<Button secondary onPress={()=>setCount(n=>n+12)}>이전 판단 더 보기</Button>:null}
     </Box>
+    </View></View>
   </View>;
 }
 const styles=StyleSheet.create({
+  stockSplit:{flexDirection:"row-reverse",alignItems:"flex-start",gap:14},
+  stockList:{width:"27%",minWidth:263,maxWidth:370},
+  selectedStock:{borderRadius:7,paddingHorizontal:7,backgroundColor:theme.selected},
   split:{flexDirection:"row",alignItems:"flex-start",gap:18},book:{width:"34%",minWidth:340,gap:7},
   stack:{gap:13},tabs:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},flex:{flex:1},
   between:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"},

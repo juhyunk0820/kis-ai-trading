@@ -83,6 +83,18 @@ export function TapeStrip({ tape }: { tape?: MarketTape }) {
   );
 }
 
+export function IndexStrip({tape}:{tape?:MarketTape}) {
+  const indices=(tape?.items??[]).filter(i=>i.kind==="index");
+  if (!indices.length) return <Text style={s.empty}>주요 지수 수신 대기</Text>;
+  return <View style={s.indices}>
+    {indices.map(i=><View key={i.market+i.symbol} style={s.index}>
+      <View style={s.pair}><Text style={s.name}>{i.name}</Text>{badge(i)}</View>
+      <View style={s.pair}><Text style={s.big}>{price(i)}</Text>
+        <Text style={[s.change,{color:tone(i.changePct)}]}>{pct(i.changePct)}</Text></View>
+    </View>)}
+  </View>;
+}
+
 export function MarketQuotes({ tape }: { tape?: MarketTape }) {
   const items = tape?.items ?? [];
   const closes = (label: string, market: "KR" | "US") => {
@@ -130,11 +142,14 @@ function EdgeFade({ side }: { side: "left" | "right" }) {
   </View>;
 }
 const s = StyleSheet.create({
+  indices:{flexDirection:"row",flexWrap:"wrap",borderRadius:12,backgroundColor:theme.panel,borderWidth:1,borderColor:theme.border,paddingVertical:12},
+  index:{flex:1,minWidth:154,paddingHorizontal:13,borderRightWidth:1,borderColor:theme.border,gap:5},
+  pair:{flexDirection:"row",alignItems:"baseline",flexWrap:"wrap",gap:6},
   // Lives in the top bar between the account mode and the clock, so every page shows it.
   tape: { overflow: "hidden", flex: 1, minWidth: 0, marginHorizontal: 18, alignSelf: "stretch", justifyContent: "center" },
   track: { flexDirection: "row" },
   fade: { position: "absolute", top: 0, bottom: 0, flexDirection: "row" },
-  fadeStep: { width: 9, backgroundColor: theme.background },
+  fadeStep: { width: 9, backgroundColor: theme.nav },
   run: { flexDirection: "row" },
   item: { flexDirection: "row", alignItems: "baseline", gap: 8, paddingVertical: 2, paddingHorizontal: 16, borderRightWidth: 1, borderColor: theme.border },
   name: { color: theme.muted, fontSize: 12 },

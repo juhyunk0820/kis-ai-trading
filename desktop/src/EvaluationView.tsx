@@ -88,10 +88,11 @@ function Summary({ data }: { data: EvaluationPage }) {
   </>;
 }
 
-export function EvaluationView({ session, mode, initial, onExpired }: {
+export function EvaluationView({ session, mode, initial, onExpired, tab }: {
+  tab: "trace" | "summary" | "nav" | "cohorts";
   session: Session; mode: EvaluationPage["mode"]; initial: EvaluationFilter; onExpired: (message: string) => void;
 }) {
-  const [tab, setTab] = useState<"trace" | "summary" | "nav" | "cohorts">("trace");
+  const reading = tab === "trace" || tab === "summary";
   const canCompare = mode === "paper" || mode === "fixture";
   const [filter, setFilter] = useState(initial);
   const [query, setQuery] = useState({ path: evaluationPath(initial) });
@@ -106,6 +107,7 @@ export function EvaluationView({ session, mode, initial, onExpired }: {
     setError("");
   }
   useEffect(() => {
+    if (!reading) return;
     let active = true;
     request<EvaluationPage>(session.base, query.path, session.token).then(result => {
       if (!active) return;
@@ -123,14 +125,11 @@ export function EvaluationView({ session, mode, initial, onExpired }: {
       else setError(e instanceof Error ? e.message : "평가 조회에 실패했습니다.");
     });
     return () => { active = false; };
-  }, [session, mode, query, onExpired]);
+  }, [session, mode, query, onExpired, reading]);
 
   return <>
     <View style={s.row}>
-      <Button secondary={tab !== "trace"} selected={tab === "trace"} onPress={() => setTab("trace")}>판단 추적</Button>
-      <Button secondary={tab !== "summary"} selected={tab === "summary"} onPress={() => setTab("summary")}>성과 집계</Button>
-      {mode === "paper" && <Button secondary={tab !== "nav"} selected={tab === "nav"} onPress={() => setTab("nav")}>일별 명세</Button>}
-      {canCompare && <Button secondary={tab !== "cohorts"} selected={tab === "cohorts"} onPress={() => setTab("cohorts")}>장기 비교</Button>}
+      <Text style={s.note}>{tab === "cohorts" ? "AI 전략 성과 · 장기 비교" : tab === "nav" ? "일별 명세" : tab === "trace" ? "판단 추적" : "성과 집계"}</Text>
       {(tab === "trace" || tab === "summary") && <Button secondary disabled={!data && !error} onPress={() => load(filter)}>평가 새로고침</Button>}
     </View>
     {mode === "paper" && tab === "nav" ? <NavReview session={session} onExpired={onExpired} /> :

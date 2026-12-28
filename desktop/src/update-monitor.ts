@@ -13,7 +13,17 @@ const failures = new Map<number, string>([
   [18, "업데이트 도구를 시작하지 못했습니다. 공식 ZIP을 새 빈 폴더에 풀어 실행하세요."],
   [19, "WebView2가 앱 파일을 사용 중입니다. 거래 앱을 종료한 뒤 잠시 기다렸다가 다시 실행하세요."],
   [20, "설치할 버전이 현재 버전보다 높지 않거나 버전 정보가 잘못됐습니다. 최신 버전을 다시 확인하세요."],
+  [21, "이미 다른 창에서 업데이트를 진행하고 있습니다. 완료된 뒤 설치 버전을 다시 확인하세요."],
 ]);
+
+export function needsManualUpdate(code: number) {
+  return code === 13 || code === 17 || code === 18;
+}
+
+export function launchOrResume(helper: {isRunning(): boolean; launch(version: string, commit: string): boolean},
+  version: string, commit: string) {
+  return helper.isRunning() || helper.launch(version, commit);
+}
 
 export function updateFailure(code: number) {
   const message = failures.get(code);

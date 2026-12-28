@@ -1,4 +1,6 @@
-# 데스크톱 구현과 검증
+# 초기 데스크톱 구현과 검증 기록
+
+> 2026년 12월 11일까지의 단계별 기록이다. 당시의 계정 설정·메뉴·미구현 범위는 바뀌었다. 현재 동작은 [문서 목차](README.md), [운영 지침](operations/README.md), [검토 결과](review/README.md)를 우선한다.
 
 대상은 공개 저장소 `juhyunk0820/kis-ai-trading`의 Windows React Native 앱, 홈 서버 API와 본인 전용 웹이다. Windows 첫 화면은 운용 데스크다. 모바일 제작은 후속 범위다. 서버는 Node.js 26.14.0 LTS 및 PostgreSQL을 사용한다.
 

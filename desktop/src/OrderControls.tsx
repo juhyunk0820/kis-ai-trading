@@ -1,5 +1,5 @@
 // 주문 제어, 운용 위임 한도, 실전 자율 운용, 자율 주문 제안 (docs/order-classes.md).
-// 자율 주문 = 장전 AI가 정한 주문: 건별 승인 없이 위임 한도 안에서 나가고, 넘으면 제안으로 남는다.
+// 자율 주문 = 장전 AI 또는 채택 전략이 정한 주문. 건별 승인 없이 위임 한도 안에서 나가고, 넘으면 제안으로 남는다.
 import { theme } from "./theme";
 import {useApprovalReady, approvalWait} from "./ApprovalGate";
 import React, { useState } from "react";
@@ -107,7 +107,7 @@ export function OrderControls({ data, session, onDone, onFailure, initial }: Pro
     }, "위임 한도를 저장했습니다.");
   }
   const controlText = {
-    pause: "AI가 정한 자율 주문을 멈춥니다. 대화로 지시한 주문과 채택한 시그널은 계속 나갑니다.",
+    pause: "장전 AI와 채택 전략의 자율 주문을 멈춥니다. AX에서 승인한 주문, 직접 채택한 시그널, 확인한 제안은 계속 전송될 수 있습니다.",
     resume: "장전 판단과 자율 주문을 다시 허용합니다.",
     halt: "신규 주문을 멈추고 기존 예약과 주문 카드를 만료시킵니다. 이미 전송한 주문은 계속 대사합니다.",
     unhalt: "지시 주문을 다시 받습니다. 자율 주문은 별도로 재개하세요.",
@@ -125,9 +125,9 @@ export function OrderControls({ data, session, onDone, onFailure, initial }: Pro
     <>
       <Box title="주문 제어">
         <Text style={s.note}>
-          자율 주문 일시중지는 AI가 정한 주문만 멈춥니다. 비상 정지는 대화로 지시한 주문까지 모든 신규 주문을 멈춥니다.
+          자율 주문 일시중지는 장전 AI와 채택 전략의 자율 주문을 막습니다. 비상 정지는 지시 주문을 포함한 모든 신규 주문을 막습니다.
         </Text>
-        <Line left="자율 주문" sub="AI가 정한 주문" right={data.running ? "허용" : "일시중지"} />
+        <Line left="자율 주문" sub="장전 AI · 자동 채택 전략" right={data.running ? "허용" : "일시중지"} />
         <Line left="비상 정지" sub="모든 신규 주문" right={data.halted ? "정지 중" : "해제"} />
         {confirm ? (
           <>
@@ -200,7 +200,7 @@ export function OrderControls({ data, session, onDone, onFailure, initial }: Pro
               <Text style={s.note}>
                 {data.autonomousLive
                   ? "끄면 실전 자율 주문은 다시 건별 비밀번호 승인을 받아야 나갑니다."
-                  : "켜면 장전 AI의 실전 주문이 건별 승인 없이 위임 한도 안에서 바로 나갑니다. 한도를 넘는 주문은 제안으로 남습니다."}
+                  : "켜면 장전 AI와 채택 전략의 실전 자율 주문이 위임 한도 안에서 건별 승인 없이 전송될 수 있습니다. 한도를 넘는 주문은 제안으로 남습니다."}
               </Text>
               <Secret value={secret} onChange={setSecret} />
               <View style={s.row}>
@@ -220,7 +220,7 @@ export function OrderControls({ data, session, onDone, onFailure, initial }: Pro
       )}
       {proposals.length > 0 && (
         <Box title="자율 주문 제안">
-          <Text style={s.note}>위임 한도를 넘어 보내지 않은 자율 주문입니다. 확인하면 지시 주문으로 이 조건 그대로 전송됩니다.</Text>
+          <Text style={s.note}>전략 알림이나 예산·위임 한도로 대기 중인 제안입니다. 확인하면 지시 주문이 되어 자율 주문 일시중지 중에도 정규장에 검사 후 전송될 수 있습니다.</Text>
           {proposals.map((c: Candidate) => (
             <View key={c.id} style={s.card}>
               <Line left={c.name + " " + (c.side === "buy" ? "매수" : "매도") + " " + c.quantity + "주"}

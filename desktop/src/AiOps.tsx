@@ -1,4 +1,4 @@
-// 설정 › AI 운영 (Windows). 웹 web/aiops.js와 같은 내용: 개요, 트레이스, 버전, 지식 저장소, 외부 AI 연결, 데이터 지도, 저장소·백업.
+// 운영 관리 › AI 운영 (Windows). 웹 web/aiops.js와 같은 내용: 개요, 트레이스, 버전, 지식 저장소, 외부 AI 연결, 데이터 지도, 저장소·백업.
 import { theme } from "./theme";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
@@ -257,7 +257,6 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
           </>}
         </Box></View>
       </View>
-      <Text style={s.small}>오프라인 평가(지난 입력 재생)와 그림자 운영·승격 카드는 다음 단계입니다. 지금은 버전별 호출·실패·토큰·비용을 비교할 수 있습니다.</Text>
     </>;
   }
 
@@ -279,7 +278,7 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
         <Text style={s.small}>AI는 판단 시각 이전에 앱이 알던 글만 찾습니다. 지난 판단을 재현할 때 미래 정보가 섞이지 않게 하는 규칙입니다.</Text>
       </Box>
       <Box title="검색 시험">
-        <Text style={s.small}>AX가 knowledge_search로 찾는 결과와 같습니다.</Text>
+        <Text style={s.small}>AX의 지식 검색을 시험합니다. 의미 검색이 활성화된 경우 질문을 임베딩할 때 API 비용이 발생할 수 있습니다.</Text>
         <View style={s.row}>
           <TextInput accessibilityLabel="질문" value={query} onChangeText={setQuery} onSubmitEditing={() => void search()} placeholder="예: 반도체 업종 최근 공시" placeholderTextColor={theme.muted} style={[s.input, s.flex]} />
           <TextInput accessibilityLabel="기준 시각" value={asOf} onChangeText={setAsOf} placeholder="기준 시각 (선택) 2026-12-11 08:30" placeholderTextColor={theme.muted} style={[s.input, { width: 260 }]} />
@@ -313,7 +312,8 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
         </View>
       </Box>
       <Box title="경계">
-        <Text style={s.td}>• 조회만. 외부 AI는 AX와 같은 조회 도구(포트폴리오, 주문, 보고서, 시그널, 지식 검색 등)만 씁니다. 주문·설정 변경 도구는 열려 있지 않습니다.</Text>
+        <Text style={s.td}>• 조회만. 포트폴리오·주문·보고서 등을 조회할 수 있습니다. 오너 대화 전용 도구와 주문·설정 변경은 허용하지 않습니다.</Text>
+        <Text style={s.td}>• 검색 비용. 외부 AI가 지식 검색을 요청하면 질문 임베딩에 API 비용이 발생할 수 있습니다.</Text>
         <Text style={s.td}>• 연결마다 토큰. 토큰은 만들 때 한 번만 보이고, 서버에는 해시만 남습니다. 잃어버리면 차단하고 새로 만드세요.</Text>
         <Text style={s.td}>• 속도 제한. 연결마다 분당 120회, 요청 64KB까지 받습니다.</Text>
         <Text style={s.td}>• 데이터 지도·플레이북. 외부 AI는 자료 kis://schema/entities(개체와 연결)와 kis://entity/{"{ref}"}, 프롬프트 6개(주문 경위 추적 등)도 받습니다. 데이터 지도 탭과 같은 내용입니다.</Text>
@@ -382,7 +382,10 @@ export function AiOps({ session, onExpired }: { session: Session; onExpired: () 
   return <View style={s.wrap}>
     <View style={s.row}>{tabs.map(([k, l]) => <Button key={k} secondary={tab !== k} selected={tab === k} onPress={() => { setTab(k); setError(""); }}>{l}</Button>)}</View>
     {error ? <Text accessibilityRole="alert" style={s.alert}>{error}</Text> : null}
-    {tab === "versions"?<Button secondary onPress={()=>setTab("compare")}>업무별 모델 비교</Button>:null}
+    {tab === "versions" && <>
+      <Button secondary onPress={() => { setTab("compare"); setError(""); }}>업무별 모델 비교</Button>
+      <Text style={s.small}>과거 장전 판단을 재생해도 주문은 전송되지 않습니다. 모의계좌에서는 검증을 통과한 AX 조회·포트폴리오 평가서 모델을 직접 적용하고 이전 모델로 복구할 수 있습니다.</Text>
+    </>}
     {tab === "overview" ? overview() : tab === "traces" ? traceView() : tab === "versions" ? versionView() : tab === "knowledge" ? knowledgeView() : tab === "mcp" ? mcpView() : tab === "datamap" ? datamapView() : tab==="storage" ? storageView() :
       <Quality key={tab+session.base+qualitySession.current.revision} session={session} tab={tab} onExpired={onExpired}/>}
   </View>;

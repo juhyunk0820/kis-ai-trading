@@ -742,9 +742,9 @@ function home(s) {
     panel(
       "운용 상태",
       (s.halted ? row("비상 정지", "모든 신규 주문", "정지 중") : "") +
-        row("자율 주문", "AI가 정한 주문", s.running ? "허용" : "일시중지") +
+        row("자율 주문", "장전 AI · 자동 채택 전략", s.running ? "허용" : "일시중지") +
         row("장전 후보", "국내·미국", s.candidates.length + "건") +
-        (pendingProposals(s).length ? row("자율 주문 제안", "위임 한도 초과 · 확인 대기", pendingProposals(s).length + "건") : "") +
+        (pendingProposals(s).length ? row("자율 주문 제안", "오너 확인 대기", pendingProposals(s).length + "건") : "") +
         row("최근 평가서", "", s.reports[0]?.title || "발행 대기"),
       go("account", "계좌 관리"),
     ) +
@@ -878,7 +878,7 @@ function account(s) {
         row("KIS API 키", "", s.ready ? "등록됨" : "등록 대기") +
         row("최근 계좌 조회", "", s.asOf ? clock(s.asOf) : "조회 대기") +
         row("OpenAI API 키", "", s.axReady ? "등록됨" : "등록 대기") +
-        row("자율 주문", "AI가 정한 주문", s.running ? "허용" : "일시중지") +
+        row("자율 주문", "장전 AI · 자동 채택 전략", s.running ? "허용" : "일시중지") +
         row("비상 정지", "모든 신규 주문", s.halted ? "정지 중" : "해제") +
         (s.mode === "live" ? row("실전 자율 운용", "건별 승인 없이 위임 한도 안에서", s.autonomousLive ? "켜짐" : "꺼짐") : "") +
         status("trading-KR", "국내 판단·주문 최근 상태") +
@@ -960,7 +960,7 @@ function drawActions() {
       '<div class="grid">' +
       panel(
         "주문 제어",
-        note("자율 주문 일시중지는 AI가 정한 주문만 멈춥니다. 비상 정지는 대화로 지시한 주문까지 모든 신규 주문을 멈춥니다. 접수된 주문의 체결 대사는 계속합니다.") +
+        note("자율 주문 일시중지는 장전 AI와 채택 전략의 자율 주문을 막습니다. 비상 정지는 지시 주문을 포함한 모든 신규 주문을 막습니다. 접수된 주문의 체결 대사는 계속합니다.") +
           '<div class="controls">' +
           (s.halted ? note("비상 정지 해제 후 자율 주문을 별도로 재개하세요.") : detailButton(
             "control",
@@ -1150,7 +1150,7 @@ function details(kind, id) {
     if (String(id).startsWith("R-")) return archiveView.detail("reports", id);
     if (/^[a-z]+:[A-Za-z0-9._:-]+$/.test(String(id)) && s.canManageStrategy) return void lineageView.open(String(id));
     if (/^T-\d+$/.test(String(id))) {
-      dialog("도구 근거 · " + id, note("이 답변을 만들 때 AI가 부른 조회 도구입니다. 도구와 결과는 설정 › AI 운영 › 트레이스의 이 대화 기록에서 볼 수 있습니다.") +
+      dialog("도구 근거 · " + id, note("이 답변에 사용한 조회 도구와 결과는 운영 관리 › AI 운영 › 트레이스에서 이 대화 기록을 열어 확인하세요.") +
         note("답변에 적힌 ref(예: order:O-017)를 누르면 그 기록을 바로 엽니다."), { kind, id });
       return;
     }
@@ -1163,7 +1163,7 @@ function details(kind, id) {
   }
   if (kind === "control") {
     const controlText = {
-      pause: ["자율 주문 일시중지", "AI가 정한 자율 주문을 멈춥니다. 대화로 지시한 주문과 채택한 시그널은 계속 나갑니다."],
+      pause: ["자율 주문 일시중지", "장전 AI와 채택 전략의 자율 주문을 멈춥니다. AX에서 승인한 주문, 직접 채택한 시그널, 확인한 제안은 계속 전송될 수 있습니다."],
       resume: ["자율 주문 재개", "장전 판단과 자율 주문을 다시 허용합니다."],
       halt: ["비상 정지", "신규 주문을 멈추고 기존 예약과 주문 카드를 만료시킵니다. 이미 전송한 주문은 계속 대사합니다."],
       unhalt: ["비상 정지 해제", "지시 주문을 다시 받습니다. 자율 주문은 별도로 재개하세요."],
@@ -1188,7 +1188,7 @@ function details(kind, id) {
       "운용 위임 한도",
       form(
         "mandate",
-        note("자율 주문(장전 AI)이 건별 승인 없이 나갈 수 있는 범위입니다. 빈칸은 제한 없음입니다." +
+        note("장전 AI와 채택 전략의 자율 주문이 건별 승인 없이 나갈 수 있는 범위입니다. 빈칸은 제한 없음입니다." +
           (!(s.navKrw > 0) ? " 증권사 순자산을 확인할 수 없어 비중이나 손실 한도를 설정하면 자율 매수를 보류합니다." : "") +
           (s.mode === "live" ? " 실전 자율 운용 중에는 위임 시장의 금액 한도와 하루 손실 한도를 비울 수 없습니다." : "")) +
           '<div class="checks">' + market("KR") + market("US") + "</div>" +
@@ -1214,7 +1214,7 @@ function details(kind, id) {
       form(
         "autolive",
         note(on
-          ? "켜면 장전 AI의 실전 주문이 건별 승인 없이 위임 한도 안에서 바로 나갑니다. 한도를 넘는 주문은 제안으로 남습니다."
+          ? "켜면 장전 AI와 채택 전략의 실전 자율 주문이 위임 한도 안에서 건별 승인 없이 전송될 수 있습니다. 한도를 넘는 주문은 제안으로 남습니다."
           : "끄면 실전 자율 주문은 다시 건별 비밀번호 승인을 받아야 나갑니다.") +
           password(),
         on ? "켜기 확인" : "끄기 확인",
@@ -1279,10 +1279,9 @@ function details(kind, id) {
         .filter((j) => j.orderId === rec.id)
         .map((j) => row(j.event, j.detail, clock(j.asOf)))
         .join("");
-    if (
-      s.mode !== "fixture" &&
-      ["unknown", "uncertain", "submitting"].includes(rec.status)
-    )
+    const review = deskCore.receiptReview(s, rec);
+    if (review) html += note(review.hint);
+    if (review?.canLink)
       html += form(
         "reconcile",
         input("KIS 원주문번호", "brokerId", "text", "", "required") +
@@ -1324,7 +1323,7 @@ function details(kind, id) {
       html +=
         form(
           "proposal-accept",
-          note("확인하면 지시 주문이 되어 위임 한도와 상관없이 이 조건으로 전송됩니다.") +
+          note("확인하면 지시 주문이 되어 자율 주문 일시중지 중에도 정규장에 검사 후 전송될 수 있습니다.") +
             (s.mode === "live" ? password() : ""),
           "제안 확인 · 주문",
         ) + form("proposal-dismiss", "", "제안 거절");

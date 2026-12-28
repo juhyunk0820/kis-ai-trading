@@ -1,12 +1,14 @@
 # 주문 분류와 위임 한도
 
+[매매와 주문](trading/README.md) · [실제 제어 화면과 접수·체결 흐름](trading/execution.md) · [규칙 전략 채택](trading/rules.md)
+
 기준은 하나다. 종목·방향·수량·가격을 마지막으로 정한 주체가 AI나 규칙이면 자율 주문, 오너면 지시 주문이다. AX 대화에서 나온 주문은 자율 주문이 될 수 없다. 설계 배경은 2026-12-08 설계 문서 "AX 총괄 AI와 주문 체계 재설계"에 있다.
 
 | 분류 | 해당 주문 (`candidates.origin`) | 확인 | 모의 계좌 | 실전 계좌 | 서버 규칙 |
 | --- | --- | --- | --- | --- | --- |
 | 자율 | 장전 AI 판단 (`strategy`), 자동 방식으로 채택한 전략 (`strategy`, source `adopted`) | 없음. 위임 한도가 범위를 정한다 | 한도 안이면 전송 | `settings.autonomous_live`가 켜져 있고 한도 안이면 전송. 꺼져 있으면 건별 승인(`/api/approve`) | DART 위험 공시, AI 재량 게이트, 위임 한도, 자율 주문 일시중지(`settings.running`) |
-| 지시 | AX 대화 (`owner_chat`), 채택한 시그널 (`signal`), 확인한 제안 | 카드에서 한 번 | 확인 즉시 전송 | 대화 주문은 카드 안 비밀번호, 시그널은 `/api/approve` | 정규장, 호가, 주문가능 수량, 비상 정지(`settings.halted`) |
-| 제안 | 위임 한도를 넘은 자율 주문 (`order_proposals`) | 오너가 확인하면 지시 주문 | 전송 안 함 | 전송 안 함 | 거래일이 지나면 확인할 수 없다 |
+| 지시 | AX 대화 (`owner_chat`), 직접 채택한 시그널 (`signal`), 확인한 제안 | 오너가 조건을 확인 | 정규장에 검사 통과 후 전송 가능. 자율 일시중지 중에도 가능 | 대화 주문은 카드 안 비밀번호, 시그널은 `/api/approve` | 정규장, 호가, 주문가능 수량, 비상 정지(`settings.halted`) |
+| 제안 | 위임 범위 밖 주문 또는 채택 전략 알림·예산 초과 (`order_proposals`) | 오너가 확인하면 지시 주문 | 확인 전 전송 안 함 | 확인 전 전송 안 함 | 거래일이 지나면 확인할 수 없다 |
 
 오너 확인은 `live_approvals`에 기록하고(모의 계좌의 제안 확인도 같다), 전송된 주문의 `orders.owner_approved_at`으로 남는다. 화면과 API는 `orderClass`(`autonomous`/`directed`)로 표시한다.
 

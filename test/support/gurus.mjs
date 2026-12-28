@@ -69,6 +69,26 @@ try {
   assert.deepEqual(g.options.map((o) => [o.ticker, o.putCall, o.change]), [['AAPL', 'call', 'new']]);
   assert.match(g.filing.url, /^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/1\/000000000125000002\/0000000001-25-000002-index\.htm$/);
   assert.equal(await readGuru(db, '999999'), null);
+
+  // Simulate an interrupted legacy write and a subsequent failure while saving a new filing.
+  const latest = '0000000001-25-000002';
+  await db.query('DELETE FROM guru_holdings WHERE filing_id = (SELECT id FROM guru_filings WHERE accession=$1)', [latest]);
+  const previous = await readGuru(db, a.id, now);
+  assert.equal(previous.filing.period, '2025-03-31', 'header without holdings is not a complete filing');
+  assert.equal((await listGurus(db, now)).items.find(i => i.id === a.id).period, '2025-03-31');
+  assert.equal(await collectGurus(db, 'test-agent admin@example.invalid', fetcher, list.slice(0, 1)), 1);
+  assert.deepEqual((await readGuru(db, a.id, now)).holdings, g.holdings, 'legacy header recovered with its original comparisons');
+  const next = '0000000001-25-000004';
+  filings[1].f.unshift([next, '2025-11-14', '2025-09-30', '13F-HR']);
+  tables[next] = table([['REJECT', '123456789', 200, 1]]);
+  await db.query("ALTER TABLE guru_holdings ADD CONSTRAINT test_reject CHECK (issuer <> 'REJECT')");
+  assert.equal(await collectGurus(db, 'test-agent admin@example.invalid', fetcher, list.slice(0, 1)), 0);
+  assert.equal((await db.query('SELECT id FROM guru_filings WHERE accession=$1', [next])).rowCount, 0, 'failed detail insert rolls back its header');
+  assert.equal((await readGuru(db, a.id, now)).filing.period, '2025-06-30');
+  await db.query('ALTER TABLE guru_holdings DROP CONSTRAINT test_reject');
+  assert.equal(await collectGurus(db, 'test-agent admin@example.invalid', fetcher, list.slice(0, 1)), 1);
+  assert.equal((await readGuru(db, a.id, now)).filing.period, '2025-09-30');
+  assert.equal(await collectGurus(db, 'test-agent admin@example.invalid', fetcher, list.slice(0, 1)), 0);
 } finally {
   await db.end();
 }

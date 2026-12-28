@@ -158,7 +158,8 @@ internal static partial class DeskUpdater {
         return matches;
     }
 
-    static int Install(Process app, Process launcher, string root, string version, string sha) {
+    static int Install(Process app, Process launcher, string root, string version, string sha, out string warning) {
+        warning=null;
         string parent=Directory.GetParent(root).FullName;
         string id=Guid.NewGuid().ToString("N");
         string stage=Path.Combine(parent,".TradingDesk-update-"+id);
@@ -189,14 +190,11 @@ internal static partial class DeskUpdater {
             // The launcher is part of the old install and must release its executable first.
             launcher.WaitForExit(5000);
             result=Swap(root,stage,backup);
-#if !FIXTURE
             if (result!=0) {
-                string message = result==17 ? "자동 복원을 완료하지 못했습니다. 설치 폴더와 이전 버전 백업을 확인하세요.\n"+backup :
+                warning = result==17 ? "자동 복원을 완료하지 못했습니다. 설치 폴더와 이전 버전 백업을 확인하세요.\n"+backup :
                     result==16 ? "새 버전이 시작되지 않아 이전 앱을 복원했습니다." :
                     "기존 앱 폴더가 사용 중이어서 교체하지 못했습니다. 이전 앱을 다시 시작했습니다.";
-                MessageBox.Show(message,"Trading Desk 업데이트",MessageBoxButtons.OK,MessageBoxIcon.Warning);
             }
-#endif
             return result;
         } finally {
             // Only our staging tree can be discarded. Never remove a recovery copy.
@@ -240,7 +238,8 @@ internal static partial class DeskUpdater {
         }
     }
 
-    static int Run(string[] args) {
+    static int Run(string[] args, out string warning) {
+        warning=null;
         Require((args.Length==3 || args.Length==4) && Regex.IsMatch(args[0],@"\A[1-9][0-9]{0,9}\z") &&
             VersionPattern.IsMatch(args[1]) && CommitPattern.IsMatch(args[2]),18);
         using (var app=Process.GetProcessById(Int32.Parse(args[0]))) {
@@ -250,11 +249,16 @@ internal static partial class DeskUpdater {
             string root=Path.GetDirectoryName(exe);
             CheckPath(new DirectoryInfo(root));
             if (args.Length==3) return Launch(app,root,args);
+#if FIXTURE
+            string gateName=Environment.GetEnvironmentVariable("DESK_TEST_GATE");
+#else
+            const string gateName=@"Local\KisAiTrading.DesktopUpdate";
+#endif
             using (var launcher=Process.GetProcessById(Int32.Parse(args[3])))
-            using (var gate=new Mutex(false,@"Local\KisAiTrading.DesktopUpdate")) {
+            using (var gate=new Mutex(false,gateName)) {
                 Require(Paths.Equals(launcher.MainModule.FileName,Path.Combine(root,Helper)),18);
-                try { Require(gate.WaitOne(0),14); } catch (AbandonedMutexException) {}
-                try { return Install(app,launcher,root,args[1],args[2]); }
+                try { Require(gate.WaitOne(0),21); } catch (AbandonedMutexException) {}
+                try { return Install(app,launcher,root,args[1],args[2],out warning); }
                 finally { gate.ReleaseMutex(); }
             }
         }
@@ -263,13 +267,17 @@ internal static partial class DeskUpdater {
     [STAThread]
     static int Main(string[] args) {
         int code;
-        try { code=Run(args); }
+        string warning=null;
+        try { code=Run(args,out warning); }
         catch (Failure failure) { code=failure.Code; }
         catch (UnauthorizedAccessException) { code=15; }
         catch (IOException) { code=15; }
         catch (Exception) { code=18; }
 #if FIXTURE
         if (args.Length==4) File.WriteAllText(Environment.GetEnvironmentVariable("DESK_TEST_RESULT"),code.ToString());
+#else
+        // A restored app can retry even while the result dialog is open.
+        if (warning!=null) MessageBox.Show(warning,"Trading Desk 업데이트",MessageBoxButtons.OK,MessageBoxIcon.Warning);
 #endif
         return code;
     }

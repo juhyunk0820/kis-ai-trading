@@ -1,4 +1,6 @@
-# 통합 운용 화면과 코드 안내 · v1.0.2
+# 통합 운용 화면과 코드 안내
+
+[메뉴별 사용 안내](ui/README.md) · [서버와 화면의 연결](architecture/README.md)
 
 [사용법](operation-guide.md) · [버전과 공지](versioning.md) · [업데이트·복구](releases.md) · [변경 이력](../CHANGELOG.md)
 
@@ -15,7 +17,7 @@
 ### 코드와 검증 경계
 
 - [조회 경로](../src/server.ts)의 `GET /api/performance`는 한 읽기 전용 트랜잭션에서 [일별 최종 잔고·명세·주문·지수](../src/period-performance.ts)를 읽는다. [대사](../src/period-performance-data.ts)는 시장과 종목 코드로 연결하고 미확인 사유를 함께 반환한다. 주문번호와 명세 원문은 전송하지 않는다.
-- [기간 계산](../web/performance-model.js)과 [표·그래프](../web/performance.js)를 두 클라이언트에서 공용으로 사용한다. [Windows WebView2](../desktop/src/PerformanceFrame.tsx)는 동일 서버의 전용 화면으로만 세션을 전달한다. [메시지 검증](../desktop/src/performance-bridge.ts)은 화면 이동·기간과 상태 알림만 허용한다. 이 경로에는 주문 및 전략 변경 기능이 없다.
+- [기간 계산](../web/performance-model.js)과 [표·그래프](../web/performance.js)를 두 클라이언트에서 공용으로 사용한다. [Windows WebView2](../desktop/src/PerformanceFrame.tsx)는 동일 서버의 전용 화면으로만 세션을 전달한다. [메시지 검증](../desktop/src/performance-bridge.ts)은 화면 이동·기간·상태 알림과 유효한 화면의 제한된 세로 스크롤 신호를 처리한다. [휠 이동 처리](../desktop/src/performance-scroll.ts)와 [프레임](../desktop/src/PerformanceFrame.tsx)이 내부 차트에서 외부 본문으로 이동을 넘긴다. 이 경로에는 주문 및 전략 변경 기능이 없다.
 - [DB와 체결 경계 테스트](../test/period-performance.test.ts), [기간 계산 테스트](../test/performance-model.test.ts), [Windows 연결 테스트](../desktop/test/integrated-navigation.test.mjs)를 함께 실행한다. 합성 명세로 비용·입출금을 검증한 결과와 실제 모의계좌에서 확인된 기간을 나눠 기록한다.
 
 ## 주문 하나를 확인하는 순서

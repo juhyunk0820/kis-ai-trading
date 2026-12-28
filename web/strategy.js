@@ -195,7 +195,7 @@ const strategyEditor = (() => {
       (p.market === "US" ? note("달러만으로 0주여도 원화 자동환전으로 매수할 수 있습니다. 종목별 수량은 합산하지 않으며 주문 직전에 다시 확인합니다.") +
         (power?.verified != null ? note("KIS 확인 " + fmt(power.verified) + " / " + fmt(power.total) +
           "종목 · 매수 공통 예산 " + (power.budgetUsd == null ? "미확인" : fmt(power.budgetUsd) + " USD")) :
-          snapshot.mode === "paper" ? note("운용 데스크에서 미국 구매력 조회를 마친 뒤 다시 미리보세요. 저장한 전략과 종목·거래일·기준가가 일치해야 수량이 표시됩니다.") : "") : "") +
+          snapshot.mode === "paper" ? note("운영 관리 → 운영 점검 → 미국 구매력 조회 후 다시 미리보세요. 종목·거래소·거래일·기준가가 같은 최근 10분의 결과만 표시합니다. 미국장 중에는 당일 조회와 다음 개장 미리보기의 거래일이 다릅니다.") : "") : "") +
       note("입력 자료 점검 · " + (p.eligibleForModel ? "준비됨" : "자료 대기") + " · 미리보기에서는 AI 호출과 주문이 발생하지 않습니다.") +
       (p.notice ? note(p.notice) : "") + note(feedbackLine(p.input.feedback)) +
       (p.riskRule ? note("위험 공시·거래소 지정으로 매수 제외 " + p.riskRule.heldSymbols + "종목 · 공시 수집 " +

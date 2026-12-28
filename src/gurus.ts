@@ -82,6 +82,9 @@ async function secGet(url: string, agent: string, fetcher: Fetcher, maxBytes = 3
   return text;
 }
 const archive = (cik: string, accession: string) => 'https://www.sec.gov/Archives/edgar/data/' + Number(cik) + '/' + accession.replace(/-/g, '');
+// Before atomic imports a failed bulk insert could leave only the filing
+// header. Use the same completeness check for retries, comparisons and reads.
+const hasHoldings = 'EXISTS (SELECT 1 FROM guru_holdings h WHERE h.filing_id=guru_filings.id)';
 
 /** Fetches each investor's two newest 13F-HR periods that are not stored yet. Returns how many filings were added. */
 export async function collectGurus(c: Client, agent: string, fetcher: Fetcher = fetch, list = gurus) {
@@ -105,7 +108,7 @@ export async function collectGurus(c: Client, agent: string, fetcher: Fetcher = 
       }
       const wanted = [...byPeriod.values()].sort((a, b) => b.period.localeCompare(a.period)).slice(0, 2).reverse();
       for (const f of wanted) {
-        if ((await c.query('SELECT 1 FROM guru_filings WHERE accession=$1', [f.accession])).rowCount) continue;
+        if ((await c.query(`SELECT 1 FROM guru_filings WHERE accession=$1 AND ${hasHoldings}`, [f.accession])).rowCount) continue;
         const base = archive(g.cik, f.accession);
         const index = JSON.parse(await secGet(base + '/index.json', agent, fetcher)) as { directory: { item: { name: string }[] } };
         let rows: Row[] | null = null;
@@ -113,9 +116,8 @@ export async function collectGurus(c: Client, agent: string, fetcher: Fetcher = 
           const xml = await secGet(base + '/' + item.name, agent, fetcher);
           if (/informationTable/i.test(xml)) { rows = parseInfoTable(xml, f.filed); break; }
         }
-        if (!rows) throw Error(f.accession + ' 정보표 없음');
-        await storeFiling(c, inv.id, { ...f, url: base + '/' + f.accession + '-index.htm' }, rows);
-        added++;
+        if (!rows?.length) throw Error(f.accession + ' 정보표에서 주식·옵션 내역을 확인할 수 없습니다.');
+        if (await storeFiling(c, inv.id, { ...f, url: base + '/' + f.accession + '-index.htm' }, rows)) added++;
       }
     } catch (e) {
       await c.query('UPDATE guru_investors SET checked_at=now(),error=$2 WHERE id=$1', [inv.id, e instanceof Error ? e.message.slice(0, 300) : '수집 실패']);
@@ -125,19 +127,29 @@ export async function collectGurus(c: Client, agent: string, fetcher: Fetcher = 
 }
 
 export async function storeFiling(c: Client, investorId: string, f: { accession: string; period: string; filed: string; url: string }, rows: Row[]) {
-  const prev = (await c.query<{ id: string }>('SELECT id::text FROM guru_filings WHERE investor_id=$1 AND period<$2 ORDER BY period DESC,filed DESC LIMIT 1', [investorId, f.period])).rows[0];
+  if (!rows.length) throw Error('13F 보유 내역 확인 필요');
+  const prev = (await c.query<{ id: string }>(`SELECT id::text FROM guru_filings WHERE investor_id=$1 AND period<$2 AND ${hasHoldings} ORDER BY period DESC,filed DESC LIMIT 1`, [investorId, f.period])).rows[0];
   const previous = prev ? (await c.query<Row>(`SELECT cusip,put_call AS "putCall",issuer,title,shares::float8 AS shares,value::float8 AS value FROM guru_holdings WHERE filing_id=$1 AND change<>'sold'`, [prev.id])).rows : null;
   const stocks = rows.filter((r) => !r.putCall);
-  const { rows: [filing] } = await c.query<{ id: string }>(
-    `INSERT INTO guru_filings(investor_id,accession,period,filed,url,total_value,positions) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id::text`,
-    [investorId, f.accession, f.period, f.filed, f.url, stocks.reduce((s, r) => s + r.value, 0), stocks.length]);
-  // Fund filings run to thousands of rows, so they go in as arrays.
   const d = diffHoldings(rows, previous);
-  await c.query(`INSERT INTO guru_holdings(filing_id,cusip,put_call,issuer,title,shares,value,change,change_pct)
-    SELECT $1,* FROM unnest($2::text[],$3::text[],$4::text[],$5::text[],$6::numeric[],$7::numeric[],$8::text[],$9::numeric[])`,
-    [filing.id, d.map((r) => r.cusip), d.map((r) => r.putCall), d.map((r) => r.issuer.slice(0, 200)), d.map((r) => r.title.slice(0, 100)),
+  // One statement is atomic for both a pg.Pool and an existing transaction.
+  // Repair only a matching orphan, without replacing completed filings.
+  const { rows: [filing] } = await c.query<{ id: string }>(
+    `WITH filing AS (
+       INSERT INTO guru_filings(investor_id,accession,period,filed,url,total_value,positions) VALUES($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (accession) DO UPDATE SET period=excluded.period,filed=excluded.filed,url=excluded.url,
+         total_value=excluded.total_value,positions=excluded.positions,fetched_at=now()
+       WHERE guru_filings.investor_id=excluded.investor_id AND NOT ${hasHoldings}
+       RETURNING id
+     ), details AS (
+       INSERT INTO guru_holdings(filing_id,cusip,put_call,issuer,title,shares,value,change,change_pct)
+       SELECT filing.id,h.* FROM filing CROSS JOIN unnest($8::text[],$9::text[],$10::text[],$11::text[],
+         $12::numeric[],$13::numeric[],$14::text[],$15::numeric[]) h
+     ) SELECT id::text FROM filing`,
+    [investorId, f.accession, f.period, f.filed, f.url, stocks.reduce((s, r) => s + r.value, 0), stocks.length,
+      d.map((r) => r.cusip), d.map((r) => r.putCall), d.map((r) => r.issuer.slice(0, 200)), d.map((r) => r.title.slice(0, 100)),
       d.map((r) => r.shares), d.map((r) => r.value), d.map((r) => r.change), d.map((r) => r.changePct)]);
-  return filing.id;
+  return filing?.id;
 }
 
 /** Maps unknown CUSIPs to US tickers with OpenFIGI (no key: 10 per request, 25 requests a minute). Misses are cached and retried after 30 days. */
@@ -166,7 +178,7 @@ export async function mapCusips(c: Client, fetcher: Fetcher = fetch, requests = 
 }
 
 const staleDays = 140;
-const latest = `SELECT DISTINCT ON (investor_id) * FROM guru_filings ORDER BY investor_id, period DESC, filed DESC`;
+const latest = `SELECT DISTINCT ON (investor_id) * FROM guru_filings WHERE ${hasHoldings} ORDER BY investor_id, period DESC, filed DESC`;
 
 async function heldTickers(c: Client) {
   const v = (await c.query<{ holdings: { market: string; symbol: string }[] }>(`SELECT holdings FROM valuations ORDER BY as_of DESC LIMIT 1`)).rows[0];
@@ -201,7 +213,7 @@ export async function readGuru(c: Client, id: string, today = new Date()) {
     'SELECT id::text,name,manager,grp,intro,sec_name,error,cik FROM guru_investors WHERE id=$1', [id]);
   if (!inv) return null;
   const filings = (await c.query<{ id: string; period: string; filed: string; url: string; total: number; positions: number; fetched_at: Date }>(
-    `SELECT id::text,period::text,filed::text,url,total_value::float8 AS total,positions,fetched_at FROM guru_filings WHERE investor_id=$1 ORDER BY period DESC, filed DESC LIMIT 2`, [id])).rows;
+    `SELECT id::text,period::text,filed::text,url,total_value::float8 AS total,positions,fetched_at FROM guru_filings WHERE investor_id=$1 AND ${hasHoldings} ORDER BY period DESC, filed DESC LIMIT 2`, [id])).rows;
   const f = filings[0];
   const base = { id: inv.id, name: inv.name, manager: inv.manager, group: inv.grp, intro: inv.intro, secName: inv.sec_name, error: inv.error,
     secUrl: 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&type=13F-HR&CIK=' + inv.cik };

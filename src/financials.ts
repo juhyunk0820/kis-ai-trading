@@ -124,7 +124,12 @@ const ratio = (a: number | null, b: number | null) => (a == null || b == null ||
 const growth = (now: number | null, before: number | null) => (now == null || before == null || before <= 0 ? null : ((now - before) / before) * 100);
 /** Ten checks, each pass 10 / warn 5 / fail 0; the score is scaled over the checks that have data. */
 export function healthScore(s: Statements) {
-  const [y, p] = s.years;
+  const [y, older] = s.years;
+  // Missing annual statements are omitted by the parsers. Never treat a
+  // non-adjacent year as last year's income, growth or opening balance.
+  const p = older?.year === y.year - 1 ? older : undefined;
+  const profit: Check['state'] = y.netIncome == null ? 'na' : y.netIncome <= 0 ? 'fail'
+    : p?.netIncome == null ? 'na' : p.netIncome > 0 ? 'pass' : 'warn';
   const avg = (k: keyof Year) => (y[k] != null && p?.[k] != null ? ((y[k] as number) + (p[k] as number)) / 2 : (y[k] as number | null));
   const eq = avg('equity');
   // With no positive equity, ROE and the debt ratio say nothing useful: ROE is left out and the debt check fails.
@@ -147,8 +152,9 @@ export function healthScore(s: Statements) {
     s.market === 'US' && y.operatingCashFlow != null && y.netIncome != null
       ? { group: '건전성', label: '이익의 질', state: y.operatingCashFlow >= y.netIncome ? 'pass' : y.operatingCashFlow > 0 ? 'warn' : 'fail',
         value: (y.operatingCashFlow >= y.netIncome ? '영업현금흐름 ≥ 순이익' : '영업현금흐름 < 순이익'), rule: '영업현금흐름이 순이익 이상이면 좋음' }
-      : { group: '건전성', label: '흑자 지속', state: y.netIncome == null ? 'na' : y.netIncome > 0 && (p?.netIncome ?? 1) > 0 ? 'pass' : y.netIncome > 0 ? 'warn' : 'fail',
-        value: y.netIncome == null ? '—' : y.netIncome > 0 && (p?.netIncome ?? 1) > 0 ? '2년 연속 흑자' : y.netIncome > 0 ? '흑자 전환' : '적자', rule: '2년 연속 순이익 흑자면 좋음' },
+      : { group: '건전성', label: '흑자 지속', state: profit,
+        value: profit === 'na' ? '—' : profit === 'pass' ? '2년 연속 흑자' : profit === 'warn' ? '흑자 전환' : y.netIncome === 0 ? '손익분기' : '적자',
+        rule: '2년 연속 순이익 흑자면 좋음' },
   ];
   const used = checks.filter((c) => c.state !== 'na');
   const score = used.length ? Math.round((used.reduce((sum, c) => sum + (c.state === 'pass' ? 10 : c.state === 'warn' ? 5 : 0), 0) / (used.length * 10)) * 100) : null;

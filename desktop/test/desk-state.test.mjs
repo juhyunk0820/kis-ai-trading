@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {activeMarket,canReadPlan,checkTarget,planMatches,rowFocus,selectedRow,selectedStep} from "../src/desk-state.ts";
-import {checkItems,deskRows} from "../../web/desk-model.js";
+import {checkItems,deskRows,receiptReview} from "../../web/desk-model.js";
 
 const day="2026-12-28", market="US", symbol="NVDA";
 const opening={market,day,phase:"정규장",progress:{steps:[{key:"selection",tone:"done"},{key:"order",tone:"attention"}]}};
@@ -11,6 +11,17 @@ const prior={...o,id:"o2",origin:"owner_chat",source:null,candidateId:"c2",tradi
 const account={mode:"paper",canManageStrategy:true,automation:{markets:[{market:"KR",phase:"장 마감",day},opening]},
   orders:[o,prior,{...prior,id:"o3",candidateId:"c3",tradingDate:day}]};
 const decision={ref:"decision:plan-US-"+day+":S1",kind:"buy",symbol,side:"buy",candidateId:"c1",proposed:5,allowed:4};
+
+test("Windows는 접수번호 미확인과 최종 체결 미확인에 서로 다른 안내를 표시한다",()=>{
+  const sending={...o,receipt:false,status:"sending",filled:0};
+  assert.match(receiptReview(account,sending).hint,/응답을 먼저 기다/);
+  assert.equal(receiptReview(account,{...sending,status:"uncertain"}).canLink,true);
+  assert.equal(receiptReview(account,{...o,status:"unknown"}).canLink,false);
+  assert.equal(receiptReview(account,{...sending,receipt:undefined}),null);
+  assert.equal(receiptReview({...account,canManageStrategy:false},sending),null);
+  assert.equal(receiptReview({...account,mode:"fixture"},sending),null);
+  assert.equal(receiptReview(account,o),null);
+});
 
 test("Windows 운용 데스크는 선택한 시장, 점검 단계, 현재 진행을 우선순위대로 유지한다",()=>{
   assert.equal(activeMarket(account,null),opening);

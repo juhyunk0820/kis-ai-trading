@@ -120,7 +120,7 @@ export function SignalsView({ session, onExpired, onChart }: { session: Session;
           <Button secondary onPress={() => void load()}>새로고침</Button></View> : null}
       </View>
       {!strategyTab ? <MarketSignals tab={tab as "market" | "score"} call={(path) => call(path)} onChart={onChart} /> : <>
-      <Text style={s.muted}>{data?.note ?? ""} · 채택하면 주문 후보가 되고, 모의계좌는 운용 중일 때 장 시작 후 자동 전송, 실전은 시장·후보에서 비밀번호 승인이 한 번 더 필요합니다.</Text>
+      <Text style={s.muted}>{data?.note ?? ""} · 직접 채택한 시그널은 지시 주문입니다. 모의계좌에서는 자율 주문 일시중지 중에도 정규장에 검사 후 전송될 수 있습니다. 비상 정지는 모든 신규 주문을 막습니다. 실전은 시장·후보에서 추가 승인이 필요합니다.</Text>
       {notice ? <Text accessibilityRole="alert" style={s.notice}>{notice}</Text> : null}
       {error ? <Text accessibilityRole="alert" style={s.error}>{error}</Text> : null}
       {!data ? <Text style={s.muted}>시그널을 불러오는 중입니다.</Text> : data.items.length ? <View style={s.cards}>{data.items.map(card)}</View> :

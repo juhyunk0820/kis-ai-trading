@@ -1,6 +1,6 @@
 # 설계 기록과 시안 보관함
 
-이 프로젝트에서 만든 설계 문서와 화면 시안을 저장소 안에 모아 둔 곳이다. 원본은 claude.ai 문서와 디자인 캔버스이며, 2026-12-11 기준 내용을 그대로 옮겼다. 앞으로 바뀌는 사항은 이 저장소의 문서를 먼저 고치고, 구현 현황은 [구현 현황](implementation.md)이 기준이다.
+이 프로젝트에서 만든 설계 문서와 화면 시안을 저장소 안에 모아 둔 곳이다. 원본은 claude.ai 문서와 디자인 캔버스이며, 2026-12-11 기준 내용을 그대로 옮겼다. 이 문서의 현재·다음 단계는 당시 기준이다. 최신 기능은 [문서 목차](README.md), [변경 이력](../CHANGELOG.md), [검토 결과](review/README.md)에서 확인한다.
 
 ## 보관 방식
 
@@ -15,6 +15,12 @@
 시안 HTML은 Google Fonts의 Noto Sans KR을 불러온다. 인터넷이 없으면 시스템 글꼴로 보인다. 마크다운 본문의 `[embedded content: …]` 자리는 구조도가 있던 곳이며, 그림은 같은 이름의 PDF에서 볼 수 있다.
 
 ## 설계 문서
+
+이전 화면 시안부터 후속 설계까지 순서대로 살펴보려면 아래 문서를 연다.
+
+- [v0.4.0 성과 평가](design-notes/v0.4.0/README.md) · [v0.5.0 AI 운영](design-notes/v0.5.0/README.md) · [v0.6.0 금융 온톨로지](design-notes/v0.6.0/README.md)
+- [v0.7.0 근거 검색](design-notes/v0.7.0/README.md) · [검색 구조](design-notes/v0.7.0/architecture.md) · [비교 기준](design-notes/v0.7.0/evaluation.md) · [검증 기록](design-notes/v0.7.0/validation.md)
+- [v0.8.0 장전 비교 검증](design-notes/v0.8.0/validation.md) · [v0.9.0 장후 점검 검증](design-notes/v0.9.0/validation.md)
 
 | 날짜 | 문서 | 내용 | 구현 상태 |
 |---|---|---|---|
@@ -61,7 +67,9 @@
 
 이전 시안 이미지(초기 Windows·Android 비교, 앱 흐름도)는 [설계 그래프](design-graph.md)에 있다.
 
-## 다음 후보 (설계는 있고 구현은 아직)
+## 2026년 12월 11일에 남았던 후보
+
+후속 버전에서 [모델 비교와 운영](ax/README.md), [앱 자체 업데이트](releases.md) 등이 추가되었다. 아래는 당시 논의 목록이다.
 
 - LLMOps 4단계 평가 세트와 오프라인 평가, 5단계 그림자 운영과 AX 승격 카드, 6단계 역할별 비용 한도, 7단계 개선 제안 자동화
 - 구루 "따라 샀다면?" 백테스트 (13F·미국 일봉 수집 뒤)

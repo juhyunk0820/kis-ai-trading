@@ -46,7 +46,7 @@ const ordersRecent: AxTool<{ market?: 'KR' | 'US'; limit?: number }> = {
 
 const proposalsPending: AxTool<Record<string, never>> = {
   name: 'proposals_pending',
-  description: '위임 한도를 넘어 멈춰 있는 자율 주문 제안 목록입니다. 오너가 확인하면 지시 주문으로 나가고, 거절하면 보내지 않습니다.',
+  description: '채택 전략 알림이나 예산·위임 한도로 대기 중인 자율 주문 제안 목록입니다. 오너가 확인하면 지시 주문으로 나가고, 거절하면 보내지 않습니다.',
   input: { type: 'object', properties: {}, additionalProperties: false },
   ownerOnly: true,
   run: async () => (await db.query(
@@ -87,7 +87,7 @@ const proposalLine = (p: NonNullable<Awaited<ReturnType<typeof pendingProposal>>
 
 const proposalAccept: AxAction<{ candidate_id: string }> = {
   name: 'proposal_accept',
-  description: '위임 한도를 넘어 멈춘 자율 주문 제안을 확인합니다. 확인하면 지시 주문이 되어 이번 정규장에 전송됩니다.',
+  description: '채택 전략 알림이나 예산·위임 한도로 대기 중인 자율 주문 제안을 확인합니다. 확인하면 지시 주문이 되어 자율 주문 일시중지 중에도 정규장에 검사 후 전송될 수 있습니다.',
   input: { type: 'object', properties: { candidate_id: candidateId }, required: ['candidate_id'], additionalProperties: false },
   moneyMoving: true,
   draft: async (i, ctx) => {
@@ -110,7 +110,7 @@ const proposalAccept: AxAction<{ candidate_id: string }> = {
 
 const proposalDismiss: AxAction<{ candidate_id: string }> = {
   name: 'proposal_dismiss',
-  description: '위임 한도를 넘어 멈춘 자율 주문 제안을 보내지 않기로 합니다.',
+  description: '채택 전략 알림이나 예산·위임 한도로 대기 중인 자율 주문 제안을 거절합니다.',
   input: { type: 'object', properties: { candidate_id: candidateId }, required: ['candidate_id'], additionalProperties: false },
   moneyMoving: false,
   draft: async (i) => {

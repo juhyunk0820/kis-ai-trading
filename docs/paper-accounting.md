@@ -1,5 +1,7 @@
 # 모의계좌 손익 대사와 Windows 로그인
 
+[자산과 성과](performance/README.md) · [기간 성과와 일별 명세](performance/account.md) · [AI 판단 평가](performance/assessment.md)
+
 ## 오너가 쓰는 화면
 
 - Windows 첫 화면에서 앱 아이디와 기존 오너 비밀번호를 입력한다. 홈 서버 PC는 기본 연결을 그대로 쓴다. 다른 PC에서는 최초 한 번 **연결 설정**에서 본인이 관리하는 HTTPS 주소를 확인한다. 이전 앱은 업그레이드 전까지 기존 인증 경로를 사용한다.

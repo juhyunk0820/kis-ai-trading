@@ -52,7 +52,7 @@ import { PerformanceFrame } from "./PerformanceFrame";
 import { performanceScrollTarget, type ScrollStep } from "./performance-scroll";
 import { performanceDestinations, type PerformanceLink, type PerformanceView, type Period } from "./performance-bridge";
 import { inquiry, selectFocus, type Focus } from "../../web/desk-core.js";
-import { execution, orderBalance } from "../../web/desk-model.js";
+import { execution, orderBalance, receiptReview } from "../../web/desk-model.js";
 import { ArchiveView } from "./ArchiveView";
 import { ReportSettings } from "./ReportSettings";
 import { StrategySettings } from "./StrategySettings";
@@ -553,6 +553,7 @@ function Dashboard({
   const showLedger = page === "거래 일지" || page === "보유 자산" || page === "포트폴리오";
   const ledger = data && showLedger ? selectedLedger(data, focus, legacyId) : null;
   const selectedOrder = ledger?.order;
+  const receiptGuide = data && selectedOrder && page === "거래 일지" ? receiptReview(data, selectedOrder) : null;
   const balance = ledger?.row?.balance ?? (data && selectedOrder ? orderBalance(data, selectedOrder) : null);
   const ledgerPanel = data && ledger && (focus?.symbol || legacyId) && (
     <Box title={(focus?.name || selectedOrder?.name || focus?.symbol || selectedOrder?.symbol || "기록") + " · " + (focus?.orderId || legacyId ? "주문과 잔고" : "선택한 자산")}>
@@ -560,6 +561,8 @@ function Dashboard({
         {selectedOrder ? <View style={page==="거래 일지"?undefined:s.flex}>
           <Text style={s.mode}>{[ledger.row?.origin, selectedOrder.side === "buy" ? "매수" : "매도", execution(selectedOrder).status].filter(Boolean).join(" · ")}</Text>
           <Row left="주문 번호" sub={time(selectedOrder.updatedAt)} right={selectedOrder.id} />
+          {receiptGuide && <Text style={s.note}>{receiptGuide.hint}{receiptGuide.canLink
+            ? " 웹 거래 일지에서 해당 주문을 선택해 ‘주문 원본·경위’의 ‘주문 대조 요청’을 이용하세요." : ""}</Text>}
           <Row left="주문 가격" right={number(selectedOrder.price) + (selectedOrder.market === "US" ? " USD" : selectedOrder.market === "KR" ? "원" : "")} />
           <Row left="주문 수량" right={number(selectedOrder.quantity) + "주"} />
           <Row left="체결 수량" right={balance?.observedFilled == null ? "확인 전" : number(balance.observedFilled) + "주"} />
@@ -757,7 +760,7 @@ function Dashboard({
         <View style={[s.flex, s.column]}>
           <Box title="운용 상태">
             {data.halted ? <Row left="비상 정지" sub="모든 신규 주문" right="정지 중" /> : null}
-            <Row left="자율 주문" sub="AI가 정한 주문" right={data.running ? "허용" : "일시중지"} />
+            <Row left="자율 주문" sub="장전 AI · 자동 채택 전략" right={data.running ? "허용" : "일시중지"} />
             <Row left="장전 후보" sub="국내·미국" right={data.candidates.length + "건"} />
             <Row left="최근 평가서" right={data.reports[0]?.title || "발행 대기"} />
             <Button secondary onPress={() => change("운영·계좌")}>

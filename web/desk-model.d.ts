@@ -42,3 +42,5 @@ export function deskRows(snapshot: object, market: Focus["market"], day: string,
 export function orderBalance(snapshot: object, order: object): OrderBalance;
 export function checkItems(snapshot: object): CheckItem[];
 export function execution(o:object):{status:string;tone:string;reason:string};
+export function receiptReview(snapshot: {mode:string;canManageStrategy?:boolean},
+  order: {status:string;receipt?:boolean}):{canLink:boolean;hint:string}|null;

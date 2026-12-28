@@ -7,11 +7,12 @@ import {webViewIsland} from "./viewport";
 import {Button} from "./controls";
 import {performanceInit, performanceMessage, type PerformanceLink, type PerformanceView, type Period} from "./performance-bridge";
 import {theme} from "./theme";
+import {performanceScrollScript, type ScrollStep} from "./performance-scroll";
 
 type Props = {
   session:Session; data:Snapshot; tab:PerformanceView; selection:Partial<Period>; visible:boolean; revision:number;
   light:boolean; refresh:number; onNavigate:(link:PerformanceLink)=>void; onRange:(period:Period)=>void;
-  onExpired:()=>void; fallback:React.ReactNode;
+  onExpired:()=>void; fallback:React.ReactNode; onPageScroll:(step:ScrollStep)=>void;
 };
 
 // Login and role/mode changes unmount this subtree. A tab change only
@@ -21,7 +22,7 @@ export function PerformanceFrame(props:Props) {
   return <ReadOnlyFrame key={attempt} {...props} retry={()=>retry(n=>n+1)}/>;
 }
 
-function ReadOnlyFrame({session,data,tab,selection,light,refresh,onRange,onNavigate,onExpired,fallback,retry,visible,revision}:Props & {retry:()=>void}) {
+function ReadOnlyFrame({session,data,tab,selection,light,refresh,onRange,onNavigate,onExpired,onPageScroll,fallback,retry,visible,revision}:Props & {retry:()=>void}) {
   const web = useRef<WebView>(null);
   const url = session.base + "/performance-frame.html";
   const {scale} = useDeskViewport();
@@ -36,6 +37,7 @@ function ReadOnlyFrame({session,data,tab,selection,light,refresh,onRange,onNavig
       web.current?.postMessage(JSON.stringify({type:"pause"}));
       return;
     }
+    web.current?.injectJavaScript(performanceScrollScript(serial.current));
     web.current?.postMessage(performanceInit(session,data,tab,light,selection,reusable.current?serial.current:undefined));
   }
   // A quote/snapshot or a period reported by this frame is not a navigation.
@@ -71,6 +73,7 @@ function ReadOnlyFrame({session,data,tab,selection,light,refresh,onRange,onNavig
     }
     if (!visible || !authorized.current) return;
     if (message.type === "height") resize(message.height);
+    else if (message.type === "scroll" && message.viewId===serial.current) onPageScroll(message.step);
     else if (message.type === "expired") onExpired();
     else if (message.type === "range") {
       const {from,to,market,symbol}=message;

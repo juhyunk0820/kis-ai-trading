@@ -11,5 +11,5 @@ $options = @('/nologo','/target:winexe','/platform:x64','/optimize+','/warnaserr
     '/reference:System.IO.Compression.dll','/reference:System.Runtime.Serialization.dll',
     '/reference:System.Windows.Forms.dll','/reference:System.Net.Http.dll')
 if ($Fixture) { $options += '/define:FIXTURE' }
-& $csc @options "/out:$output" $source
+& $csc @options "/out:$output" $source (Join-Path $PSScriptRoot 'DeskPackage.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Failed to compile the desktop updater.' }

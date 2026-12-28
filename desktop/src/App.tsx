@@ -49,6 +49,7 @@ import { chatDestination, controlReplies, holdingFocus, matchesReview, menuGroup
   orderSource, orderSources, ownerPages, pageKey, remember, selectedLedger,
   type Destination, type DeskList, type OrderSource, type Page, type Visit } from "./desk-navigation";
 import { PerformanceFrame } from "./PerformanceFrame";
+import { performanceScrollTarget, type ScrollStep } from "./performance-scroll";
 import { performanceDestinations, type PerformanceLink, type PerformanceView, type Period } from "./performance-bridge";
 import { inquiry, selectFocus, type Focus } from "../../web/desk-core.js";
 import { execution, orderBalance } from "../../web/desk-model.js";
@@ -247,6 +248,14 @@ function Dashboard({
   const [receivedAt, setReceivedAt] = useState<string>();
   const pageScroll = useRef<ScrollView>(null);
   const scrollY = useRef(0), restoreY = useRef<number | null>(null);
+  const scrollBounds = useRef({viewport:0,content:0});
+  function scrollPerformance(step:ScrollStep) {
+    const y = performanceScrollTarget(scrollY.current,scrollBounds.current,step);
+    restoreY.current = null;
+    if (y === scrollY.current) return;
+    scrollY.current = y;
+    pageScroll.current?.scrollTo({y,animated:false});
+  }
   function position(y: number) {
     scrollY.current = y;
     restoreY.current = y > 0 ? y : null;
@@ -653,7 +662,7 @@ function Dashboard({
     return <PerformanceFrame session={session} data={data} revision={frameVersion} visible={showDesk||showPerformance}
       tab={tab} light={lightCharts} refresh={chartRefresh} fallback={fallback}
       selection={period.current}
-      onExpired={logout} onNavigate={navigatePerformance}
+      onExpired={logout} onNavigate={navigatePerformance} onPageScroll={scrollPerformance}
       onRange={range=>{
         period.current=range;
         if (tab!=="home" && focus?.symbol && (focus.symbol!==range.symbol || focus.market!==range.market)) {
@@ -838,9 +847,11 @@ function Dashboard({
         ))}</View>}
         {page!=="운용 데스크" && data?.tape && <View style={s.ticker}><TapeStrip tape={data.tape} />{showClock&&<Text style={s.stamp}>계좌 {time(data.asOf)}</Text>}</View>}
         <ScrollView
-          ref={pageScroll} scrollEventThrottle={64}
+          ref={pageScroll} showsVerticalScrollIndicator scrollEventThrottle={showDesk||showPerformance?16:64}
+          onLayout={e => { scrollBounds.current.viewport = e.nativeEvent.layout.height; }}
           onScroll={e => { scrollY.current = Math.max(0,e.nativeEvent.contentOffset.y); }}
           onContentSizeChange={(_, height) => {
+            scrollBounds.current.content = height;
             const y = restoreY.current;
             if (y !== null && height > y) {
               pageScroll.current?.scrollTo({y, animated:false});

@@ -43,7 +43,8 @@ export async function periodPerformance(c:PoolClient, asOf:Date) {
     WHERE status IS NULL OR filled<>0 OR status NOT IN ('not_sent','rejected','cancelled')
     UNION ALL
     SELECT market,symbol,NULL::text AS exchange,trading_date::text AS day,side,quantity::float8,status,filled::float8,
-           filled_amount::float8 AS amount,last_seen AS observed,first_seen AS created,NULL,NULL,false,true
+           filled_amount::float8 AS amount,last_seen AS observed,first_seen AS created,
+           CASE WHEN last_seen<=$1 THEN broker_id END,branch,false,true
     FROM external_order_observations
     WHERE first_seen <= $1 AND trading_date >= $2::date-2`,[cutoff,balances[0].day])).rows;
   const indices=(await c.query<IndexClose>(`

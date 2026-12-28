@@ -147,11 +147,12 @@ function sourcePanel(r) {
   const tr=(title,text,detail,ok=false)=>`<div class="p-proof"><span>${title}</span><b class="${ok?'p-proven':''}">${esc(text)}</b><small>${esc(detail)}</small></div>`;
   const exchange=(m,title)=>{
     const items=range.map(d=>d.evidence?.[m]).filter(Boolean);
-    const count=k=>items.reduce((s,i)=>s+i[k],0);
+    const count=k=>items.reduce((s,i)=>s+(i[k]??0),0);
     const item=e[m];
     const when=item?formatDate(item.asOf)+' 조회 · '+(item.complete?item.matched+'건 일치 / 주문 '+item.count+'건':'대사 필요'):'선택일 조회 대기';
     return tr(title+' · 기간 내 누적 체결',items.length?count('matched')+'건 일치 / 체결 주문 '+count('filled')+'건':'조회 대기',
-      '거래일 기준 '+items.length+'일 조회 · '+when,items.length&&items.every(i=>i.complete&&i.filled===i.matched));
+      '거래일 기준 '+items.length+'일 조회 · '+when+(count('duplicates')?' · 중복 관측 '+count('duplicates')+'건 제외':''),
+      items.length&&items.every(i=>i.complete&&i.filled===i.matched));
   };
   const desk=row.account.basis==='review';
   const detail=(source,value)=>finite(value)?won(value,false)+(row.at===source.at?'':' · '+formatDate(source.at)+' 수신'):'미수신';

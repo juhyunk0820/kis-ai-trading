@@ -230,6 +230,33 @@ test('matched US trade with a provable KST interval reports only a USD result un
     assert.equal('pnlUsd' in run([a,b],[{...o,...change}]).days[1].positions[0],false);
   }
 });
+test('one exact external duplicate is collapsed only for a complete independent broker match',()=>{
+  const scope='test-duplicate';
+  const local={...order,exchange:'NASD',market:'US' as const,symbol:'ABC',broker_id:'00012345',branch:'002'};
+  const external={...local,external:true,broker_id:'12345',branch:'2'};
+  const key=kisOrderKey(scope,'US',local.day,local.broker_id);
+  const shared={market:'US' as const,day:local.day,valuation_at:null,observed_at:new Date(day(9))};
+  const scan={...shared,source:'execution_scan',item_key:'summary',facts:{complete:true,ambiguous:false,count:1,set_key:kisSetKey(scope,[key])}};
+  const entry={...shared,source:'execution',item_key:key,facts:{exchange:'NASD',symbol:local.symbol,side:local.side,
+    quantity:local.qty,remaining:0,filled:1,status:'filled',amount:1050,original_key:null,
+    branch_key:kisBranchKey(scope,'2'),ambiguous:false,ord_tmd:'130100'}};
+  const rows=[scan,entry];
+  const result=reconcileEvidence(scope,[local,external],rows);
+  assert.equal(result.orders.length,1);
+  assert.equal(result.orders[0].history,'matched');
+  assert.equal(result.orders[0].external,false);
+  assert.equal(result.summary.get(local.day)?.US?.duplicates,1);
+  assert.equal(local.history,undefined);
+  assert.equal(external.external,true);
+  for(const patch of [{broker_id:'12346'},{day:day(7)},{branch:null},{branch:'3'},{symbol:'DEF'},{side:'sell'},
+     {status:'partial'},{qty:4},{filled:0},{amount:1051},{observed:new Date(day(10))}]){
+    assert.equal(reconcileEvidence(scope,[local,{...external,...patch}],rows).orders.length,2);
+  }
+  for(const sources of [[],[entry],[{...scan,facts:{...scan.facts,complete:false}},entry]])
+    assert.equal(reconcileEvidence(scope,[local,external],sources).orders.length,2);
+  assert.equal(reconcileEvidence(scope,[local,external,external],rows).orders.length,3);
+  assert.equal(reconcileEvidence(scope,[local,local,external],rows).orders.length,3);
+});
 test('a later matched US order on the same exchange day cannot erase the earlier KST interval',()=>{
   const buy:Order={...order,market:'US',symbol:'ABC',exchange:'NASD',day:day(7),amount:100,history:'matched',
     created:new Date(day(7)+'T14:35Z'),observed:new Date(day(7)+'T14:36Z')};

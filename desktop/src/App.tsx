@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { DeskViewport } from "./DeskViewport";
+import { DeskViewport, useWindowDpi } from "./DeskViewport";
 import { deskLayout, islandScale } from "./viewport";
 import { DesktopLogin, LoginManagement } from "./DesktopLogin";
 import type { OwnerSession } from "./desktop-identity";
+import { clearSessionReads } from "./session-reads";
 import {
   ActivityIndicator,
   AppState,
@@ -263,7 +264,8 @@ function Dashboard({
   const outer = useWindowDimensions();
   const [client, setClient] = useState<{width:number; height:number}>();
   const {width, height} = client ?? outer;
-  const scale = islandScale(outer.width, client?.width ?? 0, outer.scale);
+  const dpi = useWindowDpi();
+  const scale = islandScale(outer.width, client?.width ?? 0, outer.scale,dpi);
   const viewport = React.useMemo(() => ({width, height, scale}), [width, height, scale]);
   const [contentWidth,setContentWidth] = useState<number>();
   const {compact,short,stackCards,wrapHeader,showClock} = deskLayout(width,height,outer.fontScale,contentWidth);
@@ -277,6 +279,7 @@ function Dashboard({
         if (alive) {
           const next = snapshot.mode + "/" + (snapshot.canManageStrategy === true);
           if (scope.current && scope.current !== next) {
+            clearSessionReads(session);
             setFocus(null); setHistory([]); setList(undefined); setLegacyId(undefined); replaceControl();
             setPage("운용 데스크"); setExpanded(false); setOpenedStrategy(false); setLabOpen(null);
             setDestination("home"); setSource("전체"); period.current={};
@@ -318,6 +321,7 @@ function Dashboard({
       listener.remove();
       watcher.current?.close();
       watcher.current = null;
+      clearSessionReads(session);
     };
   }, [session, logout]);
   function refreshAccount() {
@@ -646,7 +650,7 @@ function Dashboard({
     if (!connected) return <View style={s.column}>
       <Text style={s.warn}>연결 복구 대기 · 마지막 수신 자료입니다.</Text>{fallback}
     </View>;
-    return <PerformanceFrame key={[tab,frameVersion,lightCharts].join("/")} session={session} data={data}
+    return <PerformanceFrame session={session} data={data} revision={frameVersion} visible={showDesk||showPerformance}
       tab={tab} light={lightCharts} refresh={chartRefresh} fallback={fallback}
       selection={period.current}
       onExpired={logout} onNavigate={navigatePerformance}
@@ -657,13 +661,16 @@ function Dashboard({
         }
       }}/>
   };
-  const home = data && page === "운용 데스크" && (
+  const showDesk=page==="운용 데스크", showPerformance=page==="포트폴리오";
+  const surface=showDesk?"home":showPerformance?"performance":"hidden";
+  const home = data && (
     <>
-      <IndexStrip tape={data.tape}/>
+      {showDesk && <IndexStrip tape={data.tape}/>}
       <UnifiedDesk data={data} session={session} focus={focus} onFocus={choose} onOpen={open} onExpired={logout}
         onRowOpen={(to,row,report) => open(to,row,report,row)}
-        stackCards={stackCards} overview={performancePanel("home")}
-        summary={<View style={[s.duo,stackCards&&s.stacked]}>
+        surface={surface} stackCards={stackCards}
+        overview={performancePanel(showDesk?"home":current==="compare"?"compare":current==="profitCalendar"?"calendar":"overview")}
+        summary={showDesk && <View style={[s.duo,stackCards&&s.stacked]}>
           <View style={stackCards?undefined:s.flex}>
             <Box title="보유 자산">
               <Row left="원화 현금" right={money(data.accountDetails?.cash?.KRW)}/>
@@ -685,8 +692,8 @@ function Dashboard({
           </View>
         </View>}
         compact={compact} list={list} onList={setList} />
-      <Button secondary onPress={() => setExpanded(!expanded)}>{expanded ? "상세 내역 접기" : "자동운용 상세 · 계좌 요약 보기"}</Button>
-      {expanded && <>
+      {showDesk && <Button secondary onPress={() => setExpanded(!expanded)}>{expanded ? "상세 내역 접기" : "자동운용 상세 · 계좌 요약 보기"}</Button>}
+      {showDesk && expanded && <>
       <AutomationStatus status={data.automation}
         onEvaluation={data.canManageStrategy === true ? (market, day) => change("AI 판단 평가", {market, day}) : undefined}
         powerAction={powerAction} />
@@ -881,7 +888,7 @@ function Dashboard({
                   계좌 연결 대기 · 운영·계좌에서 상태를 확인하세요.
                 </Text>
               ) : null}
-              {page === "운용 데스크" && home}
+              {home}
               {page === "운영 점검" && data.canManageStrategy === true && (
                 <UnifiedDesk data={data} session={session} focus={focus} onFocus={choose} onOpen={open}
                   onExpired={logout} compact={compact} checksOnly powerAction={powerAction} />
@@ -916,7 +923,6 @@ function Dashboard({
               )}
               {page === "포트폴리오" && (
                 <>
-                  {performancePanel(current==="compare"?"compare":current==="profitCalendar"?"calendar":"overview")}
                   {ledgerPanel}
                   {current==="portfolio" && <>
                   <Box title="최근 계좌 평가">
@@ -991,7 +997,7 @@ function Dashboard({
                   <MarketView data={data} session={session} busy={busy || !approvalReady || !owner} onApprove={openApproval} onExpired={logout}
                     focus={focus} onFocus={choose} onOpen={open} />
                   {!focus?.symbol && <MarketQuotes tape={data.tape} />}
-                  {!focus?.symbol && <MarketOverview session={session} onExpired={logout} />}
+                  {!focus?.symbol && <MarketOverview session={session} data={data} onExpired={logout} />}
                 </>
               )}
               {page === "거래 일지" && (
@@ -1048,7 +1054,7 @@ function Dashboard({
                       지금 평가서 생성
                     </Button>
                   </Box>
-                  <ArchiveView session={session} initialId={openedChatReport}
+                  <ArchiveView session={session} data={data} onExpired={logout} initialId={openedChatReport}
                     refreshKey={`${archiveRevision}:${data.reports[0]?.id ?? ""}:${data.reports[0]?.analysisStatus ?? ""}:${data.reports[0]?.asOf ?? ""}`} />
                   </>}
                 </>

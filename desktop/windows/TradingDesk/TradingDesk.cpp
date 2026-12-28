@@ -8,6 +8,7 @@
 
 #include "NativeModules.h"
 #include "DesktopIdentity.h"
+#include <DesktopWindowBridge.h>
 #include <MddBootstrap.h>
 #include <WindowsAppSDK-VersionInfo.h>
 #include <algorithm>
@@ -60,6 +61,31 @@ struct TradingDeskUpdater {
   }
 };
 
+// RN Windows can keep reporting the initial outer window pixels after
+// resizing. Query this app's HWND and notify JS when moving between monitors.
+REACT_MODULE(TradingDeskWindow)
+struct TradingDeskWindow {
+  HWND window{};
+  winrt::Microsoft::ReactNative::ReactNotificationSubscriptionRevoker subscription;
+
+  REACT_EVENT(onDpiChanged, L"TradingDeskDpiChanged")
+  std::function<void(double)> onDpiChanged;
+
+  REACT_INIT(initialize)
+  void initialize(winrt::Microsoft::ReactNative::ReactContext const &context) noexcept {
+    using namespace winrt::Microsoft::ReactNative;
+    window = reinterpret_cast<HWND>(ReactCoreInjection::GetTopLevelWindowId(context.Properties().Handle()));
+    subscription = ReactNotificationSubscriptionRevoker{SubscribeToWindowMessage(
+      context.Notifications(), WM_DPICHANGED,
+      [notify = onDpiChanged](HWND, const DesktopWindowMessage &message) noexcept {
+        if (notify) notify(static_cast<double>(LOWORD(message.WParam)));
+      }).Handle()};
+  }
+
+  REACT_SYNC_METHOD(dpi)
+  double dpi() noexcept { return static_cast<double>(GetDpiForWindow(window)); }
+};
+
 namespace {
 RECT monitorWorkArea(HWND window) {
   MONITORINFO monitor{sizeof(MONITORINFO)};
@@ -77,7 +103,11 @@ SIZE fitToMonitor(HWND window, LONG widthDip, LONG heightDip, const RECT &area) 
 }
 
 LRESULT CALLBACK windowLimits(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
-                              UINT_PTR id, DWORD_PTR) {
+                              UINT_PTR id, DWORD_PTR data) {
+  if (message == WM_DPICHANGED && data) {
+    const auto &notifications = *reinterpret_cast<const winrt::Microsoft::ReactNative::ReactNotificationService *>(data);
+    winrt::Microsoft::ReactNative::ForwardWindowMessage(notifications, window, message, wParam, 0);
+  }
   if (message == WM_GETMINMAXINFO) {
     const auto result = DefSubclassProc(window, message, wParam, lParam);
     auto &track = reinterpret_cast<MINMAXINFO *>(lParam)->ptMinTrackSize;
@@ -180,7 +210,8 @@ _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE, PSTR 
   const HICON largeIcon = loadWindowIcon(SM_CXICON);
   if (smallIcon) SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(smallIcon));
   if (largeIcon) SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(largeIcon));
-  SetWindowSubclass(window, windowLimits, 1, 0);
+  const winrt::Microsoft::ReactNative::ReactNotificationService notifications{settings.Notifications()};
+  SetWindowSubclass(window, windowLimits, 1, reinterpret_cast<DWORD_PTR>(&notifications));
   const RECT area = monitorWorkArea(window);
   const auto initial = fitToMonitor(window, 1440, 900, area);
   appWindow.MoveAndResize({area.left + (area.right - area.left - initial.cx) / 2,

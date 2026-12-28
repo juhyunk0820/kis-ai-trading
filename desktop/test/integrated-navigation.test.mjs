@@ -86,11 +86,11 @@ test("the shipped frame accepts native home and A/B/C messages, preserves stock 
     return {status:unauthenticated?401:200,ok:!unauthenticated,json:async()=>({days:[]})};
   });
   t.mock.method(performanceView,"open",view=>{options=view;});
-  t.mock.method(performanceView,"home",(root,_,view)=>{options={...view,tab:"home"};});
+  t.mock.method(performanceView,"home",(root,snapshot,view)=>{assert.equal(snapshot.mode,data.mode);options={...view,tab:"home"};});
   t.mock.method(performanceView,"refresh",()=>{refresh++;});
   for(const [tab,webTab] of [["home","home"],["overview","portfolio"],["compare","compare"],["calendar","profitCalendar"]]){
     await import("../../web/performance-frame.js?native="+tab);
-    assert.deepEqual(events.shift(),{type:"ready"});
+    assert.deepEqual(events.shift(),{type:"ready",reuse:true});
     const message=performanceInit(session,data,tab,tab==="compare",{...period,orderId:"private-order"});
     assert.doesNotMatch(message,/private-order/);
     deliver({data:message});
@@ -109,6 +109,18 @@ test("the shipped frame accepts native home and A/B/C messages, preserves stock 
     deliver({data:'{"type":"refresh"}'});
   }
   assert.equal(refresh,4);
+  const old=options;
+  deliver({data:'{"type":"pause"}'});
+  deliver({data:'{"type":"refresh"}'});
+  assert.equal(refresh,4);
+  deliver({data:performanceInit(session,data,"overview",false,{},35)});
+  assert.notEqual(options,old);
+  assert.equal(options.tab,"portfolio");
+  assert.equal(options.focus.symbol,"");
+  const late=JSON.stringify({type:"navigate",page:"compare",viewId:34});
+  assert.equal(performanceMessage(session.base,frame,late,35),null);
+  assert.equal(performanceMessage(session.base,frame,late,34).page,"compare");
+  assert.deepEqual(events.shift(),{type:"height",height:414});
   unauthenticated=true;
   await assert.rejects(options.request());
   assert.deepEqual(events,[{type:"expired"}]);

@@ -10,6 +10,7 @@ import {StockChart} from "./StockChart";
 import {bookLabel,watchBook,type Book} from "../../web/chart";
 import {HttpError,request,type Candidate,type Quote,type Session,type Snapshot} from "./connection";
 import {grade,marks,yearCells,yearHeads,type Health} from "./health-text";
+import {useSessionRead} from "./session-reads";
 
 type Stock={market:string;symbol:string;name:string;exchange?:string;quote?:Quote};
 type Detail=Stock&{quote?:Quote};
@@ -64,10 +65,12 @@ const quoteTimes=(q:Quote)=>[q.quality,q.sourceTime?"시세 기준 "+clock(q.sou
 type StockProps=Pick<Props,"data"|"session"|"focus"|"onOpen"|"onFocus"|"onExpired">&{market:string;symbol:string;onClose:()=>void};
 function StockDetail({data,session,market,symbol,focus,onOpen,onFocus,onClose,onExpired}:StockProps) {
   const [wide,setWide]=useState(false);
-  const [detail,setDetail]=useState<Detail|null>(null),[book,setBook]=useState<Book|null>(null),[sources,setSources]=useState<Sources|null>(null);
-  const [health,setHealth]=useState<Health|null>(null),[healthError,setHealthError]=useState("");
+  const [detail,setDetail]=useState<Detail|null>(null),[book,setBook]=useState<Book|null>(null);
   const [detailError,setDetailError]=useState(""),[bookError,setBookError]=useState(""),[sourceError,setSourceError]=useState("");
   const path="/api/market/"+market+"/"+encodeURIComponent(symbol);
+  const articles=useSessionRead<Sources>(session,data,onExpired,path+"/sources");
+  const sources=articles.value;
+  const health=useSessionRead<Health>(session,data,onExpired,path+"/health");
   const expiry=useRef(onExpired);expiry.current=onExpired;
   const phase=data.state?.find(x=>x.key==="session-"+market)?.value as {phase?:string}|undefined;
   const isOpen=phase?.phase?phase.phase==="open":undefined;
@@ -85,11 +88,6 @@ function StockDetail({data,session,market,symbol,focus,onOpen,onFocus,onClose,on
       else setDetailError("선택한 종목의 자료를 확인하지 못했습니다.");
     })
       .catch(e=>{if(active)failure(e,setDetailError);});
-    void request<Sources>(session.base,path+"/sources",session.token).then(x=>{if(active)setSources(x);})
-      .catch(e=>{if(active)failure(e,setSourceError);});
-    setHealth(null);setHealthError("");
-    void request<Health>(session.base,path+"/health",session.token).then(x=>{if(active)setHealth(x);})
-      .catch(e=>{if(active)failure(e,setHealthError);});
     return ()=>{active=false;};
   },[path,session.base,session.token]);
   useEffect(()=>{
@@ -134,16 +132,18 @@ function StockDetail({data,session,market,symbol,focus,onOpen,onFocus,onClose,on
     {focus?.market===market&&focus.symbol===symbol&&onOpen&&onFocus&&
       <MarketAnalysis data={data} session={session} focus={focus} onOpen={onOpen} onFocus={onFocus} onExpired={onExpired}/>}
     {data.canManageStrategy===true&&data.mode!=="live"&&<DecisionTrace session={session} onExpired={onExpired} market={market} symbol={symbol}/>}
+    {articles.previous&&<Hint>이전 기사·공시·재무제표 표시 · {articles.error?"갱신 실패":"갱신 중"}</Hint>}
     {sources?.news?.length ? <><Sub>관련 기사</Sub><Links items={sources.news} onError={setSourceError}/>
       <Links items={[{title:"SBHNews · 기사 제목 원문 · CC BY 4.0",url:"https://creativecommons.org/licenses/by/4.0/"}]} onError={setSourceError}/></>:null}
-    <Sub>최근 공시</Sub>{sources?.filings.length?<Links items={sources.filings} onError={setSourceError}/>:<Hint>{sources?"확인된 회사별 공시 목록이 없습니다.":sourceError || "공식 자료 조회 중"}</Hint>}
+    <Sub>최근 공시</Sub>{sources?.filings.length?<Links items={sources.filings} onError={setSourceError}/>:<Hint>{sources?"확인된 회사별 공시 목록이 없습니다.":articles.error || "공식 자료 조회 중"}</Hint>}
     <Sub>재무제표</Sub>{sources && <>
       {sources.metrics.map(x=><View style={styles.between} key={x.label}><Text style={styles.text}>{x.label}</Text><Text style={styles.value}>{x.value}</Text></View>)}
       {sources.metrics.length>0?<Hint>{sources.period} 기준 · {sources.unit}</Hint>:null}
       <Links items={sources.statements} onError={setSourceError}/><Hint>{sources.source}</Hint>
       {sources.notice?<Hint>{sources.notice}</Hint>:null}<Links items={sources.links} onError={setSourceError}/></>}
     {sourceError?<Hint>{sourceError}</Hint>:null}
-    <HealthBlock health={health} error={healthError}/>
+    {health.previous&&<Hint>이전 재무 체력 표시 · {health.error?"갱신 실패":"갱신 중"}</Hint>}
+    <HealthBlock health={health.value??null} error={health.error??""}/>
   </Box>;
 }
 export function MarketView({data,session,busy=false,onApprove,onExpired,focus,onFocus,onOpen}:Props) {

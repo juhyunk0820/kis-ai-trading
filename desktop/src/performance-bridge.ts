@@ -7,9 +7,9 @@ export type PerformanceView = "home" | "overview" | "compare" | "calendar";
 
 // Only send the approved period and symbol, never the snapshot, an anchor or
 // a command. Call this only after a ready event from the exact frame address.
-export function performanceInit(session:Session,data:Snapshot,tab:PerformanceView,light:boolean,selection:Partial<Period>) {
+export function performanceInit(session:Session,data:Snapshot,tab:PerformanceView,light:boolean,selection:Partial<Period>,viewId?:number) {
   const {from,to,market,symbol}=selection;
-  return JSON.stringify({type:"init",token:session.token,tab,from,to,
+  return JSON.stringify({type:"init",token:session.token,tab,from,to,viewId,
     ...(tab==="home"?{}:{market,symbol}),owner:data.canManageStrategy===true,mode:data.mode,
     theme:light?"light":"dark",asOf:data.asOf});
 }
@@ -18,7 +18,7 @@ export const performanceDestinations = {
   assets:"assets", evaluations:"evaluations", statement:"statements", strategyPerformance:"aiPerformance",
 } as const satisfies Record<string,Destination>;
 export type PerformanceLink = {type:"navigate"; page:keyof typeof performanceDestinations; market?:"KR"|"US"; symbol?:string};
-type FrameEvent = PerformanceLink | {type:"ready"} | {type:"expired"} | {type:"height";height:number} | ({type:"range"} & Period);
+type FrameEvent = PerformanceLink | {type:"ready";reuse?:true} | {type:"expired"} | {type:"height";height:number} | ({type:"range"} & Period);
 
 function day(value:unknown):value is string {
   if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d$/.test(value)) return false;
@@ -28,13 +28,15 @@ function day(value:unknown):value is string {
 
 // Read-only frame. Never accept credentials, mutations, URLs, order references
 // or arbitrary route names from WebView2. Login already validates session.base.
-export function performanceMessage(base:string, url:string, data:unknown):FrameEvent|null {
+export function performanceMessage(base:string, url:string, data:unknown, expectedView?:number):FrameEvent|null {
   if (url !== base + "/performance-frame.html" || typeof data !== "string" || data.length > 2048) return null;
   let value:unknown;
   try { value = JSON.parse(data); } catch { return null; }
   if (!value || typeof value !== "object") return null;
-  const {type,height,from,to,page,market,symbol} = value as Record<string,unknown>;
-  if (type === "ready" || type === "expired") return {type};
+  const {type,height,from,to,page,market,symbol,reuse,viewId} = value as Record<string,unknown>;
+  if (type === "ready") return reuse===true?{type,reuse:true}:{type};
+  if (expectedView!==undefined && expectedView!==viewId) return null;
+  if (type === "expired") return {type};
   if (type === "height" && typeof height === "number" && height > 0 && height <= 12000) return {type,height:Math.ceil(height)};
   const stock:StockScope = {};
   if (market != null) {

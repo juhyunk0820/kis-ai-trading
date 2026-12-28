@@ -1,7 +1,8 @@
 import { theme } from "./theme";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { request, type Session } from "./connection";
+import { request, type Session, type Snapshot } from "./connection";
+import { denied, sessionReads } from "./session-reads";
 import { Box, Button } from "./controls";
 import type { ArchiveRun, ArchiveBlock } from "./archive-types";
 export type { ArchiveBlock } from "./archive-types";
@@ -38,37 +39,54 @@ type Detail = Item & { blocks: ArchiveBlock[]; body: string; sources: (string | 
 type Category = {id: string; label: string};
 type Page = {items: Item[]; next: string | null; categories: Category[]};
 const time = (value: string) => new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", hour12: false }) + " KST";
-export function ArchiveView({ session, refreshKey, initialId="" }: { session: Session; refreshKey: string | number; initialId?:string }) {
+export function ArchiveView({ session, data, onExpired, refreshKey, initialId="" }: {
+  session: Session; data: Snapshot; onExpired:()=>void; refreshKey: string | number; initialId?:string;
+}) {
   const [kind, setKind] = useState(""), [search, setSearch] = useState("");
-  const [query, setQuery] = useState(""), [filterOpen, setFilterOpen] = useState(false), [categories, setCategories] = useState<Category[]>([]);
-  const [rows, setRows] = useState<Item[]>([]), [next, setNext] = useState<string | null>(null);
+  const [query, setQuery] = useState(""), [filterOpen, setFilterOpen] = useState(false);
+  const store=sessionReads(session,data);
+  const params = [query && "q=" + encodeURIComponent(query), kind && "kind=" + encodeURIComponent(kind)].filter(Boolean).join("&");
+  const path="/api/archive/reports" + (params ? "?" + params : "");
+  const selection=useMemo(()=>({store,path}),[store,path]);
+  const [list,setList]=useState<{selection:object; page:Page}>();
+  const page=list?.selection===selection ? list.page : store.peek<Page>(path);
+  const {items:rows=[],categories=[],next}=page??{};
   const [loading, setLoading] = useState(false), [error, setError] = useState(""), [detail, setDetail] = useState<Detail | null>(null);
   const [selectedId, setSelectedId] = useState(initialId), [detailError, setDetailError] = useState("");
   const pageVersion = useRef(0), detailVersion = useRef(0);
   const load = useCallback(async (cursor: string | null) => {
     const seq = ++pageVersion.current;
     setLoading(true); setError("");
-    if (!cursor) { setRows([]); setNext(null); }
-    const params = [query && "q=" + encodeURIComponent(query), kind && "kind=" + encodeURIComponent(kind),
-      cursor && "cursor=" + encodeURIComponent(cursor)].filter(Boolean).join("&");
     try {
-      const response = await request<Page>(session.base, "/api/archive/reports" + (params ? "?" + params : ""), session.token);
+      // Reuse only the first page. A cursor always belongs to the freshly fetched list.
+      const response = cursor
+        ? await request<Page>(session.base,path+(params?"&":"?")+"cursor="+encodeURIComponent(cursor),session.token)
+        : await store.refresh<Page>(path,undefined,refreshKey);
       if (seq !== pageVersion.current) return;
-      setRows(prior => cursor ? prior.concat(response.items) : response.items); setNext(response.next);
-      setCategories(response.categories);
-    } catch (e) { if (seq === pageVersion.current) setError(e instanceof Error ? e.message : "기록 조회 실패"); }
+      setList(prior=>({selection,page:cursor&&prior?.selection===selection
+        ? {...response,items:prior.page.items.concat(response.items)} : response}));
+    } catch (e) {
+      if(seq!==pageVersion.current)return;
+      if(denied(e)){store.close();onExpired();return;}
+      if(!cursor)setList(undefined);
+      setError(e instanceof Error ? e.message : "기록 조회 실패");
+    }
     finally { if (seq === pageVersion.current) setLoading(false); }
-  }, [session.base, session.token, kind, query]);
-  useEffect(() => { void load(null); return () => { pageVersion.current++; }; }, [load, refreshKey]);
+  }, [session,selection,refreshKey,onExpired]);
+  useEffect(() => { void load(null); return () => { pageVersion.current++; }; }, [load]);
   useEffect(() => {
     if (!selectedId) return;
     const seq = ++detailVersion.current;
     setDetail(null); setDetailError("");
     void request<Detail>(session.base, "/api/archive/reports" + "/" + encodeURIComponent(selectedId), session.token)
       .then(r => { if (seq === detailVersion.current) setDetail(r); })
-      .catch((e: Error) => { if (seq === detailVersion.current) setDetailError(e.message); });
+      .catch((e: Error) => {
+        if(seq!==detailVersion.current)return;
+        if(denied(e)){store.close();onExpired();return;}
+        setDetailError(e.message);
+      });
     return () => { detailVersion.current++; };
-  }, [session.base, session.token, selectedId, refreshKey]);
+  }, [session,store,onExpired,selectedId,refreshKey]);
   function find() {
     setSelectedId("");
     if (query === search.trim()) void load(null);
@@ -91,7 +109,7 @@ export function ArchiveView({ session, refreshKey, initialId="" }: { session: Se
         placeholderTextColor={theme.muted} style={s.input} value={search} maxLength={160} onChangeText={setSearch} onSubmitEditing={find} />
       <Button secondary onPress={find}>검색</Button>
     </View>
-    {error ? <Text style={s.error} accessibilityRole="alert">{error}</Text> : null}
+    {error ? <Text style={s.error} accessibilityRole="alert">{error}{page?" · 이전 목록 표시":""}</Text> : null}
     {selectedId ? <View style={s.reading}>
       <Button secondary onPress={() => setSelectedId("")}>목록으로</Button>
       {detailError ? <Text style={s.error}>{detailError}</Text> : detail ?
@@ -105,10 +123,10 @@ export function ArchiveView({ session, refreshKey, initialId="" }: { session: Se
         onPress={() => {setDetail(null); setDetailError(""); setSelectedId(r.id);}}>
         <View style={s.grow}><Text style={s.title}>{r.title}</Text><Text style={s.meta}>{pretty(r)}</Text></View>
         <Text style={s.open}>열기</Text></Pressable>)}
-      {loading ? <Text style={s.meta}>기록을 불러오는 중…</Text> : null}
-      {!rows.length && !loading && !error ? <Text style={s.meta}>{query || kind ? "조건에 맞는 기록이 없습니다."
+      {loading || (!page && !error) ? <Text style={s.meta}>{page?"목록 갱신 중…":"기록을 불러오는 중…"}</Text> : null}
+      {page && !rows.length && !loading && !error ? <Text style={s.meta}>{query || kind ? "조건에 맞는 기록이 없습니다."
         : "아직 저장된 평가서가 없습니다."}</Text> : null}
-      {next && <Button disabled={loading} secondary onPress={() => void load(next)}>이전 기록 더 보기</Button>}
+      {next && <Button disabled={loading || list?.selection!==selection} secondary onPress={() => void load(next)}>이전 기록 더 보기</Button>}
     </>}
   </Box>;
 }

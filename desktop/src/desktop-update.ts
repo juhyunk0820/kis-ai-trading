@@ -5,10 +5,17 @@ import { compareVersions, windowsOffer } from "./release-info";
 interface Updater extends TurboModule {
   launch(version: string, commit: string): boolean;
   isRunning(): boolean;
+  exitCode(): number;
 }
 
-export function updateRunning() {
-  return TurboModuleRegistry.get<Updater>("TradingDeskUpdater")?.isRunning() ?? false;
+export function updateStatus(): number | null {
+  try {
+    const helper = TurboModuleRegistry.get<Updater>("TradingDeskUpdater");
+    if (helper?.isRunning()) return null;
+    return helper?.exitCode() ?? -1;
+  } catch {
+    return -1;
+  }
 }
 
 export async function checkUpdate() {

@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import installed from "../../web/releases.json";
 import { Button } from "./controls";
-import { checkUpdate, startUpdate, updateRunning } from "./desktop-update";
-import { watchUpdate } from "./update-monitor";
+import { checkUpdate, startUpdate, updateStatus } from "./desktop-update";
+import { manualUpdateUrl, updateFailure, watchUpdate } from "./update-monitor";
 import { compareVersions, releaseHistory, releaseKind, type ReleaseInfo } from "./release-info";
 import { theme } from "./theme";
 
@@ -51,17 +51,17 @@ export function useDesktopUpdate() {
       setPhase("installing");
     } catch {
       busy.current = false;
-      setMessage("업데이트를 시작하지 못했습니다. 앱 폴더의 쓰기 권한과 설치 파일을 확인하세요.");
+      setMessage(updateFailure(18));
       setPhase("failed");
     }
   }
   useEffect(() => {
     if (phase !== "installing") return;
-    return watchUpdate(updateRunning,
-      () => setMessage("업데이트 도구가 계속 실행 중입니다. 앱을 열어 두고 별도 안내 창이 있는지 확인하세요."),
-      () => {
+    return watchUpdate(updateStatus,
+      () => setMessage("업데이트 도구가 계속 실행 중입니다. 앱을 열어 두세요."),
+      code => {
         busy.current = false;
-        setMessage("앱을 다시 시작하기 전에 업데이트 도구가 종료됐습니다. 배포 버전을 다시 확인한 후 시도하세요.");
+        setMessage(updateFailure(code));
         setPhase("failed");
       });
   }, [phase]);
@@ -80,6 +80,19 @@ export function ReleaseButton({ active, available, open }: {
     <Text style={s.footerVersion}>v{installed.version}</Text>
     {available && <Text style={s.available}>업데이트 가능</Text>}
   </Pressable>;
+}
+
+function ManualUpdate() {
+  const [failed, setFailed] = useState(false);
+  return <View style={s.recovery}>
+    <View style={s.actions}>
+      <Button secondary onPress={() => {
+        void Linking.openURL(manualUpdateUrl).catch(() => setFailed(true));
+      }}>공식 최신 ZIP 다운로드</Button>
+    </View>
+    <Text style={s.meta}>직접 설치할 때는 기존 폴더를 보존하고 새 빈 폴더에 ZIP을 풀어 TradingDesk.exe를 실행하세요.</Text>
+    {failed && <Text selectable accessibilityLiveRegion="polite" style={s.body}>브라우저에서 다음 주소를 열어 주세요.{"\n"}{manualUpdateUrl}</Text>}
+  </View>;
 }
 
 export function ReleaseNotices({ server, update, busy }: {
@@ -114,6 +127,7 @@ export function ReleaseNotices({ server, update, busy }: {
           {phase === "failed" ? "다시 확인" : "업데이트 확인"}
         </Button>
       </View> : null}
+      {phase === "failed" && <ManualUpdate />}
     </View>
     {notices.map(n => <View key={n.version} style={s.release}>
       <View style={s.row}>
@@ -147,6 +161,7 @@ const s = StyleSheet.create({
   installed: { color: theme.mint, fontSize: 14, fontWeight: "600" },
   date: { marginLeft: "auto" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  recovery: { borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 12, gap: 8 },
   release: { paddingVertical: 22, borderBottomWidth: 1, borderBottomColor: theme.border, gap: 6 },
   title: { marginVertical: 3, color: theme.text, fontSize: 17, fontWeight: "600" },
   body: { color: theme.text, fontSize: 15, lineHeight: 23 },

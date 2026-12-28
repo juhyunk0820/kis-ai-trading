@@ -24,8 +24,10 @@ import { readFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import { authorized, authorizedReportReader, createSession, revoke, validPassword,
+import { authorized, activeSession, authorizedReportReader, createSession, revoke, validPassword,
   browserOrigin, openBrowserSession, resumeBrowserSession, endBrowserSession } from './auth.ts';
+import { desktopLoginId, desktopSessions, endDesktopSession, openDesktopSession,
+  resumeDesktopSession, revokeDesktopSessions, setDesktopLoginId, validGrantId, validLoginId } from './desktop-auth.ts';
 import { db, initDb, transaction } from './db.ts';
 import {startOntology} from './ontology-worker.ts';
 import {ontologyApi,ontologyRoutes} from './ontology-api.ts';
@@ -141,11 +143,22 @@ export class InputError extends Error {
   }
 }
 const attempts = new Map<string, { count: number; until: number }>();
+function passwordAttempt(addr:string) {
+  const now=Date.now();
+  for (const [k,v] of attempts) if (v.until<=now) attempts.delete(k);
+  const state=attempts.get(addr)??{count:0,until:now+60_000};
+  if (state.count>=8) return false;
+  state.count++;
+  attempts.set(addr,state);
+  return true;
+}
 const activeModelTests = new Set<string>();
 const webAssets = new Set(['/', '/app.js', '/lab.js', '/signals.js', '/recommend.js', '/gurus.js', '/disclosures.js', '/style.css', '/strategy.js', '/market.js', '/market.css',
   '/automation.js', '/automation.css', '/archive.js', '/archive.css', '/chart.js', '/price-chart.js', '/price-chart.css', '/vendor/lightweight-charts.js', '/chart-frame.html', '/chart-frame.js', '/chat.js', '/chat.css', '/dock.js', '/dock.css', '/aiops.js', '/aiops.css', '/quality.js', '/quality.css', '/lineage.js', '/lineage.css', '/allocation.js', '/tape.js', '/overview.js', '/watchlist.js', '/calendar.js', '/evaluation.js', '/evaluation.css']);
 webAssets.add('/desk-core.js');
 webAssets.add('/desk-model.js');
+webAssets.add('/device-manager.js');
+webAssets.add('/nav-batch.js');
 webAssets.add('/desk.js');
 webAssets.add('/desk.css');
 for (const file of ['integrated.css','performance.css','performance.js','performance-model.js','performance-frame.html','performance-frame.js']) {
@@ -222,7 +235,20 @@ const server = http.createServer(async (req, res) => {
       if (method !== 'GET') return reply(res, 405, {error:'조회 전용입니다.'});
       return reply(res, 200, await labDesk());
     }
-    if (path === '/api/session-info' && method === 'GET') return reply(res, 200, { demo: demoEnabled });
+    if (path === '/api/session-info' && method === 'GET')
+      return reply(res, 200, {demo:demoEnabled,mode,desktopAuth:true,loginIdConfigured:!!await desktopLoginId(db)});
+    const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
+    if (path === '/api/desktop-session' && method === 'POST') {
+      const restored = await resumeDesktopSession(db,mode,await body(req));
+      if (!restored) return reply(res,401,{error:'앱에 다시 로그인하세요.'});
+      changed();
+      return reply(res,200,restored);
+    }
+    if (path === '/api/desktop-logout' && method === 'POST') {
+      await endDesktopSession(db,mode,token,await body(req));
+      changed();
+      return reply(res,200,{ok:true});
+    }
     if (path === '/api/browser-session' && method === 'POST') {
       const restored = await resumeBrowserSession(db,req,(await body(req)).device);
       return restored ? reply(res,200,restored) : reply(res,401,{error:'오너 로그인이 필요합니다.'});
@@ -230,18 +256,18 @@ const server = http.createServer(async (req, res) => {
     if ((path === '/api/session' || path === '/api/demo-session') && method === 'POST') {
       const input = await body(req);
       const addr = req.socket.remoteAddress ?? 'unknown';
-      const now = Date.now();
-      for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
       if (path === '/api/demo-session') {
         if (!demoEnabled) return reply(res, 403, { error: '샘플 환경에서만 열 수 있습니다.' });
       } else {
-        const failed = attempts.get(addr) ?? { count: 0, until: now + 60_000 };
-        if (failed.count >= 8) return reply(res, 429, { error: '잠시 후 다시 시도하세요.' });
-        if (!(await validPassword(input.password))) {
-          failed.count++;
-          attempts.set(addr, failed);
-          return reply(res, 401, { error: '오너 인증을 확인하세요.' });
+        if (!passwordAttempt(addr)) return reply(res,429,{error:'잠시 후 다시 시도하세요.'});
+        if (input.desktop===true || 'loginId' in input || 'deviceId' in input) {
+          const session=await openDesktopSession(db,mode,input);
+          if (!session) return reply(res,401,{error:'앱 아이디와 오너 비밀번호를 확인하세요.'});
+          attempts.delete(addr);
+          changed();
+          return reply(res,200,session);
         }
+        if (!(await validPassword(input.password))) return reply(res,401,{error:'오너 인증을 확인하세요.'});
         attempts.delete(addr);
         const origin=browserOrigin(req);
         if (input.browser===true && origin && typeof input.password==='string')
@@ -249,18 +275,37 @@ const server = http.createServer(async (req, res) => {
       }
       return reply(res, 200, { token: createSession(path === '/api/session' ? 'owner' : 'demo') });
     }
-    const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
-    if (path === '/api/logout' && method==='POST' && browserOrigin(req) && token.length===43) {
-      // Also forget a browser session when the server has just restarted and lost the in-memory map.
-      await endBrowserSession(db,req,res,token);
-      changed();
-      return reply(res,200,{ok:true});
-    }
-    if (!authorized(token)) return reply(res, 401, { error: '오너 로그인이 필요합니다.' });
-    if (path === '/api/logout' && method === 'POST') {
+    if (path === '/api/logout' && method==='POST' && token.length===43) {
+      // Logout must still work immediately after a server restart.
+      await endDesktopSession(db,mode,token);
+      if (browserOrigin(req)) await endBrowserSession(db,req,res,token);
       revoke(token);
       changed();
       return reply(res, 200, { ok: true });
+    }
+    if (!(await activeSession(db,token))) return reply(res, 401, { error: '오너 로그인이 필요합니다.' });
+    if (path==='/api/desktop-login-id' || path==='/api/desktop-sessions') {
+      if (!authorized(token,'owner')) return reply(res,403,{error:'오너 인증이 필요합니다.'});
+      const profile=path==='/api/desktop-login-id';
+      if (method==='GET') return reply(res,200,profile
+        ?{loginId:await desktopLoginId(db)}:{sessions:await desktopSessions(db,token)});
+      if (method!=='POST') return reply(res,405,{error:'요청 방식을 확인하세요.'});
+      const input=await body(req);
+      const addr=req.socket.remoteAddress??'unknown';
+      if (!passwordAttempt(addr)) return reply(res,429,{error:'잠시 후 다시 시도하세요.'});
+      if (!await validPassword(input.password)) return reply(res,403,{error:'오너 비밀번호를 다시 확인하세요.'});
+      attempts.delete(addr);
+      if (profile) {
+        if (!validLoginId(input.loginId)) return reply(res,400,{error:'아이디는 한글, 영문, 숫자, 마침표, 하이픈, 밑줄 3~32자입니다.'});
+        await setDesktopLoginId(db,input.loginId);
+        changed();
+        return reply(res,200,{ok:true,loginId:input.loginId,reauthenticate:!authorized(token)});
+      }
+      if (input.revokeAll===true ? input.id!==undefined : !validGrantId(input.id))
+        return reply(res,400,{error:'해제할 기기를 확인하세요.'});
+      const result=await revokeDesktopSessions(db,token,input.revokeAll===true?null:input.id);
+      changed();
+      return reply(res,200,result);
     }
     if (path?.startsWith('/api/ai/quality/')){
       if(!authorized(token,'owner'))return reply(res,403,{error:'오너 인증이 필요합니다.'});
@@ -288,8 +333,10 @@ const server = http.createServer(async (req, res) => {
     if (path === '/api/evaluation/nav') {
       const owner=authorized(token,'owner');
       if (!owner||mode!=='paper') return reply(res,403,{error:'모의계좌 오너만 명세를 확인할 수 있습니다.'});
-      const data=method==='POST'?await body(req):null;
-      const result=await navApi(db,owner,method??'',new URL(req.url!,'http://localhost').searchParams.get('day'),data);
+      const query=new URL(req.url!,'http://localhost').searchParams;
+      const batch=query.get('batch')==='1';
+      const data=method==='POST'?await body(req,batch?32768:8192):null;
+      const result=await navApi(db,owner,method??'',query.get('day'),data,batch);
       if(method==='POST'&&result.status===200)requestReviewRefresh();
       return reply(res,result.status,result.body);
     }
@@ -767,11 +814,11 @@ server.on('upgrade', (req, socket, head) => {
 });
 wss.on('connection', (ws: WebSocket) => {
   const timer = setTimeout(() => ws.close(1008), 5000);
-  ws.once('message', (buf) => {
+  ws.once('message', async (buf) => {
     clearTimeout(timer);
     try {
       const { token } = JSON.parse(buf.toString());
-      if (typeof token !== 'string' || !authorized(token)) {
+      if (typeof token !== 'string' || !await activeSession(db,token) || ws.readyState!==WebSocket.OPEN) {
         ws.close(1008);
         return;
       }
@@ -788,7 +835,8 @@ wss.on('connection', (ws: WebSocket) => {
   });
 });
 const janitor = setInterval(() => {
-  for (const [ws, token] of peers) if (!authorized(token)) ws.close(1008);
+  for (const [ws, token] of peers) void activeSession(db,token)
+    .then(ok=>{ if (!ok) ws.close(1008); }).catch(()=>ws.close(1008));
 }, 30_000);
 janitor.unref();
 await initDb();

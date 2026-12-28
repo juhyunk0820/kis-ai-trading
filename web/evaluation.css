@@ -146,3 +146,13 @@
   .ev-period { grid-template-columns:26px minmax(0,1fr); }
   .ev-numbers dd { font-size:18px; }
 }
+
+.ev-batch { min-width:0; overflow-wrap:anywhere; }
+.ev-batch summary { color:var(--mint); cursor:pointer; font-weight:650; }
+.ev-batch small { display:block; color:var(--muted); line-height:1.6; margin:8px 0; }
+.ev-batch textarea { width:100%; margin:8px 0; min-height:88px; }
+.ev-batch input[type=file] { min-width:0; width:min(100%,260px); }
+.ev-batch [data-nav-table] { overflow:auto; max-height:320px; margin:12px 0; }
+.ev-batch td { white-space:nowrap; }
+.ev-batch tr:first-child td { color:var(--mint); background:var(--panel); position:sticky; top:0; }
+.ev-batch [data-nav-controls]:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:14px; }

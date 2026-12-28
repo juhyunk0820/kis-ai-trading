@@ -2,6 +2,8 @@ import { assetAllocation } from './asset-allocation.ts';
 import { reviewedPeriod, type PortfolioInput } from './evaluation-portfolio.ts';
 import { lastClosedSession, marketClock } from './market-calendar.ts';
 import type { Market } from './kis/types.ts';
+import type { DayEvidence } from './performance-evidence.ts';
+import { cents } from './nav-review.ts';
 
 type Holding={
   market:Market; symbol:string; name?:string; exchange:string; currency?:string;
@@ -18,9 +20,10 @@ export type Order={
   market:Market; symbol:string; exchange?:string|null; day:string; side:string; qty:number; filled:number|null;
   amount:number|null; status:string|null; observed:Date|null; created:Date; external:boolean;
   receipt:boolean|null; // Null only for a unique current broker ID with no historic receipt flag.
+  history?:'matched'|'conflict';
 };
 export type IndexClose={symbol:'KOSPI'|'SP500'; day:string; close:number; sessionClose:Date};
-type Source={asOf:Date;balances:Balance[];orders:Order[];indices:IndexClose[];reviews:PortfolioInput};
+type Source={asOf:Date;balances:Balance[];orders:Order[];indices:IndexClose[];reviews:PortfolioInput;evidence?:Map<string,DayEvidence>};
 type Descriptor={id:string;symbol:string;market:Market;name:string;exchange:string};
 type NavDay=PortfolioInput[number];
 const ms=86_400_000;
@@ -73,10 +76,48 @@ function accountInterval(before:Snapshot|undefined,now:Snapshot|undefined,partia
   if(partial)return fail('진행 중인 평가일 · 명세 확인 전');
   if(!before)return fail('직전 평가일의 자료가 없습니다.');
   if(!now.checked||!before.checked)return fail('연속된 두 날짜의 순자산·비용·입출금 명세 확인이 필요합니다.');
+  // A known intraday transfer changes the amount but pre/post-transfer
+  // valuations would be required to compute a time-weighted rate.
+  if(now.checked.flowAtEnd===false){
+    const a=before.checked,b=now.checked,prior=a.review!,r=b.review!;
+    if(!positive(a.navKrw)||!positive(b.navKrw)||!Number.isFinite(b.externalKrw)||
+      !a.costsIncluded||!b.costsIncluded||
+      [a,b].some(x=>x.usdExposure!==false&&(!positive(x.fx)||x.fxSource!=='KIS'))||
+      cents(r.outstandingKrw)>cents(prior.outstandingKrw)+cents(r.feesKrw)+cents(r.taxKrw))
+      return fail('순자산·입출금·환율 또는 미반영 비용을 확인하세요.');
+    return {...amounts,externalKrw:b.externalKrw,pnlKrw:(cents(b.navKrw)-cents(a.navKrw)-cents(b.externalKrw!))/100,
+      returnPct:null,rateReason:'장중 입출금 전후의 평가액이 없어 수익률만 보류합니다.',reason:null};
+  }
   const period=reviewedPeriod([before.checked,now.checked]);
   if(!period||period.from!==before.v.day||period.to!==now.v.day||period.reason||period.returnPct===null||period.netPnlKrw===null)
     return fail(period?.reason??'확인 구간 불일치');
   return {...amounts,externalKrw:period.externalKrw,returnPct:period.returnPct,pnlKrw:period.netPnlKrw,reason:null};
+}
+
+// No settlement FX is inferred. A US session crosses KST midnight. Use the
+// actual order/observation bounds and a one-way quantity change, never ord_tmd
+// as a fill timestamp. This is an independent daily USD observation only.
+function dollarInterval(before:Snapshot,now:Snapshot,prev:Position|undefined,p:Position|undefined,activity:Order[]){
+  const a=prev?.holding,b=p?.holding;
+  if(!activity.length||now.v.account_details?.mode!=='paper'||[a,b].some(h=>h&&
+    (h.currency!=='USD'||!Number.isSafeInteger(h.quantity)||h.quantity<=0||!positive(h.marketValue))))return null;
+  const cutoff=Date.parse(now.v.account_details.balanceStartedAt??now.v.at);
+  if(!(cutoff<=Date.parse(now.v.at)))return null;
+  let qty=a?.quantity??0,buys=0,sales=0;
+  for(const o of activity){
+    const s=marketClock('US',new Date(o.day+'T12:00Z'));
+    if(!s.open||!s.close||!o.observed||!o.exchange||o.market!=='US'||o.history!=='matched'||o.external||
+      o.exchange!==(a??b)?.exchange||o.status!=='filled'||o.side!==activity[0].side||o.qty!==o.filled||
+      !positive(o.qty)||!Number.isSafeInteger(o.qty)||!positive(o.amount)||!['buy','sell'].includes(o.side)||
+      +o.created<=Date.parse(before.v.at)||+o.created<Date.parse(s.open)||+o.created>Date.parse(s.close)||
+      +o.created>+o.observed||+o.observed>cutoff)return null;
+    if(o.side==='buy'){qty+=o.qty;buys+=o.amount;}
+    else{qty-=o.qty;sales+=o.amount;}
+  }
+  if(qty!==(b?.quantity??0))return null;
+  const initial=(a?.marketValue??0)+buys;
+  const result=(b?.marketValue??0)+sales-initial;
+  return positive(initial)&&Number.isFinite(result)?{pnlUsd:round(result),grossBuysUsd:buys,grossSalesUsd:sales}:null;
 }
 
 // Only a whole domestic session contained between the two balance observations
@@ -89,11 +130,19 @@ function stockInterval(id:string,before:Snapshot|undefined,now:Snapshot,activity
   if(before.v.account_details?.mode!==now.v.account_details?.mode)return fail('계좌 환경 확인 필요');
   if(prev?.duplicate||p?.duplicate)return fail('동일 종목 잔고 중복');
   if(prev&&p&&prev.holding.exchange!==p.holding.exchange)return fail('거래소 변경 확인 필요');
+  if(activity[0]?.market==='US'){
+    const usd=dollarInterval(before,now,prev,p,activity);
+    if(usd){
+      for(const o of activity)reflected.add(o);
+      return {...fail('달러 기준 비용 전 손익만 확인 · 실제 원화 정산 내역 필요'),...usd};
+    }
+  }
   if(prev?.value===null||p?.value===null)return fail('보유 수량·종목 평가액 또는 환율 미확인');
   const start=prev?.value??0, end=p?.value??0;
   let units=prev?.holding.quantity??0,buys=0,sales=0;
   if(activity.length){
     if(activity.some(o=>o.external))return fail('외부 주문 대사 필요');
+    if(activity.some(o=>o.history==='conflict'))return fail('증권사 주문 이력과 최종 체결 내역 대사 필요');
     if(activity.some(o=>o.market==='US'))return fail('미국 주문의 체결 시각·환율 대사 필요');
     const exchanges=[prev?.holding.exchange,p?.holding.exchange,...activity.map(o=>o.exchange)];
     const boards=new Set(exchanges.filter(e=>e&&e!=='KRX'));
@@ -107,7 +156,7 @@ function stockInterval(id:string,before:Snapshot|undefined,now:Snapshot,activity
       !before.v.account_details?.mode)
       return fail('국내 거래일 전체의 잔고 대사 필요');
     for(const o of activity){
-      if(o.receipt!==true&&!(legacy&&o.receipt===null))return fail('주문 당시 증권사 접수 기록·주문번호 대사 필요');
+      if(o.history!=='matched'&&o.receipt!==true&&!(legacy&&o.receipt===null))return fail('주문 당시 증권사 접수 기록·주문번호 대사 필요');
       if(o.day!==now.v.day||!o.observed||+o.observed>cutoff||+o.observed<Date.parse(session.open)||
         +o.created>Date.parse(session.close)||+o.created<Date.parse(session.open)||+o.created>+o.observed||
         !positive(o.filled)||!Number.isSafeInteger(o.filled)||!positive(o.amount)||!Number.isSafeInteger(o.amount)||
@@ -118,12 +167,12 @@ function stockInterval(id:string,before:Snapshot|undefined,now:Snapshot,activity
       else{units-=o.filled;sales+=o.amount;}
     }
     if(legacy){
-      // Historical balances lack a request start. Never price the trade day.
-      // A one-direction, fully filled quantity delta already present in that
-      // balance cannot be counted again in the following no-trade interval.
-      if(units===(p?.holding.quantity??0)&&activity.every(o=>o.side===activity[0].side&&o.status==='filled'))
-        for(const o of activity)reflected.add(o);
-      return fail(activity.some(o=>o.receipt===null)?'잔고 조회 시작 시각과 당시 접수 기록 미확인':'잔고 조회 시작 시각 미확인');
+      // Missing request start: independent full-day order evidence AND a
+      // one-way quantity change must prove the fills are in the closing balance.
+      const proven=units===(p?.holding.quantity??0)&&activity.every(o=>o.side===activity[0].side&&o.status==='filled');
+      if(proven)for(const o of activity)reflected.add(o);
+      if(!proven||!activity.every(o=>o.history==='matched'))
+        return fail(activity.some(o=>o.receipt===null)?'잔고 조회 시작 시각과 당시 접수 기록 미확인':'잔고 조회 시작 시각 미확인');
     }
   }else if(!prev||!p||prev.holding.averagePrice!==p.holding.averagePrice){
     return fail('보유 시작·종료 또는 매입 단가 변동 대사 필요');
@@ -153,7 +202,7 @@ function orderWindows(orders:Order[]){
   return byDay;
 }
 
-export function buildPeriods({asOf,balances,indices,orders,reviews}:Source){
+export function buildPeriods({asOf,balances,indices,orders,reviews,evidence}:Source){
   const catalog=new Map<string,Descriptor>();
   const byDay=new Map(balances.map(v=>[v.day,v]));
   const byReview=new Map(reviews.map(v=>[v.day,v]));
@@ -177,6 +226,9 @@ export function buildPeriods({asOf,balances,indices,orders,reviews}:Source){
       const since=prev&&prevStart<=Date.parse(prev.v.at)?prevStart:Date.parse((prev?.v.day??day)+'T00:00:00+09:00');
       for(const {o,from,to} of windows.get(day)??[]){
         if(from>Date.parse(now.v.at)||to<since||reflected.has(o))continue;
+        // The US session still runs at KST midnight. A matched local order
+        // created later cannot have affected this earlier balance.
+        if(o.market==='US'&&!o.external&&o.history==='matched'&&+o.created>Date.parse(now.v.at))continue;
         const id=key(o),list=activity.get(id)??[];
         list.push(o);
         activity.set(id,list);
@@ -198,6 +250,7 @@ export function buildPeriods({asOf,balances,indices,orders,reviews}:Source){
       return bar&&+bar.sessionClose===Date.parse(session.close)&&positive(bar.close)?bar.close:null;
     }
     days.push({day,at:v?.at??null,partial,account:accountInterval(prev,now,partial),positions,
+      ...(evidence?{evidence:evidence.get(day)??{},valuationFx:v?.fx??null}:{}),
       indices:{KOSPI:index('KOSPI'),SP500:index('SP500')}});
     prev=now;
   }

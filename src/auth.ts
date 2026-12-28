@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ownerPassword, dataDir } from './config.ts';
 type SessionKind = 'owner' | 'demo';
-const sessions = new Map<string, { expiresAt: number; kind: SessionKind }>();
+const sessions = new Map<string, { expiresAt: number; kind: SessionKind; desktopProof?: string }>();
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 export async function validPassword(input: unknown) {
   const configured = await ownerPassword();
@@ -15,14 +15,37 @@ export async function validPassword(input: unknown) {
     timingSafeEqual(Buffer.from(hash(input), 'hex'), Buffer.from(hash(configured), 'hex'))
   );
 }
-function register(kind: SessionKind, token:string, expiresAt:number) {
+function register(kind: SessionKind, token:string, expiresAt:number, desktopProof?: string) {
   const now = Date.now();
   for (const [key, session] of sessions) if (session.expiresAt <= now) sessions.delete(key);
-  sessions.set(hash(token), { expiresAt, kind });
+  sessions.set(hash(token), { expiresAt, kind, desktopProof });
   return token;
 }
 export function createSession(kind: SessionKind) {
   return register(kind,randomBytes(32).toString('base64url'),Date.now()+12*3600_000);
+}
+
+const desktopProof = (token:string, password:string) =>
+  createHmac('sha256',token).update(password).digest('hex');
+export function registerDesktop(token:string, expiresAt:number, password:string) {
+  register('owner',token,expiresAt,desktopProof(token,password));
+}
+export function revokeDesktopHash(key:string) {
+  if (sessions.get(key)?.desktopProof) sessions.delete(key);
+}
+// Re-check the shared grant on entry, even if revocation happened in another
+// process. The normal browser and legacy paths still only need a map lookup.
+export async function activeSession(store: Store, token:string) {
+  if (!authorized(token)) return false;
+  const key=hash(token), proof=sessions.get(key)?.desktopProof;
+  if (!proof) return true;
+  const password=await ownerPassword();
+  if (!password || proof!==desktopProof(token,password) ||
+      !(await store.query('SELECT 1 FROM desktop_sessions WHERE access_hash=$1 AND expires_at>now()',[key])).rowCount) {
+    revokeDesktopHash(key);
+    return false;
+  }
+  return authorized(token);
 }
 
 // A cookie can cross ports on the same host. Require a separate origin-bound browser

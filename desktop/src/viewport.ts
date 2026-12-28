@@ -7,3 +7,19 @@ export function islandScale(outer: number, client: number, fallback: number) {
   const scale = Math.round(ratio * 8) / 8;
   return scale >= 1 && scale <= 5 ? scale : fallback;
 }
+
+// Breakpoints use available DIPs and font scale. Windows monitor DPI has
+// already been handled by the RN root view, so never divide by it again.
+export function deskLayout(width:number, height:number, fontScale=1, contentWidth?:number) {
+  const textScale=Number.isFinite(fontScale) ? Math.max(1,fontScale) : 1;
+  const compact=width/textScale<1180;
+  const pane=contentWidth || (width-(compact?94:198));
+  const available=Math.max(0,pane-2*(compact?14:22))/textScale;
+  return {
+    compact,
+    short:height/textScale<660,
+    stackCards:available<900,
+    wrapHeader:available<790,
+    showClock:available>=675,
+  };
+}

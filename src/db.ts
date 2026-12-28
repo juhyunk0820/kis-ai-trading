@@ -80,4 +80,6 @@ export async function installSchema(c:pg.PoolClient) {
       await c.query(await readFile(new URL(name, import.meta.url), 'utf8'));
     for (const name of ['ontology-schema.sql','nav-schema.sql','ontology-identity.sql','ontology-editions.sql','ontology-screen.sql','ontology-plan.sql','ontology-checks.sql','graph-store.sql','shadow.sql','comparison.sql'])
       await c.query(await readFile(new URL(name, import.meta.url), 'utf8'));
+    for (const name of ['desktop-auth-schema.sql','kis-accounting-schema.sql'])
+      await c.query(await readFile(new URL(name, import.meta.url), 'utf8'));
 }

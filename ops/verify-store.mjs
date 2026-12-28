@@ -30,7 +30,7 @@ const args = ['compose','-p',project,'run','--rm','--no-deps','--pull','never','
   'test/backup.test.ts','test/dispatch.test.ts','test/nav-api.test.ts','test/evaluation-receipt.test.ts',
   'test/comparison-*.test.ts','test/graph-anchor.test.ts','test/graph-comparison.test.ts',
   'test/graph-facts.test.ts','test/ontology-evaluation.test.ts','test/oversight.test.ts',
-  'test/period-performance.test.ts'];
+  'test/period-performance.test.ts','test/desktop-auth.test.ts','test/kis-accounting.test.ts'];
 manage('createdb');
 try {
   const child = spawnSync('docker', args, {stdio:'inherit',timeout:240_000});

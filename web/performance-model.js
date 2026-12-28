@@ -42,14 +42,14 @@ export function measure(data,id,from,to) {
   let net=0,buys=0,sales=0,wealth=1,peak=1,dd=0,flows=0;
   let reason=!validRange?'선택 기간의 시작일 또는 종료일에 평가 기록이 없습니다.':null;
   if(!reason&&!account&&!valid(first))reason='시작일에 확인된 보유 잔고가 없습니다.';
-  let previous;
+  let previous,rateReason=null;
   for(const row of slice) {
     const point=observation(row,id);
     const initial=row.day===from;
     const amount=initial?first:value(row,id);
     if(!reason&&!initial) {
       const contiguous=previous && Date.parse(row.day)-Date.parse(previous.day)===dayMillis;
-      if(!contiguous || !point || !valid(point.pnlKrw) || !valid(point.returnPct) || point.reason ||
+      if(!contiguous || !point || !valid(point.pnlKrw) || (!valid(point.returnPct)&&!(account&&point.rateReason)) || point.reason ||
           (account&&!valid(point.externalKrw)) ||
           (!account&&(!valid(point.grossBuysKrw)||!valid(point.grossSalesKrw)))) {
         reason=row.day+' · '+(point?.reason || '연속된 잔고와 입출금 또는 체결 기록을 확인할 수 없습니다.');
@@ -57,7 +57,8 @@ export function measure(data,id,from,to) {
         net+=cents(point.pnlKrw);
         if(account){
           flows+=cents(point.externalKrw);
-          wealth*=1+point.returnPct/100;
+          if(!valid(point.returnPct))rateReason??=row.day+' · '+point.rateReason;
+          else if(!rateReason)wealth*=1+point.returnPct/100;
         }else{
           buys+=cents(point.grossBuysKrw);
           sales+=cents(point.grossSalesKrw);
@@ -70,7 +71,7 @@ export function measure(data,id,from,to) {
     }
     const show=!reason && (!initial || (account ? valid(open?.valueKrw)&&open?.basis==='review' : valid(first)));
     series.push({day:row.day,at:row.at,value:amount,delta:valid(first)&&valid(amount)?(cents(amount)-cents(first))/100:null,
-      pnl:show?net/100:null,rate:show?(wealth-1)*100:null,quantity:point?.quantity??null});
+      pnl:show?net/100:null,rate:show&&!rateReason?(wealth-1)*100:null,quantity:point?.quantity??null});
     previous=row;
   }
   if(!reason&&start===end)reason='서로 다른 평가일 2개가 필요합니다.';
@@ -81,7 +82,7 @@ export function measure(data,id,from,to) {
   if(reason && series.length) { series.at(-1).pnl=null; series.at(-1).rate=null; }
   return {id,from,to,first,last,partial:!!days[end]?.partial,series,reason,
     delta:valid(first)&&valid(last)?(cents(last)-cents(first))/100:null,
-    pnl:reason?null:net/100,rate:reason?null:(wealth-1)*100,drawdown:reason?null:dd,
+    pnl:reason?null:net/100,rateReason,rate:reason||rateReason?null:(wealth-1)*100,drawdown:reason||rateReason?null:dd,
     external:!reason&&account?flows/100:null, buys:!reason&&!account?buys/100:null,
     quantity:close?.quantity??null};
 }

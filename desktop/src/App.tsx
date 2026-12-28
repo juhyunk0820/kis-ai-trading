@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { DeskViewport } from "./DeskViewport";
-import { islandScale } from "./viewport";
+import { deskLayout, islandScale } from "./viewport";
+import { DesktopLogin, LoginManagement } from "./DesktopLogin";
+import type { OwnerSession } from "./desktop-identity";
 import {
   ActivityIndicator,
   AppState,
@@ -16,10 +18,9 @@ import type {
   Candidate,
   LinkState,
   Order,
-  Session,
   Snapshot,
 } from "./connection";
-import { defaultServerAddress, HttpError, request, serverAddress, signIn, watch } from "./connection";
+import { HttpError, request, watch } from "./connection";
 
 import { Button, Box } from "./controls";
 import { MarketView } from "./MarketView";
@@ -194,123 +195,13 @@ function Trend({
     </View>
   );
 }
-function Authentication({ initialBase, initialError, onSession }: {
-  initialBase: string;
-  initialError: string;
-  onSession: (s: Session) => void;
-}) {
-  const [base, setBase] = useState(initialBase),
-    [password, setPassword] = useState(""),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState(initialError);
-  const [checkedBase, setCheckedBase] = useState(base),
-    [demoBase, setDemoBase] = useState("");
-  useEffect(() => {
-    let alive = true;
-    let origin: string;
-    try {
-      origin = serverAddress(checkedBase);
-    } catch {
-      return;
-    }
-    request<{ demo: boolean }>(origin, "/api/session-info")
-      .then((r) => {
-        if (alive) setDemoBase(r.demo ? checkedBase : "");
-      })
-      .catch(() => {
-        if (alive) setDemoBase("");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [checkedBase]);
-  async function connect(demo: boolean) {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const session = await signIn(base, password, demo);
-      setPassword("");
-      onSession(session);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "연결 실패");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <ScrollView
-      style={s.loginBackground}
-      contentContainerStyle={s.loginPage}
-      keyboardShouldPersistTaps="handled"
-    >
-      <View style={s.loginText}>
-        <Text style={s.brand}>개인 운용 데스크</Text>
-        <Text accessibilityRole="header" style={s.loginTitle}>
-          내 계좌에 연결
-        </Text>
-        <Text style={s.loginDescription}>
-          홈 서버에 접속해 운용 상태와 체결 내역을 확인합니다.
-        </Text>
-      </View>
-      <View style={s.loginForm}>
-        <Text style={s.label}>홈 서버 주소</Text>
-        <TextInput
-          value={base}
-          onChangeText={(value) => {
-            setBase(value);
-            setError("");
-          }}
-          onEndEditing={() => setCheckedBase(base)}
-          style={s.input}
-          accessibilityLabel="홈 서버 주소"
-          autoCapitalize="none"
-          autoCorrect={false}
-          editable={!busy}
-        />
-        {demoBase === base && demoBase !== "" && (
-          <Text style={s.note}>현재 주소는 개발용 합성 계좌입니다.</Text>
-        )}
-        <Text style={s.label}>오너 비밀번호</Text>
-        <TextInput
-          value={password}
-          onChangeText={setPassword}
-          style={s.input}
-          accessibilityLabel="오너 비밀번호"
-          secureTextEntry
-          editable={!busy}
-          onSubmitEditing={() => {
-            if (password) void connect(false);
-          }}
-        />
-        {error ? (
-          <Text accessibilityRole="alert" style={s.error}>
-            {error}
-          </Text>
-        ) : null}
-        <Button
-          onPress={() => void connect(false)}
-          disabled={busy || !password}
-        >
-          {busy ? "연결 중" : "오너 로그인"}
-        </Button>
-        {demoBase === base && demoBase !== "" && (
-          <Button secondary onPress={() => void connect(true)} disabled={busy}>
-            검증용 합성 계좌 열기
-          </Button>
-        )}
-        <Text style={s.note}>
-          홈 서버 PC에서 운영 모의계좌에 접속할 때는 {defaultServerAddress}를 사용하세요.
-        </Text>
-      </View>
-    </ScrollView>
-  );
-}
 function Dashboard({
   session,
   logout,
+  signOut,
 }: {
-  session: Session;
+  session: OwnerSession;
+  signOut: (message?: string, nextId?: string) => void;
   logout: (message?: string) => void;
 }) {
   const [page, setPage] = useState<Page>("운용 데스크"),
@@ -374,8 +265,8 @@ function Dashboard({
   const {width, height} = client ?? outer;
   const scale = islandScale(outer.width, client?.width ?? 0, outer.scale);
   const viewport = React.useMemo(() => ({width, height, scale}), [width, height, scale]);
-  const compact = width < 1180;
-  const stackCards = width < 985;
+  const [contentWidth,setContentWidth] = useState<number>();
+  const {compact,short,stackCards,wrapHeader,showClock} = deskLayout(width,height,outer.fontScale,contentWidth);
   const connected = link === "변경 구독";
   const approvalReady = connected && data != null && data.automation?.workerDelayed !== true;
   useEffect(() => {
@@ -869,7 +760,7 @@ function Dashboard({
       const {width, height} = e.nativeEvent.layout;
       if (width > 0 && height > 0) setClient({width, height});
     }}>
-      <View style={[s.rail, compact && s.narrowRail]}>
+      <View style={[s.rail, compact && s.narrowRail,short&&s.shortRail]}>
         <View style={[s.inlineRow,compact&&s.center]}>
           <Text style={s.logo}>↗</Text>
           {!compact && <Text style={s.brand}>KIS AI Trading</Text>}
@@ -901,15 +792,7 @@ function Dashboard({
             </Pressable>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="로그아웃" style={s.logout}
-            onPress={() => {
-              void request(
-                session.base,
-                "/api/logout",
-                session.token,
-                {},
-              ).catch(() => {});
-              logout();
-            }}
+            onPress={() => signOut()}
           >
             <Text style={s.railStatus}>로그아웃</Text>
           </Pressable>
@@ -917,9 +800,9 @@ function Dashboard({
             open={() => change("공지사항")} />
         </View>
       </View>
-      <View style={s.content}>
-        <View style={s.topbar}>
-          <View style={[s.inlineRow,s.flex]}>
+      <View style={s.content} onLayout={e=>setContentWidth(e.nativeEvent.layout.width)}>
+        <View style={[s.topbar,compact&&s.compactBar,wrapHeader&&s.wrapHeader]}>
+          <View style={[s.inlineRow,compact&&s.tightRow,wrapHeader?s.fullRow:s.flex]}>
             <Text accessibilityRole="header" style={[s.heading,compact&&s.smallHeading]}>{activeGroup?.group ?? page}</Text>
             <Text style={[s.accountMode,data?.mode==="live"&&s.alertMode]}>{data ? modes[data.mode] : "계좌 확인 중"}</Text>
             <View style={s.flex}>
@@ -939,14 +822,14 @@ function Dashboard({
             <Button secondary danger disabled={!data.settingsVersion} onPress={() => review("halt")}>비상 정지</Button>
           </View> : <Button secondary onPress={() => change("운영·계좌")}>운영·계좌</Button>}
         </View>
-        {tabs.length > 1 && <View style={s.tabBar}>{tabs.map(tab => (
+        {tabs.length > 1 && <View style={[s.tabBar,compact&&s.compactTabs]}>{tabs.map(tab => (
           <Pressable key={tab.id} accessibilityRole="tab" accessibilityState={{selected:tab.id===current}}
-            accessibilityLabel={tab.title} style={({pressed})=>[s.tab,tab.id===current&&s.currentTab,pressed&&s.activeNav]}
+            accessibilityLabel={tab.title} style={({pressed})=>[s.tab,short&&s.shortTab,tab.id===current&&s.currentTab,pressed&&s.activeNav]}
             onPress={()=>selectTab(tab.id)}>
             <Text style={[s.navText,tab.id===current&&s.activeNavText]}>{tab.title}</Text>
           </Pressable>
         ))}</View>}
-        {page!=="운용 데스크" && data?.tape && <View style={s.ticker}><TapeStrip tape={data.tape} /><Text style={s.stamp}>계좌 {time(data.asOf)}</Text></View>}
+        {page!=="운용 데스크" && data?.tape && <View style={s.ticker}><TapeStrip tape={data.tape} />{showClock&&<Text style={s.stamp}>계좌 {time(data.asOf)}</Text>}</View>}
         <ScrollView
           ref={pageScroll} scrollEventThrottle={64}
           onScroll={e => { scrollY.current = Math.max(0,e.nativeEvent.contentOffset.y); }}
@@ -1197,6 +1080,7 @@ function Dashboard({
                       return <Row key={key} left={label} sub={record ? time(record.updatedAt) : undefined} right={record?.value?.message || "기록 대기"} />;
                     })}
                   </Box>
+                  {owner && <LoginManagement session={session} expired={logout} signOut={signOut}/>}
                   <Box title="추가 일반 평가서 예약">
                     <Text style={s.note}>
                       한국 시간 기준으로 여러 시각을 쉼표로 구분하세요.
@@ -1331,43 +1215,15 @@ function Dashboard({
   );
 }
 export default function App() {
-  const [session, setSession] = useState<Session | null>(null);
-  const [login, setLogin] = useState({ base: defaultServerAddress, error: "" });
-  const logout = React.useCallback((message = "") => {
-    setLogin({ base: session?.base ?? defaultServerAddress, error: message });
-    setSession(null);
-  }, [session]);
-  return session ? (
-    <Dashboard session={session} logout={logout} />
-  ) : (
-    <Authentication initialBase={login.base} initialError={login.error} onSession={setSession} />
-  );
+  return <DesktopLogin>{(session, expired, signOut) =>
+    <Dashboard session={session} logout={expired} signOut={signOut} />}
+  </DesktopLogin>;
 }
 
 const s = StyleSheet.create({
-  loginBackground: { flex: 1, backgroundColor: theme.background },
-  loginPage: {
-    padding: 48,
-    flexGrow: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  loginText: { width: "100%", maxWidth: 540, marginBottom: 22 },
   brand: { color: theme.text, fontWeight: "700", fontSize: 16 },
   logo:{backgroundColor:theme.mint,color:theme.nav,fontWeight:"800",fontSize:23,width:32,height:32,lineHeight:30,textAlign:"center",borderRadius:9},
   center:{justifyContent:"center"},
-  loginTitle: { fontSize: 39, fontWeight: "700", color: theme.text, marginTop: 10 },
-  loginDescription: { fontSize: 15, color: theme.muted, marginTop: 8 },
-  loginForm: {
-    width: "100%",
-    maxWidth: 540,
-    borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: 10,
-    padding: 24,
-    backgroundColor: theme.panel,
-    gap: 10,
-  },
   label: { fontSize: 13, color: theme.text, fontWeight: "600" },
   input: {
     paddingHorizontal: 12,
@@ -1399,6 +1255,7 @@ const s = StyleSheet.create({
     backgroundColor: theme.nav,
   },
   narrowRail: { width: 94, paddingHorizontal: 8 },
+  shortRail:{paddingVertical:8},
   navScroll: { flex: 1, minHeight: 0 },
   navList: { gap: 4, paddingTop: 14 },
   navButton: { flexDirection:"row",alignItems:"center",gap:13, minHeight:44,paddingHorizontal:12,paddingVertical:9,borderRadius:9,borderWidth:1,borderColor:"transparent" },
@@ -1414,6 +1271,12 @@ const s = StyleSheet.create({
   refresh: { color: theme.mint, fontSize: 12, fontWeight: "600", paddingVertical: 5 },
   railStatus: { color: theme.muted, fontSize: 12 },
   content: { flex: 1, minWidth: 0 },
+  compactBar:{paddingHorizontal:14,gap:6,paddingVertical:4,minHeight:54},
+  wrapHeader:{flexWrap:"wrap",justifyContent:"flex-end"},
+  fullRow:{width:"100%"},
+  tightRow:{gap:8},
+  compactTabs:{gap:4,paddingHorizontal:8},
+  shortTab:{paddingVertical:8,minHeight:38},
   topbar: {
     minHeight:60,
     backgroundColor:theme.nav,
@@ -1443,7 +1306,7 @@ const s = StyleSheet.create({
   duo: { flexDirection: "row", gap: 14 },
   orderDetail:{width:"43%",minWidth:332},
   orderLine:{paddingHorizontal:8,borderRadius:8},
-  compactMain: { paddingHorizontal: 14 },
+  compactMain: { paddingHorizontal: 14,paddingTop:12,gap:12 },
   stacked: { flexDirection: "column" },
   flex: { flex: 1, minWidth: 0 },
   feature: {

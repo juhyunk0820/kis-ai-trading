@@ -219,21 +219,6 @@ export async function request<T>(
     clearTimeout(timeout);
   }
 }
-export async function signIn(
-  address: string,
-  password: string,
-  demo: boolean,
-): Promise<Session> {
-  const base = serverAddress(address);
-  const response = await request<{ token: string }>(
-    base,
-    demo ? "/api/demo-session" : "/api/session",
-    undefined,
-    demo ? {} : { password },
-  );
-  if (!response?.token) throw new Error("세션 응답이 올바르지 않습니다.");
-  return { base, token: response.token };
-}
 export type LinkState = "연결 중" | "변경 구독" | "재접속 중";
 export function watch(
   session: Session,

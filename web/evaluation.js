@@ -559,7 +559,31 @@ const evaluationView = (() => {
       '<div class="ev-switch">'+dayButton(d.previous,'이전')+'<input type="date" required name="day" aria-label="평가일" value="'+esc(d.day)+'">' +
       '<button type="submit">조회</button>'+dayButton(d.next,'다음')+dayButton('','최근')+'</div></form>' +
       (message ? '<div class="ev-warn" role="status">'+esc(message)+'</div>' : '') +
+      (d.day && typeof navBatch!=="undefined" ? navBatch.html : "") +
       (d.valuation ? reviewedPeriod(d.period) + reviewForm(d) : panel("평가 기록 없음",note("해당 날짜에는 확인할 계좌 평가가 없습니다.")));
+    const batch=root.querySelector("[data-nav-batch]");
+    if (batch) navBatch.mount(batch,navPath+"?batch=1&day="+encodeURIComponent(d.day),readStatement,saveBatch);
+  }
+
+  async function saveBatch(path,rows) {
+    if (!canReview() || st.tab!=="nav" || st.saving || !st.review || root.querySelector("[data-ev-date] input").value!==st.review.day)
+      throw Error("평가일을 다시 조회하세요.");
+    const mine=++visit;
+    st.saving=mine;
+    root.inert=true;
+    try {
+      const result=await request(path,{confirmed:true,rows});
+      if (mine!==visit || !canReview()) return;
+      st.data=null;
+      return openReview(st.review.day,result.saved+"일 명세를 저장했습니다.");
+    } catch(error) {
+      if (mine!==visit || !canReview()) return;
+      if (error.status===409) return openReview(st.review.day,"명세 또는 평가 시각이 변경되어 전체 저장을 취소했습니다. 새 양식을 받아 주세요.");
+      if ([400,401,403,422].includes(error.status)) throw error;
+      throw Error("저장 결과를 확인할 수 없습니다. 일별 명세를 다시 조회하세요.");
+    } finally {
+      if (st.saving===mine) { root.inert=false; st.saving=false; }
+    }
   }
 
   async function openReview(day='',message='') {

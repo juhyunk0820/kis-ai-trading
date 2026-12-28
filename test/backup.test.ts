@@ -109,6 +109,9 @@ test('백업 → 격리 복원 → 원장·잔고 대사 후 모의 잠금 해�
           VALUES ('split','US','ABC','NASD','buy',5,100,2,200,'partial','017','1','2026-12-10','2026-12-10T21:30:00Z','2026-12-10T21:35:00Z');
         UPDATE orders SET filled=5,filled_amount=500,status='filled',updated_at='2026-12-10T21:50:00Z' WHERE id='split';
         INSERT INTO browser_sessions VALUES ('old-browser', now()+interval '1 day');
+        UPDATE desktop_login_profile SET login_id='fixture-id' WHERE singleton;
+        INSERT INTO desktop_sessions VALUES (gen_random_uuid(),repeat('a',64),repeat('b',64),
+          repeat('c',64),NULL,now(),now(),now()+interval '1 day');
         INSERT INTO mcp_clients(name,token_hash) VALUES ('old-mcp', 'old-token');
         INSERT INTO candidates(id,market,symbol,name,exchange,trading_date,side,quantity,price,reason)
           VALUES('old-request','US','ABC','ABC','NASD','2026-12-10','buy',2,100,'synthetic');
@@ -130,6 +133,9 @@ test('백업 → 격리 복원 → 원장·잔고 대사 후 모의 잠금 해�
       assert('cohort' in sample.body);
       await db.query(`INSERT INTO daily_nav_reviews(scope,day,revision,valuation_at,reviewed_at,statement)
         SELECT id,'2026-12-11',1,'2026-12-10T21:45Z','2026-12-12T00:00Z','{"source":"fixture"}' FROM ontology_scope;
+        INSERT INTO kis_accounting_evidence(scope,mode,market,day,source,tr_id,item_key,revision,observed_at,valuation_at,facts)
+          SELECT id,'paper','KR','2026-12-11','kr_balance','VTTC8434R','summary',1,'2026-12-10T21:45Z',
+            '2026-12-10T21:45Z','{}' FROM ontology_scope;
         INSERT INTO evaluation_runs(marker,market,trading_date,event)
           VALUES ('plan-US-2026-12-10','US','2026-12-10','{"marker":"plan-US-2026-12-10","inputs":[]}');
         INSERT INTO comparison_sources(scope,marker,digest,snapshot)
@@ -161,8 +167,8 @@ test('백업 → 격리 복원 → 원장·잔고 대사 후 모의 잠금 해�
       await assert.rejects(b.restoreBackup(store, date, db), /격리/);
       assert.equal(manifest.version, 2);
       const raw = Buffer.from(manifestBefore!).toString();
-      assert.doesNotMatch(raw, /11111111|synthetic-secret|synthetic-key|browser_sessions|mcp_clients|live_approvals/);
-      assert.ok(![...store.objects.keys()].some(key => /browser_sessions|mcp_clients|live_approvals/.test(key)));
+      assert.doesNotMatch(raw, /11111111|synthetic-secret|synthetic-key|browser_sessions|desktop_sessions|mcp_clients|live_approvals/);
+      assert.ok(![...store.objects.keys()].some(key => /browser_sessions|desktop_sessions|mcp_clients|live_approvals/.test(key)));
       for (const alteration of [{version:1},{mode:'live'},{production:true},{tables:manifest.tables.slice(1)}]) {
         await store.put(file, Buffer.from(JSON.stringify({...manifest,...alteration})));
         await assert.rejects(b.restoreBackup(store,date,target));
@@ -194,7 +200,7 @@ test('백업 → 격리 복원 → 원장·잔고 대사 후 모의 잠금 해�
       await configure('11111111');
       const started = performance.now();
       const restored = await b.restoreBackup(store,date,target);
-      for(const table of ['daily_nav_reviews','evaluation_runs','comparison_sources','comparison_cohorts',
+      for(const table of ['desktop_login_profile','kis_accounting_evidence','daily_nav_reviews','evaluation_runs','comparison_sources','comparison_cohorts',
         'comparison_results','comparison_refresh','report_order_states']){
         const select='SELECT row_to_json(t)::text AS entry FROM '+table+' t ORDER BY 1';
         const original=(await db.query(select)).rows;
@@ -231,6 +237,7 @@ test('백업 → 격리 복원 → 원장·잔고 대사 후 모의 잠금 해�
       await assert.rejects(b.restoreBackup(store, '2026-11-01',target), /없거나/);
       assert.equal((await target.query(`SELECT count(*)::int AS n FROM recovery_retired_candidates WHERE candidate_id='old-request'`)).rows[0].n, 1);
       assert.equal((await target.query('SELECT count(*)::int AS n FROM browser_sessions')).rows[0].n, 0);
+      assert.equal((await target.query('SELECT count(*)::int AS n FROM desktop_sessions')).rows[0].n, 0);
       assert.equal((await target.query('SELECT status FROM order_proposals')).rows[0].status,'dismissed');
       assert.equal((await target.query('SELECT password_confirmed_at FROM chat_actions')).rows[0].password_confirmed_at,null);
       assert.deepEqual((await target.query(`SELECT status,budget_pct::int AS budget,max_positions FROM strategies

@@ -28,7 +28,7 @@ export type BackupManifest = {
   date: string; createdAt: string; finishedAt: string; attempt: string;
   tables: { name: string; rows: number; parts: number; bytes: number; sha256: string[] }[];
 };
-const excluded = new Set(['storage_runs','browser_sessions','mcp_clients','live_approvals','recovery_guard','recovery_retired_candidates']);
+const excluded = new Set(['storage_runs','browser_sessions','desktop_sessions','mcp_clients','live_approvals','recovery_guard','recovery_retired_candidates']);
 const hash = (data: Uint8Array|string) => createHash('sha256').update(data).digest('hex');
 const lastObservation = async (c: Client): Promise<string> =>
   (await c.query('SELECT coalesce(max(sequence),0)::text AS seq FROM report_order_states')).rows[0].seq;

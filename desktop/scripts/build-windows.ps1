@@ -27,3 +27,4 @@ try {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally { Pop-Location }
 & (Join-Path $PSScriptRoot 'Build-DeskUpdater.ps1') -OutputPath (Join-Path $windowsDir 'x64\Release\Bundle\Updater\TradingDesk.Update.exe')
+& (Join-Path $PSScriptRoot 'Build-DeskLauncher.ps1') -OutputPath (Join-Path $windowsDir 'x64\Release\Bundle\Launcher\TradingDesk.Launcher.exe')

@@ -36,6 +36,8 @@ jobs:
         run: ./desktop/test/Update-TradingDesk.Tests.ps1
       - name: Test standalone updater with isolated Windows apps
         run: ./desktop/test/Native-Update.Tests.ps1
+      - name: Verify launcher registration, updates and backup exclusions
+        run: ./desktop/test/DeskLauncher.Tests.ps1
       - run: npm --prefix desktop run bundle
       - run: npm --prefix desktop run build:windows
       - name: Prepare portable Windows x64 package
@@ -47,10 +49,12 @@ jobs:
               Get-ChildItem -LiteralPath $source -File -Filter $filter | Copy-Item -Destination $out
           }
           Copy-Item -LiteralPath (Join-Path $source 'Bundle') -Destination $out -Recurse
-          $helper = Join-Path $out 'Bundle\Updater\TradingDesk.Update.exe'
-          if (!(Test-Path -LiteralPath $helper -PathType Leaf) -or
-              [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($helper)).Contains('DESK_TEST_')) {
-            throw 'Missing or non-production desktop updater.'
+          foreach ($name in 'Bundle\Updater\TradingDesk.Update.exe','Bundle\Launcher\TradingDesk.Launcher.exe') {
+            $helper = Join-Path $out $name
+            if (!(Test-Path -LiteralPath $helper -PathType Leaf) -or
+                [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($helper)).Replace([string][char]0,'') -match 'DESK_TEST_|DESK_LAUNCHER_') {
+              throw "Missing or non-production Windows helper: $name"
+            }
           }
           Copy-Item -LiteralPath 'web/releases.json','desktop/scripts/Update-TradingDesk.ps1' -Destination $out
           Set-Content -LiteralPath (Join-Path $out 'build-commit.txt') -Encoding ascii -NoNewline -Value $env:GITHUB_SHA

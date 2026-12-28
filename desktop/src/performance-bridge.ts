@@ -1,5 +1,6 @@
 import type { Destination } from "./desk-navigation";
 import type { Session, Snapshot } from "./connection";
+import type { ScrollStep } from "./performance-scroll";
 
 export type StockScope = {market?:"KR"|"US"; symbol?:string};
 export type Period = {from:string; to:string} & StockScope;
@@ -18,7 +19,8 @@ export const performanceDestinations = {
   assets:"assets", evaluations:"evaluations", statement:"statements", strategyPerformance:"aiPerformance",
 } as const satisfies Record<string,Destination>;
 export type PerformanceLink = {type:"navigate"; page:keyof typeof performanceDestinations; market?:"KR"|"US"; symbol?:string};
-type FrameEvent = PerformanceLink | {type:"ready";reuse?:true} | {type:"expired"} | {type:"height";height:number} | ({type:"range"} & Period);
+type FrameEvent = PerformanceLink | {type:"ready";reuse?:true} | {type:"expired"} | {type:"height";height:number}
+  | {type:"scroll"; step:ScrollStep; viewId:number} | ({type:"range"} & Period);
 
 function day(value:unknown):value is string {
   if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d$/.test(value)) return false;
@@ -33,9 +35,15 @@ export function performanceMessage(base:string, url:string, data:unknown, expect
   let value:unknown;
   try { value = JSON.parse(data); } catch { return null; }
   if (!value || typeof value !== "object") return null;
-  const {type,height,from,to,page,market,symbol,reuse,viewId} = value as Record<string,unknown>;
+  const {type,height,from,to,page,market,symbol,reuse,viewId,step} = value as Record<string,unknown>;
   if (type === "ready") return reuse===true?{type,reuse:true}:{type};
   if (expectedView!==undefined && expectedView!==viewId) return null;
+  if (type === "scroll") {
+    if (typeof viewId !== "number" || !Number.isSafeInteger(viewId) || viewId < 1) return null;
+    if (step==="PageUp" || step==="PageDown" || step==="Home" || step==="End" ||
+        (typeof step==="number" && Math.abs(step)>0 && Math.abs(step)<=1200)) return {type,step,viewId};
+    return null;
+  }
   if (type === "expired") return {type};
   if (type === "height" && typeof height === "number" && height > 0 && height <= 12000) return {type,height:Math.ceil(height)};
   const stock:StockScope = {};

@@ -5,6 +5,8 @@ import { buildPeriods, type Balance, type IndexClose, type Order } from '../src/
 import { applyReview, type Review } from '../src/nav-review.ts';
 import type { PortfolioInput } from '../src/evaluation-portfolio.ts';
 import { periodPerformance } from '../src/period-performance.ts';
+import { reconcileEvidence } from '../src/performance-evidence.ts';
+import { kisOrderKey,kisBranchKey,kisSetKey } from '../src/kis/accounting.ts';
 
 const kr=(quantity=2,marketValue=2_000)=>({market:'KR' as const,symbol:'005930',currency:'KRW',
   exchange:'KRX',name:'삼성전자',averagePrice:900,quantity,marketValue,valueKrw:marketValue});
@@ -55,10 +57,11 @@ test('reviewed daily net P&L separates broker value and assets, deducts outstand
   assert.equal(rows[2].account.pnlKrw,0);
   assert.equal(rows[2].account.returnPct,0);
 });
-test('intraday cash or review from superseded valuation blocks daily net result; subsequent valid segment recovers',()=>{
+test('known intraday cash blocks only rate, superseded valuations block all results',()=>{
   const {days}=run([7,8,9,10].map(n=>balance(n)),[],[
     review(7,3000),review(8,3100,{timing:'intraday',depositKrw:100}),review(9,3200),review(10,3300)]);
-  assert.equal(days[1].account.pnlKrw,null);
+  assert.equal(days[1].account.pnlKrw,0);
+  assert.equal(days[1].account.returnPct,null);
   assert.equal(days[2].account.pnlKrw,100);
   assert.equal(days[3].partial,true);
   assert.equal(days[3].account.returnPct,null);
@@ -188,6 +191,52 @@ test('index is the exact latest session closed by the observation, no stale or n
   ]).days;
   assert.deepEqual(daily[0].indices,{KOSPI:3100,SP500:6900});
   assert.deepEqual(daily[1].indices,{KOSPI:null,SP500:null});
+});
+test('historical KR order evidence upgrades an exact one-way day without changing receipt history',()=>{
+  const end=balance(8,[kr(3,3300)]);
+  delete end.account_details!.balanceStartedAt;
+  const scope='test',source={...order,broker_id:'000935',branch:'06',receipt:null};
+  const key=kisOrderKey(scope,'KR',source.day,source.broker_id);
+  function check(fault={},complete=true){
+    const shared={market:'KR' as const,day:source.day,valuation_at:null,observed_at:new Date(day(9))};
+    const result=reconcileEvidence(scope,[{...source}],[
+      {...shared,source:'execution_scan',item_key:'summary',facts:{complete,ambiguous:false,count:1,set_key:kisSetKey(scope,[key])}},
+      {...shared,source:'execution',item_key:key,facts:{exchange:'KRX',symbol:source.symbol,side:source.side,quantity:source.qty,
+        remaining:0,filled:1,status:'filled',amount:1050,original_key:null,branch_key:kisBranchKey(scope,'6'),
+        ambiguous:false,ord_tmd:'090100',...fault}},
+    ]);
+    assert.equal(result.orders[0].receipt,null);
+    const out=buildPeriods({balances:[balance(7),end,balance(9,[kr(3,3400)])],orders:result.orders,reviews:[],
+      indices:[],asOf:new Date(day(10)),evidence:result.summary});
+    assert.doesNotMatch(JSON.stringify(out),/000935|branch_key|item_key/);
+    return out.days;
+  }
+  const days=check();
+  assert.equal(days[1].positions[0].pnlKrw,250);
+  assert.equal(days[2].positions[0].pnlKrw,100);
+  assert.equal(days[1].evidence?.KR?.matched,1);
+  for(const fault of [{remaining:1},{amount:1040},{ambiguous:true},{branch_key:null},{side:'sell'},{original_key:'correction'}])
+    assert.equal(check(fault)[1].positions[0].pnlKrw,null);
+  assert.equal(check({},false)[1].positions[0].pnlKrw,null);
+});
+test('matched US trade with a provable KST interval reports only a USD result until KRW settlement',()=>{
+  const a=balance(7,[us(1300)]),b=balance(8,[{...us(1350),quantity:2,marketValue:106,valueKrw:143100}],1350);
+  const o:Order={...order,market:'US',exchange:'NASD',symbol:'ABC',day:day(7),amount:51.45,
+    created:new Date(day(7)+'T16:01Z'),observed:new Date(day(7)+'T16:03Z'),history:'matched'};
+  const row=run([a,b],[o]).days[1].positions[0];
+  assert.equal(row.pnlKrw,null);
+  assert.ok('pnlUsd' in row&&row.pnlUsd===4.55);
+  for(const change of [{external:true},{history:'conflict' as const},{created:new Date(day(7)+'T14:40Z')}]){
+    assert.equal('pnlUsd' in run([a,b],[{...o,...change}]).days[1].positions[0],false);
+  }
+});
+test('a later matched US order on the same exchange day cannot erase the earlier KST interval',()=>{
+  const buy:Order={...order,market:'US',symbol:'ABC',exchange:'NASD',day:day(7),amount:100,history:'matched',
+    created:new Date(day(7)+'T14:35Z'),observed:new Date(day(7)+'T14:36Z')};
+  const buys=[buy,{...buy,amount:120,created:new Date(day(7)+'T16:35Z'),observed:new Date(day(7)+'T16:36Z')}];
+  const end={...us(1300,260),quantity:2};
+  const out=run([balance(6,[]),balance(7,[us(1300,110)]),balance(8,[end])],buys);
+  assert.deepEqual(out.days.slice(1).map(x=>x.positions[0]).map(r=>'pnlUsd' in r?r.pnlUsd:null),[10,30]);
 });
 test('database selects last available daily balance and one cumulative observation per order',{skip},()=>inDatabase(async c=>{
   for(const v of [balance(7),balance(8,[kr(3,3300)])])

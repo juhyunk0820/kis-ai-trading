@@ -8,6 +8,7 @@ import { collectHeadlines } from './headlines.ts';
 import { createSbhPoller } from './sbh-news.ts';
 import { MarketFeed } from './feed.ts';
 import { KisClient } from './kis/client.ts';
+import {closedHistoryRange,collectPaperHistory,quietHistoryWindow} from './kis/accounting-store.ts';
 import { setState } from './market-data.ts';
 import { isPlanningWindow, marketClock } from './market-calendar.ts';
 import { tradeSession, reconcile } from './execution.ts';
@@ -250,6 +251,20 @@ export async function startWorker(changed: () => void) {
     }
     if (closed || leader !== owner) return;
     await data.tick(now);
+    // Paper history only: re-read the last two closed sessions once per
+    // quiet window to catch late broker corrections. Never retry in a hot loop.
+    if(mode==='paper'&&!usPlan&&!manualPower)for(const market of ['KR','US'] as const){
+      if(closed||leader!==owner||current!==gateway)return;
+      const name='accounting-backfill-'+market;
+      if((data.next.get(name)??0)>Date.now())continue;
+      const range=closedHistoryRange(market,new Date());
+      if(!range)continue;
+      await data.task(name,12*3600_000,async()=>{
+        const active=()=>!closed&&!stopping&&leader===owner&&current===gateway&&!usPlan&&!manualPower&&quietHistoryWindow(new Date());
+        const result=await collectPaperHistory(db,gateway,market,range.from,range.to,active);
+        if(!result.complete)throw new Error('주문 증빙 대사 보류');
+      },3600_000).catch(()=>{});
+    }
     // 과거 일봉 채우기: one KIS call per turn while a market is closed; index bars after each close.
     await data.task('history-backfill', 2_500, async () => { await backfillTick(data.client, now); });
     await data.task('index-history', 6 * 3600_000, () => refreshIndices(data.client, now));

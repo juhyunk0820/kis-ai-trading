@@ -18,6 +18,16 @@ test('account chains flow-adjusted returns separately from asset change and incl
  assert.ok(Math.abs(r.rate+1)<1e-8);assert.ok(Math.abs(r.drawdown+10)<1e-8);
  assert.equal(measure(d,ACCOUNT,'2026-02-02',d.last).pnl,-130);
 });
+test('a known intraday flow allows a net amount without fabricating a return or drawdown',()=>{
+ const rows=series();
+ Object.assign(rows[1].account,{returnPct:null,rateReason:'장중 입출금'});
+ const d=data(rows), r=measure(d,ACCOUNT,d.first,d.last);
+ assert.equal(r.pnl,-30);assert.equal(r.rate,null);assert.equal(r.drawdown,null);
+ assert.match(r.rateReason,/장중 입출금/);
+ assert.equal(r.series[1].pnl,100);
+ assert.equal(r.series[2].rate,null);
+ assert.ok(Math.abs(measure(d,ACCOUNT,rows[1].day,d.last).rate+10)<1e-8);
+});
 test('matched purchases and sales use gross invested capital, not an unadjusted end balance',()=>{
  const d=data(),r=measure(d,id,d.first,d.last);
  assert.equal(r.delta,40);assert.equal(r.pnl,20);assert.equal(r.buys,100);

@@ -271,3 +271,29 @@ body:has(#desk:not([hidden])) header #status { display:none; }
 [data-theme=light] .ds-steps button { background:transparent; }
 [data-theme=light] :is(.pc-chart,.pc-badge,.pc-legend) { --muted:#adc1d7; --up:#ff8388; --down:#86b7ff; --gold:#f3c977; }
 [data-theme=light] .ds-steps button:hover,[data-theme=light] button:hover:not(:disabled) { color:var(--mint); background:var(--selected); }
+
+#deviceManager:not([hidden]) { display:grid; gap:12px; margin-top:var(--space); }
+#deviceManager :is(h2,h3,p,ul) { margin:0; }
+#deviceManager h2 { font-size:18px; margin-bottom:6px; }
+#deviceManager h3 { font-size:15px; }
+#deviceManager :is(p,small) { color:var(--muted); font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+#deviceManager :is(.dm-buttons,.dm-line) { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+#deviceManager .dm-line { justify-content:space-between; }
+#deviceManager button { min-height:40px; }
+#deviceManager :is(#dmLoginId,#dmStatus) { color:var(--mint); }
+#deviceManager #dmStatus.dm-error { color:var(--up); }
+#deviceManager :is(#dmStatus,#dmList,#dmNotice):empty { display:none; }
+#dmList { list-style:none; padding:0; }
+#dmList li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 14px; align-items:center; padding:12px 0; border-top:1px solid var(--line); }
+#dmList button { grid-column:2; grid-row:1/3; }
+#dmList small { grid-column:1; }
+#dmForm:not([hidden]) { display:grid; padding:14px; background:var(--surface-2); border-radius:8px; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); }
+#dmForm p { grid-column:1/-1; }
+#dmForm label { display:grid; gap:6px; align-content:start; min-width:0; }
+#dmForm input { width:100%; min-width:0; }
+#dmForm .dm-buttons { align-self:start; padding-top:24px; }
+@media(max-width:720px) {
+  #dmForm .dm-buttons { padding-top:0; }
+  #dmList li { grid-template-columns:1fr; }
+  #dmList button { grid-column:1; grid-row:auto; justify-self:start; }
+}

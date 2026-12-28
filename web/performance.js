@@ -134,7 +134,52 @@ function note(r) {
   const span=r.reason?recentWindow(dataset,r.id):null;
   const fix=span?action('span',r.id,`확인 구간 보기 · ${span.join(' ~ ')}`):'';
   const link=account&&view.owner&&view.snapshot?.mode==='paper'?action('go','statement','일별 명세'):account?'':action('go','markets','종목 분석 ↗');
-  return `<div class="p-btw p-note"><div>${r.reason?'계산 보류 · '+esc(r.reason):account?'순손익은 명세 순자산에서 외부 입출금을 조정한 금액입니다.':'거래 비용·배당 제외 · 매수 대금 반영 · 해외는 원화 환산 기준'}</div><div class="p-row">${fix}${link}</div></div>`;
+  return `<div class="p-btw p-note"><div>${r.reason?'계산 보류 · '+esc(r.reason):r.rateReason?esc(r.rateReason):account?'순손익은 명세 순자산에서 외부 입출금을 조정한 금액입니다.':'거래 비용·배당 제외 · 매수 대금 반영 · 해외는 원화 환산 기준'}</div><div class="p-row">${fix}${link}</div></div>`;
+}
+function sourcePanel(r) {
+  if(!view.owner||view.snapshot?.mode!=='paper')return '';
+  const range=dataset.days.filter(d=>d.day>=r.from&&d.day<=r.to);
+  if(!range.length||!range.some(d=>d.evidence))return '';
+  const row=range.find(d=>d.day===state.checkDay)??range.at(-1);
+  const e=row.evidence??{},selected=row.day;
+  const checked=range.filter(d=>d.account.basis==='review').length;
+  const formatDate=at=>new Date(at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
+  const tr=(title,text,detail,ok=false)=>`<div class="p-proof"><span>${title}</span><b class="${ok?'p-proven':''}">${esc(text)}</b><small>${esc(detail)}</small></div>`;
+  const exchange=(m,title)=>{
+    const items=range.map(d=>d.evidence?.[m]).filter(Boolean);
+    const count=k=>items.reduce((s,i)=>s+i[k],0);
+    const item=e[m];
+    const when=item?formatDate(item.asOf)+' 조회 · '+(item.complete?item.matched+'건 일치 / 주문 '+item.count+'건':'대사 필요'):'선택일 조회 대기';
+    return tr(title+' · 기간 내 누적 체결',items.length?count('matched')+'건 일치 / 체결 주문 '+count('filled')+'건':'조회 대기',
+      '거래일 기준 '+items.length+'일 조회 · '+when,items.length&&items.every(i=>i.complete&&i.filled===i.matched));
+  };
+  const desk=row.account.basis==='review';
+  const detail=(source,value)=>finite(value)?won(value,false)+(row.at===source.at?'':' · '+formatDate(source.at)+' 수신'):'미수신';
+  const pos=row.byId.get(r.id);
+  const dollars=range.flatMap(d=>{
+    const p=d.byId.get(r.id);
+    return d.day>r.from&&finite(p?.pnlUsd)?[tr(d.day+' · 비용 전 손익',sign(p.pnlUsd)+number.format(p.pnlUsd)+' USD',
+      '매수 '+number.format(p.grossBuysUsd)+' · 매도 '+number.format(p.grossSalesUsd)+' USD',true)]:[];
+  });
+  return `<section class="p-panel p-receipts" aria-label="한국투자증권 수집 내역">
+    <div class="p-btw"><div><h3>KIS 자료 확인</h3><small>${r.from} ~ ${r.to} · 명세 확인 ${checked} / ${range.length}일</small></div>
+    <label>조회일 <select data-p="checkDay" aria-label="자료 확인 날짜">${range.slice().reverse().map(d=>`<option value="${d.day}" ${d.day===selected?'selected':''}>${d.day}${d.partial?' · 집계 중':d.account.basis==='review'?' · 확인':''}</option>`).join('')}</select></label></div>
+    <div class="p-proof-grid">
+      ${exchange('KR','국내')}${exchange('US','미국')}
+      ${tr('계좌 전체 · 외부 입출금',desk?'명세 확인':row.partial?'집계 중':'확인 필요',desk?'미반영 비용을 조정한 순자산 '+won(row.account.valueKrw,false):'환전 대금은 입출금에서 제외합니다.',desk)}
+      ${tr('원·달러 평가 환율',finite(row.valuationFx)?number.format(row.valuationFx)+'원 / USD':'미확인','잔고 평가용입니다. 실제 환전에는 정산 내역이 필요합니다.',finite(row.valuationFx))}
+    </div>
+    ${r.id===ACCOUNT?'':`<div class="p-btw"><b>${label(r.id)} · ${selected}</b><span>${pos?.reason?esc(pos.reason):finite(pos?.pnlKrw)?'비용 전 손익 '+won(pos.pnlKrw):'대사 가능한 잔고 없음'}</span></div>`}
+    ${dollars.length?`<div><b>미국 주식 · 달러로 대조된 매매일</b><p>계좌 잔고를 비교한 날짜입니다. 환전 정산 전에는 원화 성과에 합산하지 않습니다.</p><div class="p-proof-grid">${dollars.join('')}</div></div>`:''}
+    <details class="p-method" data-proof ${state.proof?'open':''}><summary>잔고별 수신값과 수수료·세금</summary>
+      <div class="p-proof-grid">${tr('국내 잔고 · 순자산',detail(e.local,e.local?.nav),'VTTC8434R · 국내 조회 범위')}
+      ${tr('해외 잔고 · 총자산',detail(e.overseas,e.overseas?.assets),'VTRP6504R · 해외 조회 범위')}
+      ${tr('국내 당일 제비용',detail(e.local,e.local?.costs),'수수료와 세금의 개별 확정값은 명세로 확인합니다.')}
+      ${tr('수수료·세금 및 미반영 비용',desk?'명세 확인':'명세 필요','거래별 정산 전에는 개별 종목의 비용 전 손익만 계산합니다.',desk)}</div>
+      <small>두 잔고의 평가 범위가 달라 합산하지 않습니다. 시각은 한국 시간이며 미국 주문은 현지 거래일 기준입니다. 조회하지 못한 항목은 0으로 처리하지 않습니다.</small>
+    </details>
+    <div class="p-btw"><small>일치 건수는 자동 수집한 주문 중 최종 체결 수량과 대금까지 대조한 건수입니다.</small>${action('go','statement','일별 명세 열기 ↗')}</div>
+  </section>`;
 }
 function allocation(day) {
   const total=day?.account.assetsKrw;
@@ -184,7 +229,7 @@ function table(rows,compare=false,byDay=false) {
 }
 function overview(r,stocks,home) {
   const account=r.id===ACCOUNT;
-  const key=home?'value':state.metric||(r.reason?'value':'rate');
+  const key=home?'value':state.metric||(r.reason?'value':r.rateReason?'pnl':'rate');
   const tracks=[{series:r.series,title:names(r.id)}];
   const ref=state.idx&&key==='rate';
   let extra='';
@@ -195,12 +240,12 @@ function overview(r,stocks,home) {
     extra=finite(other)&&finite(r.rate)?`<small>지수 대비 ${ink(r.rate-other,pct(r.rate-other)+'p')} · 지수는 현지 종가 기준</small>`:'<small>같은 기간의 시작·종료 지수 또는 수익률 확인 대기</small>';
   }
   const title=account?'조회 평가액':'종목 평가액';
-  const summary=`<div class="p-kpi">${kpi(title,won(r.last,false))}${kpi('평가액 변동',won(r.delta),tone(r.delta))}${kpi(account?'순손익':'비용 전 손익',r.reason?'보류':won(r.pnl),tone(r.pnl))}${kpi(account?'순수익률':'비용 전 수익률',pct(r.rate),tone(r.rate))}</div>`;
+  const summary=`<div class="p-kpi">${kpi(title,won(r.last,false))}${kpi('평가액 변동',won(r.delta),tone(r.delta))}${kpi(account?'순손익':'비용 전 손익',r.reason?'보류':won(r.pnl),tone(r.pnl))}${kpi(account?'순수익률':'비용 전 수익률',r.rateReason?'보류':pct(r.rate),tone(r.rate))}</div>`;
   const controls=`<div class="p-btw">${segment('metric',metrics,key)}
     <label>비교 지수 <select data-p="idx" aria-label="비교 지수">${['','KOSPI','SP500'].map(v=>`<option value="${v}" ${state.idx===v?'selected':''}>${v==='SP500'?'S&P 500':v||'없음'}</option>`).join('')}</select></label></div>`;
   const main=`<div class="p-panel p-main">${home?`<div class="p-btw"><h3>계좌 평가액</h3>${action('detail',ACCOUNT,'성과 분석 ↗')}</div>`:controls}
     ${summary}<div class="p-chart"></div>${extra}<small>${r.partial?'오늘 집계 중 · ':''}평가액 변동에는 ${account?'입출금과 환율':'매매 수량과 환율'} 변화가 포함됩니다.</small>${home?'':note(r)}</div>`;
-  return {tracks,key,html:home?main:`<div class="p-duo">${main}${allocation(dataset.days[dataset.at.get(state.to)])}</div>${table(stocks)}`};
+  return {tracks,key,html:home?main:`<div class="p-duo">${main}${allocation(dataset.days[dataset.at.get(state.to)])}</div>${sourcePanel(r)}${table(stocks)}`};
 }
 function comparison(rows) {
   const picks=state.picks.map(i=>rows.find(r=>r.id===i)).filter(Boolean);
@@ -294,7 +339,15 @@ function handle(key,v){
   let target;
   switch(key){
     case 'reload': return load();
-    case 'go':return view.navigate(v,scope(state.id));
+    case 'checkDay':
+      if(!dataset.at.has(v))return;
+      state.checkDay=v;
+      state.proof=!!view.root.querySelector('[data-proof][open]');
+      render();
+      view.root.querySelector('[data-p="checkDay"]')?.focus({preventScroll:true});
+      return;
+    case 'go':return view.navigate(v,v==='statement'&&state.checkDay>=state.from&&state.checkDay<=state.to?
+      {day:state.checkDay}:scope(state.id));
     case 'month': {
       state.month=v;
       const last=monthBounds(dataset,v)[1];

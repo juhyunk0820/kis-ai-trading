@@ -26,7 +26,8 @@ test('paper owner corrections bind to scope + last KST valuation, are append-onl
   const {scoreOutcomes,linkOutcomes}=await import('../src/evaluation.ts');
   const get=async(day:string|null=null)=>{
     const x=await navApi(db,true,'GET',day,null);
-    if(!('history' in x.body))throw Error(x.body.error);
+    if('error' in x.body)throw Error(x.body.error);
+    assert('history' in x.body && x.body.history);
     return x.body;
   };
   const post=(data:object)=>navApi(db,true,'POST',null,data);
@@ -94,6 +95,19 @@ test('paper owner corrections bind to scope + last KST valuation, are append-onl
     assert.equal(late.period?.netPnlKrw,null);
     assert.equal((await post({...edit,expectedRevision:3})).status,409);
     assert.equal((await loadPortfolio(db,cutoff,scope))[1].review?.revision,1);
+    // Existing days (including ones with stale revisions) never enter the batch.
+    await db.query("INSERT INTO valuations(as_of,holdings) VALUES ('2026-01-03T14:35Z','[]'),('2026-01-04T14:35Z','[]')");
+    const batch=(body?:object)=>navApi(db,true,body?'POST':'GET','2026-01-04',body,true);
+    const template=(await batch()).body;
+    assert('rows' in template && template.rows);
+    assert.deepEqual(template.rows.map(r=>r.day),['2026-01-03','2026-01-04']);
+    const rows=template.rows.map(({day,valuationAt,previousAt,key})=>({...base,day,valuationAt,previousAt,key}));
+    assert.equal((await batch({confirmed:true,rows:[rows[0],{...rows[1],feesKrw:null}]})).status,422);
+    assert.equal((await get()).revision,0);
+    assert.equal((await get('2026-01-03')).revision,0);
+    assert.deepEqual((await batch({confirmed:true,rows})).body,{saved:2});
+    assert.equal((await batch({confirmed:true,rows})).status,409);
+    assert.equal((await get('2026-01-03')).revision,1);
     account('different');
     assert.equal((await navApi(db,true,'GET',null,null)).status,409);
   }finally{

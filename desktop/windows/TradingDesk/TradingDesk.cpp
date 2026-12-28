@@ -7,6 +7,7 @@
 #include "AutolinkedNativeModules.g.h"
 
 #include "NativeModules.h"
+#include "DesktopIdentity.h"
 #include <MddBootstrap.h>
 #include <WindowsAppSDK-VersionInfo.h>
 #include <algorithm>

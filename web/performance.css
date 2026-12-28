@@ -11,6 +11,14 @@
 .pf .p-panel {border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:clamp(14px,1.7cqw,24px)}
 .pf .p-row,.pf .p-btw,.pf .p-read,.pf .p-top,.pf form {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .pf .p-btw {justify-content:space-between}
+.pf .p-proof-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.pf .p-proof {display:grid;grid-template-columns:auto 1fr;gap:5px 12px;align-items:baseline;padding:12px 14px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}
+.pf .p-proof b {text-align:right}
+.pf .p-proof .p-proven {color:var(--mint)}
+.pf .p-proof small {grid-column:1 / -1}
+.pf [data-proof] .p-proof-grid {margin:12px 0}
+@container performance (max-width:820px) {.pf .p-proof-grid {grid-template-columns:1fr}}
+@container performance (max-width:490px) {.pf .p-proof {grid-template-columns:1fr}.pf .p-proof b {text-align:left}}
 .pf h3 {font-size:18px;letter-spacing:-.03em;color:var(--text);margin:0;line-height:1.4}
 .pf label,.pf small,.pf time,.pf summary,.pf .p-kpi span,.pf .p-note {font-size:13px;color:var(--muted);margin:0}
 .pf label {display:flex;align-items:center;gap:6px;flex-wrap:wrap}

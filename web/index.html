@@ -106,6 +106,39 @@
           <section id="data"></section>
         </div>
         <section id="archive" hidden aria-label="보관함"></section>
+        <section id="deviceManager" class="panel" aria-labelledby="dmTitle" hidden>
+          <div class="dm-line">
+            <div>
+              <h2 id="dmTitle">Windows 로그인 관리</h2>
+              <p>앱 아이디 <strong id="dmLoginId"></strong></p>
+            </div>
+            <div class="dm-buttons">
+              <button id="dmEdit" type="button" disabled>아이디 변경</button>
+              <button id="dmReload" type="button">새로고침</button>
+            </div>
+          </div>
+          <p id="dmNotice"></p>
+          <div class="dm-line" id="dmDevices" hidden>
+            <h3 id="dmCount"></h3>
+            <button id="dmAll" type="button">모든 기기 해제</button>
+          </div>
+          <ul id="dmList" aria-label="자동 로그인 기기"></ul>
+          <form id="dmForm" autocomplete="off" hidden>
+            <p id="dmPrompt"></p>
+            <label id="dmIdField">새 앱 아이디
+              <input id="dmId" autocomplete="off" maxlength="32" minlength="3" spellcheck="false" autocapitalize="none" />
+              <small>한글, 영문, 숫자, 마침표, 하이픈, 밑줄 3~32자</small>
+            </label>
+            <label>오너 비밀번호 확인
+              <input id="dmPassword" type="password" autocomplete="off" required />
+            </label>
+            <div class="dm-buttons">
+              <button class="primary" type="submit" id="dmConfirm">확인</button>
+              <button type="button" id="dmCancel">취소</button>
+            </div>
+          </form>
+          <p id="dmStatus" role="status" aria-live="polite"></p>
+        </section>
         <section id="actions"></section>
         <section id="signals" hidden aria-label="시그널"></section>
         <section id="recommended" hidden aria-label="추천 전략"></section>
@@ -261,6 +294,7 @@
     <script src="/oversight.js"></script>
     <script src="/quality.js"></script>
     <script src="/aiops.js"></script>
+    <script src="/nav-batch.js"></script>
     <script src="/evaluation.js"></script>
     <script src="/automation.js"></script>
     <script src="/archive.js"></script>
@@ -274,6 +308,7 @@
     <script src="/dock.js"></script>
     <script src="/allocation.js"></script>
     <script src="/desk.js"></script>
+    <script src="/device-manager.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

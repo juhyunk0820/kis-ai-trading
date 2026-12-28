@@ -1,5 +1,7 @@
 import { db } from './db.ts';
 import { KisClient, type IndexSymbol } from './kis/client.ts';
+import { ExecutionEvidenceQueue } from './kis/accounting.ts';
+import { recordPaperBalance, recordPaperHistory } from './kis/accounting-store.ts';
 import { loadSectorCodes, loadUniverse } from './kis/universe.ts';
 import { marketClock } from './market-calendar.ts';
 import { tapeSymbols } from './market-tape.ts';
@@ -21,6 +23,8 @@ import {
 
 
 export class MarketFeed {
+  // A separate buffer keeps optional accounting writes out of the order loop.
+  private accounting=new ExecutionEvidenceQueue();
   client: KisClient;
   next = new Map<string, number>();
   sockets: AbortController | null = null;
@@ -86,23 +90,35 @@ export class MarketFeed {
   constructor(client: KisClient, changed: () => void) {
     this.client = client;
     this.changed = changed;
+    if(client.http.mode==='paper')client.onPaperHistory=(history,observedAt)=>{
+      this.accounting.add(history,observedAt);
+    };
   }
-  async task(name: string, interval: number, work: () => Promise<void>) {
+  async task(name: string, interval: number, work: () => Promise<void>, retry=60_000) {
     if ((this.next.get(name) ?? 0) > Date.now()) return;
     this.next.set(name, Date.now() + interval);
     try {
       await work();
       await setState(name, { ok: true });
     } catch {
-      this.next.set(name, Date.now() + Math.min(interval, 60_000));
+      this.next.set(name, Date.now() + Math.min(interval, retry));
       await setState(name, { ok: false, message: '공급자 응답 또는 자료 확인 대기' });
     }
   }
   async tick(now: Date) {
     await this.task('account', 60_000, async () => {
       const startedAt=new Date().toISOString();
-      await recordBalance(await this.client.balances(),db,startedAt);
+      const {balances,evidence}=await this.client.balanceHistory();
+      await recordBalance(balances,db,startedAt);
+      if(balances.mode==='paper'){
+        await this.task('accounting-balance',0,async()=>{
+          await recordPaperBalance(db,this.client,evidence,balances.receivedAt);
+        }).catch(()=>{});
+      }
     });
+    if(this.accounting.pending)await this.task('accounting-executions',60_000,async()=>{
+      await this.accounting.drain((history,at)=>recordPaperHistory(db,this.client,[history],at));
+    }).catch(()=>{});
     for (const market of ['KR', 'US'] as const) {
       const clock = marketClock(market, now);
       await setState('session-' + market, clock);

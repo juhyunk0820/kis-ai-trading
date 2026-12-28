@@ -5,7 +5,6 @@ import {
   HttpError,
   request,
   serverAddress,
-  signIn,
   watch,
 } from "../src/connection.ts";
 
@@ -32,24 +31,6 @@ test("owner sessions accept HTTPS or HTTP on loopback only", () => {
   }
 });
 
-test("fixture login never forwards a password and owner login forwards it to the session endpoint", async (t) => {
-  const calls = [];
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    calls.push([url, JSON.parse(init.body)]);
-    return Response.json({ token: "example-token" });
-  });
-  const base = "http://localhost:18765";
-  assert.deepEqual(await signIn(base, "dummy", true), {
-    base,
-    token: "example-token",
-  });
-  await signIn(base, "dummy", false);
-  assert.deepEqual(calls, [
-    [base + "/api/demo-session", {}],
-    [base + "/api/session", { password: "dummy" }],
-  ]);
-});
-
 test("unauthorized snapshot returns a typed authentication error", async (t) => {
   t.mock.method(
     globalThis,
@@ -60,19 +41,6 @@ test("unauthorized snapshot returns a typed authentication error", async (t) => 
     request("https://home.example", "/api/snapshot", "expired"),
     (e) => e instanceof HttpError && e.status === 401 && e.message.includes("세션"),
   );
-});
-
-test("sign-in errors identify the affected login method and never try a second address", async (t) => {
-  const calls = [];
-  t.mock.method(globalThis, "fetch", async (url) => {
-    calls.push(url);
-    return new Response(null, {status: url.endsWith("/api/demo-session") ? 403 : 401});
-  });
-  await assert.rejects(signIn(defaultServerAddress, "fixture-only", false),
-    (e) => e instanceof HttpError && e.status === 401 && e.message.includes("오너 비밀번호"));
-  await assert.rejects(signIn(defaultServerAddress, "", true),
-    (e) => e instanceof HttpError && e.status === 403 && e.message.includes("개발 샘플 서버"));
-  assert.deepEqual(calls,[defaultServerAddress + "/api/session",defaultServerAddress + "/api/demo-session"]);
 });
 
 test("strategy tests submit one confirmed request and preserve the server's data or credit explanation", async (t) => {

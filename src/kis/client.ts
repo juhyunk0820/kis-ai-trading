@@ -1,6 +1,7 @@
 import { KisHttp, object, rows, number, requiredNumber, string } from './http.ts';
 import type { Dispatch, KisOptions } from './http.ts';
 import { streamTrades, type StreamStatus } from './stream.ts';
+import { BalanceEvidence, ExecutionEvidence } from './accounting.ts';
 import type { AccountBalances, AccountMode, BrokerGateway, BrokerOrder, DailyPrice, ExecutionQuery, Holding, Instrument, KisCredentials, Market, OrderReceipt, OrderRequest, Quote, UsExchange } from './types.ts';
 
 export const KR = '/uapi/domestic-stock/v1/';
@@ -86,7 +87,11 @@ export class KisClient implements BrokerGateway {
     this.http = new KisHttp(mode, credentials, options);
   }
   async balances(): Promise<AccountBalances> {
+    return (await this.balanceHistory()).balances;
+  }
+  async balanceHistory() {
     const h = this.http;
+    const evidence=new BalanceEvidence();
     const holdings: Holding[] = [];
     let krw: number|null = null, usd: number|null = null, fx: number|null = null;
     const domestic = {...h.account, AFHR_FLPR_YN:'N', OFL_YN:'', INQR_DVSN:'01', UNPR_DVSN:'01',
@@ -94,6 +99,7 @@ export class KisClient implements BrokerGateway {
     for await (const page of h.pages(KR+'trading/inquire-balance',h.id('TTTC8434R','VTTC8434R'),domestic,100)) {
       for (const row of rows(page.output1)) holdings.push(readHolding(row, 'KR'));
       krw ??= number(rows(page.output2)[0]?.dnca_tot_amt);
+      if(h.mode==='paper')evidence.add('kr_balance','VTTC8434R','summary',page.output2);
     }
     // The paper service limits each balance query to one US exchange.
     const exchanges = h.mode === 'paper' ? Object.keys(codes) : ['NASD'];
@@ -101,6 +107,7 @@ export class KisClient implements BrokerGateway {
       for await (const page of h.pages(US+'trading/inquire-balance',h.id('TTTS3012R','VTTS3012R'),
         {...h.account, OVRS_EXCG_CD:exchange,TR_CRCY_CD:'USD'},200)) {
         for (const row of rows(page.output1)) holdings.push(readHolding(row,'US'));
+        if(h.mode==='paper')evidence.add('us_balance','VTTS3012R',exchange,page.output2);
       }
     }
     const {body} = await h.request(US+'trading/inquire-present-balance',h.id('CTRP6504R','VTRP6504R'),
@@ -108,6 +115,10 @@ export class KisClient implements BrokerGateway {
     const overseasSecuritiesKrw = number(object(body.output3).evlu_amt_smtl);
     // Execution-basis paper responses also provide the USD deposit and the broker's FX rate.
     const currency = (Array.isArray(body.output2) ? rows(body.output2) : []).find(row=>row.crcy_cd==='USD');
+    if(h.mode==='paper'){
+      evidence.add('present_total','VTRP6504R','summary',body.output3);
+      if(currency)evidence.add('present_currency','VTRP6504R','USD',rows(body.output2).filter(row=>row.crcy_cd==='USD'));
+    }
     usd = number(currency?.frcr_dncl_amt_2);
     fx = number(currency?.frst_bltn_exrt);
     if (fx!==null && fx<=0) fx=null;
@@ -119,8 +130,9 @@ export class KisClient implements BrokerGateway {
       const expected = h.account.ACNT_PRDT_CD === '21' ? 17 : 20;
       if (breakdown.length === expected) totalNavKrw = number(breakdown.at(-1)?.real_nass_amt);
     }
-    return {mode:h.mode,receivedAt:new Date().toISOString(),holdings:holdings.filter(row => row.quantity !== 0),
+    const balances:AccountBalances={mode:h.mode,receivedAt:new Date().toISOString(),holdings:holdings.filter(row => row.quantity !== 0),
       cash:{KRW:krw,USD:usd},exchangeRateUsdKrw:fx,totalNavKrw,overseasSecuritiesKrw};
+    return {balances,evidence};
   }
   async quote(market: Market, symbol: string, exchange?: string): Promise<Quote> {
     validateInstrument(market,symbol,exchange);
@@ -231,18 +243,35 @@ export class KisClient implements BrokerGateway {
     }
     return result;
   }
+  onPaperHistory?:(history:ExecutionEvidence,observedAt:string)=>void;
   async executions(query: ExecutionQuery): Promise<BrokerOrder[]> {
+    const {items,history,observedAt}=await this.executionHistory(query);
+    if(this.http.mode==='paper'&&query.from===query.to&&history.length===1){
+      try {this.onPaperHistory?.(history[0],observedAt);} catch { /* Accounting cannot block order reconciliation. */ }
+    }
+    return items;
+  }
+  async executionHistory(query:ExecutionQuery,active?:()=>boolean) {
+    const guard=()=>{if(active&&!active())throw new Error('모의 이력 수집 일시 중지');};
+    guard();
     dateValue(query.from); dateValue(query.to);
     if (query.from > query.to) throw new Error('체결 조회기간 확인 필요');
     const h = this.http, items: BrokerOrder[] = [];
+    const history:ExecutionEvidence[]=[];
     if (query.market === 'US') {
       const paper = h.mode === 'paper';
-      for await (const page of h.pages(US+'trading/inquire-ccnl',h.id('TTTS3035R','VTTS3035R'),
+      const evidence=new ExecutionEvidence('US',query.from,query.to,h.id('TTTS3035R','VTTS3035R'));
+      history.push(evidence);
+      for await (const page of h.pages(US+'trading/inquire-ccnl',evidence.tr_id,
         {...h.account,PDNO:paper ? '' : '%',ORD_STRT_DT:query.from,ORD_END_DT:query.to,SLL_BUY_DVSN:'00',CCLD_NCCS_DVSN:'00',
           OVRS_EXCG_CD:paper ? '' : 'NASD',SORT_SQN:paper ? '' : 'DS',ORD_DT:'',ORD_GNO_BRNO:'',ODNO:''},200)) {
         for (const row of rows(page.output)) {
-          if (Object.hasOwn(codes,string(row.ovrs_excg_cd))) items.push(parseOrder(row,'US'));
+          if (Object.hasOwn(codes,string(row.ovrs_excg_cd))) {
+            const item=parseOrder(row,'US');items.push(item);
+            if(paper)evidence.add(item,row);
+          }else if(paper&&(!string(row.ovrs_excg_cd)||string(row.tr_crcy_cd)==='USD'))evidence.unexpected=true;
         }
+        guard();
       }
     } else if (query.market === 'KR') {
       const today = dateValue(calendarDay('KR')), cutoff = new Date(today);
@@ -257,14 +286,21 @@ export class KisClient implements BrokerGateway {
         {from:query.from > split ? query.from : split,to:query.to,id:h.id('TTTC0081R','VTTC0081R')},
       ];
       for (const range of ranges.filter(r => r.from <= r.to)) {
+        const evidence=new ExecutionEvidence('KR',range.from,range.to,range.id);
+        history.push(evidence);
         for await (const page of h.pages(KR+'trading/inquire-daily-ccld',range.id,{...h.account,INQR_STRT_DT:range.from,
           INQR_END_DT:range.to,SLL_BUY_DVSN_CD:'00',CCLD_DVSN:'00',INQR_DVSN:'00',INQR_DVSN_3:'00',INQR_DVSN_1:'',
           PDNO:'',ORD_GNO_BRNO:'',ODNO:'',EXCG_ID_DVSN_CD:'KRX'},100)) {
-          for (const row of rows(page.output1)) items.push(parseOrder(row,'KR'));
+          if(h.mode==='paper')evidence.addTotal(page.output2);
+          for (const row of rows(page.output1)) {
+            const item=parseOrder(row,'KR');items.push(item);
+            if(h.mode==='paper')evidence.add(item,row);
+          }
+          guard();
         }
       }
     } else throw new Error('체결 조회 시장 오류');
-    return items;
+    return {items,history,observedAt:new Date().toISOString()};
   }
 }
 

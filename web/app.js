@@ -300,6 +300,7 @@ async function recoverLogin(id) {
   }
 }
 function signOut() {
+  if (typeof desktopManager !== "undefined") desktopManager.reset();
   clearLogin();
   epoch++;
   recovering = null;
@@ -501,6 +502,7 @@ async function refresh() {
         return;
       }
       snapshot = value;
+      if (typeof desktopManager !== "undefined") desktopManager.show(page,value);
       unified.received();
       if(stream && stream===authenticatedStream && revision===streamRevision && streamReady()){
         verifiedAt=Date.now();
@@ -630,6 +632,7 @@ function navigate(to, review = false, focus = null) {
   byId("evaluations").hidden = page !== "evaluations";
   byId("data").hidden = ownSection.has(page);
   byId("actions").hidden = ownSection.has(page);
+  desktopManager.show(page,snapshot);
   if (page === "strategy") strategyEditor.open(deskFocus?.market);
   if (page === "lab" || page === "library") void labView.open(page);
   if (page === "signals") signalsView.open();
@@ -639,7 +642,10 @@ function navigate(to, review = false, focus = null) {
   if (page === "disclosures") disclosuresView.open();
   if (page === "calendar") calendarView.open();
   if (page === "aiops") aiOpsView.open();
-  if (page === "evaluations") evaluationView.openTab(evaluationTabs[destination]);
+  if (page === "evaluations") {
+    if(destination==="statements" && focus?.day) evaluationView.openReview(focus.day);
+    else evaluationView.openTab(evaluationTabs[destination]);
+  }
   if (page === "ax") chatView.selectTab(chatTabs[destination]);
   drawData();
   drawActions();

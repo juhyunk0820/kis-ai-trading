@@ -1,10 +1,10 @@
 # 앱 전용 MCP 서버
 
-[외부 AI 연결 화면과 권한](ax/evidence/mcp.md) · [AI 운영](ax/operations/README.md)
+[문서 목차](README.md) · [복합 조회 벤치마크](ax-benchmark.md) · [외부 AI 연결 화면과 권한](ax/evidence/mcp.md) · [AI 운영](ax/operations/README.md)
 
 앱의 `/mcp`는 외부 AI 도구에서 앱의 데이터를 읽는 경로다. 연결 토큰에 허용된 조회 도구, 데이터 지도와 질문별 플레이북을 제공한다. 오너 대화 전용 도구, 주문과 설정을 바꾸는 카드는 내보내지 않는다.
 
-도구·자료·프롬프트는 모두 [앱 데이터 이해 계층](semantic-layer.md)(`src/semantic/`)에서 나온다. 외부 AI가 "이 주문은 왜 나갔어?"처럼 여러 표에 걸친 질문을 한 번의 조회로 풀고, 결과의 ref(`order:O-017` 같은 `종류:id`)를 이어 넘겨 다음 조회로 가게 하려는 것이다.
+조회 도구는 주문·시장·보고서 등 각 기능이 등록한다. [의미 계층](semantic-layer.md)은 복합 조회 6개, 개체 참조와 관계, 외부 클라이언트가 읽을 자료와 플레이북을 제공한다. 외부 AI가 "이 주문은 왜 나갔어?"처럼 여러 표에 걸친 질문을 한 번의 조회로 풀고, 결과의 ref(`order:O-017` 같은 `종류:id`)를 이어 넘겨 다음 조회로 가게 하려는 것이다.
 
 [프로토콜과 인증](../src/mcp.ts), [연결 토큰 표](../src/mcp-schema.sql), [도구 등록부](../src/ax-registry.ts), [서버 라우트](../src/server.ts)를 함께 본다. [연결 검증](../test/mcp.test.ts)과 [개체·참조 검증](../test/semantic.test.ts)은 서로 다른 범위를 확인한다.
 
@@ -16,33 +16,34 @@
 |---|---|
 | 앱 안의 AI가 MCP로 도구를 부르나? | 앱의 AX와 일반 보고서 작성은 도구 등록부를 직접 사용한다. 장전 판단은 전용 입력을 사용한다. |
 | MCP를 쓰면 비용이 줄어드나? | 연결만으로 앱 내부 호출 비용이 줄지는 않는다. 외부 AI가 `knowledge_search`를 요청하면 임베딩 비용이 추가될 수 있다. |
-| 무엇이 좋아지나? | ① 터미널의 Claude Code 같은 외부 AI에게 "지난주 주문과 시그널 성적 보고 전략 고쳐 줘"처럼 물을 때, 화면을 복사해 붙이지 않아도 외부 AI가 정확한 숫자를 직접 가져간다. ② 도구를 한 번만 만들면 앱 안 AX와 외부 AI가 같이 쓴다. 기능을 추가할 때 두 번 만들지 않는다. ③ 외부 AI가 무엇을 조회했는지 AI 기록에 남는다. |
+| 주문 한 건의 경위를 어떻게 찾나? | 외부 AI에 주문 참조값을 주면 `order_lineage`로 연결된 의도·후보·체결을 함께 읽을 수 있다. 앱과 외부 클라이언트가 공통 조회 코드를 사용하고 어떤 도구를 호출했는지 트레이스에 남긴다. |
 | 외부 AI가 주문을 낼 수 있나? | 없다. 조회만 된다. 바꾸는 일은 앱에서 오너가 카드를 눌러야 한다. |
 
-## 2. 전체 구조: 등록부 하나, 출입구 둘
+## 2. 앱 AX와 외부 MCP가 도구를 공유하는 방식
 
 ```mermaid
-flowchart LR
-  subgraph 기능 모듈
-    A1[주문·포트폴리오<br/>ax-tools.ts]
-    A2[시그널·전략<br/>market-signals · adoption · recommend · schedule-strategy]
-    A3[시장 자료<br/>market-overview · market-temperature · event-calendar · history]
-    A4[보고서<br/>report-plans]
-    A5[AI 운영<br/>tracing · ai-roles · knowledge · backup]
-  end
-  A1 & A2 & A3 & A4 & A5 -- registerTools / registerActions --> R[(AX 등록부<br/>ax-registry.ts<br/>조회 도구 32 · 작업 카드 14)]
-  R -- 조회 도구 + 작업 카드 --> AX[AX 총괄 AI<br/>ax-supervisor.ts<br/>OpenAI 함수 호출]
-  R -- 조회 도구만 --> M[MCP 서버<br/>/mcp · mcp.ts]
-  SEM[앱 데이터 이해 계층<br/>src/semantic<br/>개체 목록 · 합성 조회 · 플레이북] -- 합성 조회 6 · ref 붙이기 --> R
-  SEM -- 자료 · 프롬프트 · 안내문 --> M
-  AX --> U1[앱 화면의 AX 패널<br/>오너가 카드 버튼으로 실행]
-  M --> U2[외부 AI 클라이언트<br/>Claude Code · Claude Desktop · Codex]
-  R -. 같은 서비스 함수 .-> S[(PostgreSQL<br/>주문 · 시세 · 시그널 · 보고서 · AI 기록)]
+flowchart TD
+  D["주문 · 시장 · 전략 · 보고서 · AI 운영"] --> R["AX 등록부"]
+  S["의미 계층"] -->|복합 조회 6개 포함| R
+  R --> A["오너 AX · 조회 최대 34개"]
+  R -->|외부 허용 목록| M["POST /mcp · 조회 32개"]
+  S -->|자료와 플레이북| M
+  A --> V["웹·Windows 조회 결과"]
+  A --> C["작업 카드 14종"]
+  C -->|오너 선택| G["서버 재검사 후 실행"]
+  M --> X["외부 AI 클라이언트 · 읽기 전용"]
 ```
 
+| 대상 | 도구 선택 기준 | 실행 권한 |
+| --- | --- | --- |
+| 앱 오너 AX | 공통 32개에 조건이 맞으면 `decision_history`와 `evaluations_review`를 추가한다. 실제 제공 목록은 기능 설정과 요청 모드에 따른다. | 변경은 14종의 작업 카드 중 요청에 맞는 항목을 제시한다. [오너 승인과 주문 검사](ax/chat/orders.md)를 거친다. |
+| 외부 MCP | 공통 32개만 노출한다. 복합 조회 6개는 이 숫자에 포함된다. | 카드와 오너 전용 도구는 노출하지 않는다. `knowledge_search`는 설정에 따라 임베딩 비용이 들 수 있다. |
+| 장전 AI | [시장과 거래일별 입력](trading/preopen.md)을 따로 구성한다. | 위임과 검사 규칙을 따르며 MCP에서 실행하지 않는다. |
+
+[등록부 필터](../src/ax-registry.ts) · [AX 도구 선택](../src/ax-supervisor.ts) · [오너 도구 격리 시험](../test/ontology-ax.test.ts) · [연결 화면과 권한](ax/evidence/mcp.md)
+
 - 각 기능 모듈이 자기 조회 도구(`AxTool`)와 작업 카드(`AxAction`)를 등록부에 올린다. 도구는 화면 API와 **같은 서비스 함수**를 부르므로 화면, AX, 외부 AI가 같은 숫자를 본다.
-- 출입구 1, **AX 총괄 AI**: 조회 도구와 작업 카드를 모두 쓴다. 카드는 초안만 만들고, 실행은 오너가 버튼을 눌러야 한다.
-- 출입구 2, **MCP 서버**: 조회 도구만 내보낸다(`mcpTools()`). 각 도구에 `readOnlyHint: true`, `destructiveHint: false` 표시를 붙인다.
+- MCP에서는 `mcpTools()`가 오너 전용 도구를 제외한다. `readOnlyHint: true`와 `destructiveHint: false`는 외부 클라이언트에 성격을 알리는 표시다. 권한은 서버에서 검사한다.
 
 ## 3. 한 번의 호출이 지나가는 길
 

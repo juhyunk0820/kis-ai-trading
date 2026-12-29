@@ -1,6 +1,6 @@
 # AX 답변 검토 시간 직접 측정
 
-[AI 운영의 결과 불러오기와 검산](ax/operations/quality.md) · [자동 조회 시험](ax-benchmark.md)
+[문서 목차](README.md) · [측정 범위와 한계](review/benchmarks.md) · [AI 운영의 결과 불러오기와 검산](ax/operations/quality.md) · [자동 조회 시험](ax-benchmark.md)
 
 [비교 화면](../ops/ax-study.html)을 내려받아 Edge 또는 Chrome으로 연다. 별도 서버나 API 키는 필요 없다. 실제 계좌나 주문은 연결하지 않는다.
 

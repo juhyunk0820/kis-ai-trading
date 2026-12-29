@@ -1,6 +1,6 @@
 # KIS 수집 경로
 
-[수집 목차](../README.md) · [시세 판독](../../market-feed.md) · [미국 구매력](../../us-selection.md) · [계좌 성과 대사](../../paper-accounting.md)
+[문서 목차](../../README.md) · [수집 목차](../README.md) · [시세 판독](../../market-feed.md) · [미국 구매력](../../us-selection.md) · [계좌 성과 대사](../../paper-accounting.md)
 
 KIS는 네 가지 질문에 서로 다른 자료를 준다. 시장에서 관측한 가격, 후보 평가에 쓴 종가, 주문 가능한 수량, 증권사가 실제로 접수·체결한 결과를 구분한다.
 

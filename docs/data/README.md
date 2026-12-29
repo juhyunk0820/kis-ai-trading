@@ -79,3 +79,9 @@ node --test test/quote-plan.test.ts test/chart.test.ts test/kis-accounting.test.
 ```
 
 `TEST_EXTERNAL_DATABASE_URL`이 없으면 이에 의존하는 통합 항목은 건너뛴다. 연결 검증 시 개발·운영 DB와 분리한 테스트 전용 PostgreSQL을 사용한다. [격리 테스트 예시](../../test/gurus.test.ts)는 별도 스키마를 생성해 [모의 수집·실패 복구](../../test/support/gurus.mjs)를 실행한 뒤 그 스키마를 지운다. 실제 계좌·장중 시세·유료 모델 응답은 오프라인 검증으로 확인할 수 없다.
+
+## 수집 뒤에 확인할 것
+
+- [뉴스](news/README.md)와 [DART 공시](dart/README.md)는 원천 공개 시각, 앱이 인지한 시각, 사용 권한을 확인한다. [근거 추적](../ax/evidence/README.md)에서 실제 전달 여부를 확인하고 [판본 관계](../ontology.md)를 따라간다.
+- [KIS 계좌 조회](kis/account.md)는 장전 구매력과 주문 직전의 가능 수량, 주문 이후 누적 체결을 구분한다. [판단별 결과](../performance/assessment.md)와 [계좌 손익](../performance/account.md)에서 쓰는 기준도 다르다.
+- [SEC 13F](sec/13f.md)는 공개 후 확인한 과거 분기의 보유 기록이다. 현재의 주문이나 실시간 잔고로 해석하지 않는다.

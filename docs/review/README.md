@@ -36,7 +36,26 @@
 | [#151](https://github.com/juhyunk0820/kis-ai-trading/issues/151) | 격리 DB 대상 파일의 수동 나열로 생긴 누락을 보완했다. | [DB 실행기](../../ops/verify-store.mjs)의 파일 수와 생략 건수 |
 | [#152](https://github.com/juhyunk0820/kis-ai-trading/issues/152) | 원주문번호 대조 폼을 접수 근거가 없고 대조 가능한 전송 상태에 맞췄다. | [웹 주문 상세](../../test/desk-web-selection.test.ts), [Windows 상태](../../desktop/test/desk-state.test.mjs) |
 
+## 소스에서 시작하기
+
+Node.js 26.14.0과 PowerShell 7을 기준으로 한다. 로컬 화면과 DB에는 Docker Desktop의 Linux 엔진이 필요하다. 처음에는 [홈 서버 설치 및 환경 분리](../../ops/README.md)에서 개발용 합성 계좌를 선택한다.
+
+```powershell
+npm ci
+npm ci --prefix desktop
+npm run release:check
+npm run docs:check
+npm run typecheck
+npm test
+npm --prefix desktop run typecheck
+npm --prefix desktop test
+```
+
+DB 환경 없이 일부 통합 시험은 생략된다. [격리 DB 실행과 검증 범위](#효율과-검증-방법)를 함께 확인한다. 서버는 [src](../../src/), 웹은 [web](../../web/), React Native Windows 앱은 [desktop](../../desktop/), 배포·복구는 [ops](../../ops/), CI는 [GitHub Actions](../../.github/workflows/)에 있다. 인증값과 계좌 원본은 저장소에 넣지 않는다.
+
 ## 효율과 검증 방법
+
+[버전별 측정표와 표본의 한계](benchmarks.md)에서 도구 호출, SQL 횟수, 필수 인용과 비용을 따로 비교한다.
 
 1. `npm run docs:check`는 오너·체험 표시 조건을 합성·모의·실전 코드 분기별로 비교한다. 오너 메뉴는 각각 27·28·24개, 조회 조건은 14개다. 실제 실전 연결 여부와는 별개다. `npm run release:check`는 버전과 공지를 대조한다.
 2. 루트와 desktop에서 각각 타입 검사와 단위 시험을 실행한다. [CI](../../.github/workflows/server.yml)에서는 격리된 개발용 합성 환경 안에 임시 DB를 만든다. `node ops/verify-store.mjs <개발용 Compose 프로젝트명>`은 `APP_MODE=fixture`와 `DEPLOY_ENV=development`를 확인하고 시험 후 해당 임시 DB를 제거한다. 서버의 기본 실행은 431건 통과·97건 생략, 격리 DB는 97개 파일 263건 통과·생략 0건이었다. 기본 실행에서 생략한 97건이 모두 격리 DB에서 통과한 것을 시험 이름별로 대조했다. Windows 단위 시험은 176건 통과했다. 실행 간 중복이 있어 통과 건수를 단순 합산하지 않는다.

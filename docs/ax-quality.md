@@ -1,6 +1,6 @@
 # v0.5.0 · AX 품질과 운영
 
-[현재 화면과 검증 절차](ax/operations/quality.md) · [담당 AI 설정](ax/operations/README.md)
+[문서 목차](README.md) · [실측 결과와 표본](review/benchmarks.md) · [현재 화면과 검증 절차](ax/operations/quality.md) · [담당 AI 설정](ax/operations/README.md)
 
 [설계와 시안](design-notes/v0.5.0/README.md) · [#120](https://github.com/juhyunk0820/kis-ai-trading/issues/120) · [수동 비교 #96](ax-study.md)
 

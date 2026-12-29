@@ -1,6 +1,6 @@
 # AX의 조회 작업 비교
 
-[현재 검증 경로](ax/operations/quality.md) · [사람의 검토 시간 측정](ax-study.md)
+[문서 목차](README.md) · [전체 측정 결과](review/benchmarks.md) · [현재 검증 경로](ax/operations/quality.md) · [사람의 검토 시간 측정](ax-study.md)
 
 [이슈 #96](https://github.com/juhyunk0820/kis-ai-trading/issues/96)에서 먼저 확인한 것은 같은 질문에 필요한 근거를 몇 번에 가져오는지다. 단계별로 원문을 따로 읽는 코드를 작성한 뒤 AX가 쓰는 실제 조회 도구와 비교했다.
 

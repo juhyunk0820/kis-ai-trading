@@ -1,6 +1,6 @@
 # 버전과 공지 작성 기준
 
-[전체 변경 이력](../CHANGELOG.md) · [웹과 Windows 공지 원본](../web/releases.json) · [설치와 이전 버전 복구](releases.md)
+[문서 목차](README.md) · [배포 검증](review/README.md) · [전체 변경 이력](../CHANGELOG.md) · [웹과 Windows 공지 원본](../web/releases.json) · [설치와 이전 버전 복구](releases.md)
 
 웹과 Windows의 공지사항은 같은 변경 이력을 사용한다. 서버 버전은 서버가 제공하고, Windows 설치 버전은 앱에 담긴 정보로 확인한다. 서버 배포가 먼저 끝나면 두 버전이 잠시 다를 수 있다.
 

@@ -1,6 +1,6 @@
 # v0.6.0 금융 온톨로지와 판단 추적
 
-[근거 추적과 미리보기](ax/evidence/README.md) · [기존 AX와의 비교](ax/operations/quality.md)
+[문서 목차](README.md) · [GraphRAG 판본 사례](ax/evidence/graphrag.md) · [근거 추적과 미리보기](ax/evidence/README.md) · [기존 AX와의 비교](ax/operations/quality.md)
 
 [설계 당시 합의](design-notes/v0.6.0/README.md) · [기존 의미 계층](semantic-layer.md) · [운영 관찰 #128](https://github.com/juhyunk0820/kis-ai-trading/issues/128)
 

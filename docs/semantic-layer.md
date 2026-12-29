@@ -1,6 +1,6 @@
 # 앱 데이터 이해 계층
 
-[판단 근거와 조회 화면](ax/evidence/README.md) · [외부 도구의 권한 범위](ax/evidence/mcp.md)
+[문서 목차](README.md) · [주문 경위 조회 비용](ax-benchmark.md) · [판단 근거와 조회 화면](ax/evidence/README.md) · [외부 도구의 권한 범위](ax/evidence/mcp.md)
 
 v0.6.0의 [금융 온톨로지와 판단 추적](ontology.md)은 오너 전용이다. 아래 공용 참조와 외부 MCP에는 새 비공개 자료를 추가하지 않는다.
 

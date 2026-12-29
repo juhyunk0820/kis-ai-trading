@@ -1,6 +1,8 @@
 # 근거 추적과 보고서 미리보기
 
-[AX와 보고서](../README.md) · [외부 AI 연결](mcp.md) · [기존 AX와 검색 비교](../operations/quality.md)
+[문서 목차](../../README.md) · [AX와 보고서](../README.md) · [외부 AI 연결](mcp.md) · [기존 AX와 검색 비교](../operations/quality.md)
+
+[정정 기사로 보는 GraphRAG](graphrag.md) · [자료 판본과 실제 전달의 관계](../../ontology.md) · [기존 AX와 비교한 측정값](../../review/benchmarks.md)
 
 ## 질문에 맞는 경로
 

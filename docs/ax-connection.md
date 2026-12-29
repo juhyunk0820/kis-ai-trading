@@ -1,6 +1,6 @@
 # AX 연결 기반: 이벤트 기록, 도구·카드 등록부, 주문 출처
 
-[대화와 조회 분기](ax/chat/README.md) · [주문 승인과 복합 작업](ax/chat/orders.md) · [보고서 발행](ax/reports/README.md)
+[문서 목차](README.md) · [앱과 MCP의 조회 권한](mcp.md) · [대화와 조회 분기](ax/chat/README.md) · [주문 승인과 복합 작업](ax/chat/orders.md) · [보고서 발행](ax/reports/README.md)
 
 시그널·전략·자동매매·AX를 잇는 연결 구조의 코드 쪽 설명입니다. 설계 전체(그림, 연결 지점, 규칙, 작업 분담)는 AX 설계 문서의 "시그널·전략·자동매매 연결 구조" 절에 있습니다. 주문 분류(자율·지시·제안)와 위임 한도는 [order-classes.md](order-classes.md)를 보세요.
 

@@ -45,3 +45,7 @@ AI가 매도를 제안한 종목이 이후 하락했더라도, 실제 매도가�
 - [웹 평가 화면](../../web/evaluation.js), Windows [판단 상세·집계](../../desktop/src/EvaluationView.tsx)와 [장기 비교](../../desktop/src/ComparisonCohorts.tsx)는 [오너 평가 경로](../../src/server.ts)를 호출한다. `/api/evaluations`는 상세 목록, `/api/evaluation-summary`는 집계, `/api/evaluation/cohorts`는 비교 집단을 담당한다.
 - [회차 고정 및 비교 계산](../../src/comparison-performance.ts)의 결과는 [장기 비교 검사](../../test/comparison-performance.test.ts)와 대조한다. [평가 검사](../../test/evaluation.test.ts), [접수 증빙 검사](../../test/evaluation-receipt.test.ts), [웹 평가 검사](../../test/evaluation-web.test.ts)는 시점과 연결이 틀린 표본을 드러낸다.
 - 새 평가본이 발행돼 페이지 조회 중 판이 달라지면 409가 반환된다. 같은 필터로 첫 페이지부터 다시 조회한다. 503은 첫 평가본이 아직 준비되지 않은 경우에도 발생하므로 [평가본 발행 흐름](airflow.md)을 확인한다.
+
+## 장전 매수 제한과의 차이
+
+비교 화면에서 20거래일 성적이 낮아도 그 값으로 바로 주문을 멈추지 않는다. [서버의 매수 제한 규칙](../trading/ai-gate.md)은 최근 90일 중 5거래일 성적을 측정할 수 있는 장전 AI 매수만 별도로 집계한다. 판단 원본의 자료 시점은 [정정 기사 사례](../ax/evidence/graphrag.md)에서 확인한다.

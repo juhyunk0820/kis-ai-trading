@@ -1,6 +1,6 @@
 # 모델 비교, 예산, 자동 점검
 
-[AI 운영](README.md) · [v0.5.0 시험 범위](../../ax-quality.md) · [사람과 AX의 직접 측정](../../ax-study.md)
+[문서 목차](../../README.md) · [비용과 인용 비교](../../review/benchmarks.md) · [AI 운영](README.md) · [v0.5.0 시험 범위](../../ax-quality.md) · [사람과 AX의 직접 측정](../../ax-study.md)
 
 ## 화면별 위치
 
